@@ -1,0 +1,73 @@
+name: Prepare DockPanda release batch
+
+on:
+  push:
+    branches: [develop]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpanda-release-batch
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open one release PR to master
+        env:
+          GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch origin master release
+          version=$(cat VERSION)
+          if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid stable VERSION." >&2
+            exit 1
+          fi
+          if git show origin/master:VERSION 2>/dev/null | grep -Fxq "$version"; then
+            exit 0
+          fi
+          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN for release PR creation}"
+          develop_head=$(git rev-parse HEAD)
+          branch="promote/v$version"
+          existing=$(gh pr list --base master --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [[ -n $existing ]]; then
+            echo "$existing"
+            exit 0
+          fi
+          master_version=$(git show origin/master:VERSION 2>/dev/null || true)
+          release_version=$(git show origin/release:VERSION 2>/dev/null || true)
+          if [[ "$master_version" != "$release_version" ]] ||
+            [[ -n "$master_version" && $(gh release view "v$master_version" --json isDraft --jq .isDraft 2>/dev/null || true) != false ]]; then
+            echo "Complete publication of the previous batch first." >&2
+            exit 1
+          fi
+          base=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)' origin/master)
+          base=${base:-$(git merge-base origin/master "$develop_head")}
+          script=$(mktemp)
+          cp scripts/release-batch.sh "$script"
+          git config user.name 'DockPanda release'
+          git config user.email 'dockpanda-release@users.noreply.github.com'
+          git switch -c "$branch" origin/master
+          bash "$script" "$base" "$develop_head"
+          gh auth setup-git
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "origin/$branch^{tree}")"
+            test "$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)' "origin/$branch")" = "$develop_head"
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          {
+            git log --format='- %s (%h)' "$base..$develop_head"
+            printf '\nDevelop-Head: %s\n' "$develop_head"
+          } > "$RUNNER_TEMP/release-body.md"
+          gh pr create --base master --head "$branch" --title "release: v$version" --body-file "$RUNNER_TEMP/release-body.md"

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "DockPanda Local Witness",
+  "version": "1.0.0",
+  "description": "Marks only loopback pages used by the DockPanda test fixture.",
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/*"],
+      "js": ["witness.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

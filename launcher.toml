@@ -1,0 +1,7 @@
+[app]
+id = "com.dockpanda.desktop"
+name = "DockPanda"
+
+[shell]
+assets_dir = "shells/default"
+start_url = ""

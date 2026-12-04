@@ -1,0 +1,293 @@
+//! Android and iOS. A phone has one window, so DockPanda runs in single-page
+//! mode: the shell (start page, shortcuts, profiles, Local API settings) opens
+//! a site by navigating the app's only webview to it, and the system Back
+//! gesture returns to the shell. Panels, layouts, fullscreen of the launcher
+//! window and extensions are desktop features; the API reports them as
+//! unavailable here. Profiles are kept as data, but the mobile webviews share
+//! one cookie store until per-profile storage is proven on each OS.
+
+use dockpanda_api::{ApiServer, WindowOpener};
+use dockpanda_core::{Profile, Shortcut, Store};
+use tauri::Manager;
+
+fn store(app: &tauri::AppHandle) -> Result<Store, String> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    Ok(Store::new(root.join("state.json")))
+}
+
+fn ensure_trusted_shell(window: &tauri::Webview) -> Result<(), String> {
+    let url = window.url().map_err(|e| e.to_string())?;
+    let local = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
+    if window.label() != "main" || !local {
+        return Err("This command is available only to DockPanda's trusted local shell".into());
+    }
+    Ok(())
+}
+
+/// Opens a page in the app's webview (validated like every other entry point).
+fn navigate(app: &tauri::AppHandle, url: &str) -> Result<String, String> {
+    let parsed = dockpanda_core::validate_web_url(url).map_err(|e| e.to_string())?;
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "DockPanda's window is unavailable".to_owned())?;
+    main.navigate(parsed).map_err(|e| e.to_string())?;
+    Ok("main".into())
+}
+
+pub(crate) fn open_link(
+    app: &tauri::AppHandle,
+    link: &dockpanda_core::OpenLink,
+) -> Result<String, String> {
+    navigate(app, link.url.as_str())
+}
+
+struct MobileOpener {
+    app: tauri::AppHandle,
+}
+
+impl WindowOpener for MobileOpener {
+    fn open(
+        &self,
+        url: &str,
+        _profile_id: uuid::Uuid,
+        _profile_name: &str,
+    ) -> Result<String, String> {
+        navigate(&self.app, url)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct ApiInfo {
+    endpoint: &'static str,
+    token: String,
+}
+
+#[tauri::command]
+fn open_web_window(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    url: String,
+    profile: Option<String>,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    let state = store(&app)?.load().map_err(|e| e.to_string())?;
+    state
+        .resolve_profile(profile.as_deref())
+        .map_err(|e| e.to_string())?;
+    navigate(&app, &url)
+}
+
+#[tauri::command]
+fn list_profiles(app: tauri::AppHandle, window: tauri::Webview) -> Result<Vec<Profile>, String> {
+    ensure_trusted_shell(&window)?;
+    let state = store(&app)?.load().map_err(|e| e.to_string())?;
+    Ok(state.profiles.into_values().collect())
+}
+
+#[tauri::command]
+fn create_profile(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    name: String,
+) -> Result<Profile, String> {
+    ensure_trusted_shell(&window)?;
+    let store = store(&app)?;
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let profile = state
+        .create_profile(&name)
+        .map_err(|e| e.to_string())?
+        .clone();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(profile)
+}
+
+#[tauri::command]
+fn list_shortcuts(app: tauri::AppHandle, window: tauri::Webview) -> Result<Vec<Shortcut>, String> {
+    ensure_trusted_shell(&window)?;
+    let state = store(&app)?.load().map_err(|e| e.to_string())?;
+    Ok(state.shortcuts.into_values().collect())
+}
+
+#[tauri::command]
+fn create_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    name: String,
+    url: String,
+    profile: Option<String>,
+    fullscreen: Option<bool>,
+) -> Result<Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    let store = store(&app)?;
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let id = state
+        .create_shortcut(&name, &url, profile.as_deref())
+        .map_err(|e| e.to_string())?
+        .id;
+    let record = state.shortcuts.get_mut(&id).expect("created shortcut");
+    record.fullscreen = fullscreen.unwrap_or(false);
+    let shortcut = record.clone();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(shortcut)
+}
+
+#[tauri::command]
+fn delete_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let store = store(&app)?;
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    state.remove_shortcut(id).map_err(|e| e.to_string())?;
+    store.save(&state).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let state = store(&app)?.load().map_err(|e| e.to_string())?;
+    let shortcut = state
+        .shortcuts
+        .get(&id)
+        .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+    navigate(&app, &shortcut.url)
+}
+
+#[tauri::command]
+fn get_api_info(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<ApiInfo, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(ApiInfo {
+        endpoint: "http://127.0.0.1:19340/v1",
+        token: api.token(),
+    })
+}
+
+#[tauri::command]
+fn rotate_api_token(
+    app: tauri::AppHandle,
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<ApiInfo, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let token = crate::new_token();
+    crate::save_token(&root, &token).map_err(|e| e.to_string())?;
+    api.replace_token(token.clone())?;
+    Ok(ApiInfo {
+        endpoint: "http://127.0.0.1:19340/v1",
+        token,
+    })
+}
+
+#[tauri::command]
+fn list_allowed_origins(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<Vec<String>, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(store(&app)?
+        .load()
+        .map_err(|e| e.to_string())?
+        .allowed_origins)
+}
+
+#[tauri::command]
+fn set_allowed_origins(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    origins: Vec<String>,
+) -> Result<Vec<String>, String> {
+    ensure_trusted_shell(&window)?;
+    let store = store(&app)?;
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let list = state
+        .set_allowed_origins(&origins)
+        .map_err(|e| e.to_string())?
+        .to_vec();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(list)
+}
+
+/// Desktop-only controls answer harmlessly so the shared shell keeps working.
+#[tauri::command]
+fn shell_fullscreen(enabled: Option<bool>) -> Result<bool, String> {
+    let _ = enabled;
+    Ok(false)
+}
+#[tauri::command]
+fn hide_active_panel() -> Result<(), String> {
+    Ok(())
+}
+#[tauri::command]
+fn show_active_panel() -> Result<(), String> {
+    Ok(())
+}
+#[tauri::command]
+fn navigate_back(window: tauri::Webview) -> Result<(), String> {
+    window.eval("history.back()").map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn navigate_forward(window: tauri::Webview) -> Result<(), String> {
+    window.eval("history.forward()").map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn reload_active(window: tauri::Webview) -> Result<(), String> {
+    window.eval("location.reload()").map_err(|e| e.to_string())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .setup(|app| {
+            let root = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&root)?;
+            let store = Store::new(root.join("state.json"));
+            store.load()?;
+            let api = ApiServer::new(crate::load_or_create_token(&root)?);
+            app.manage(api.clone());
+            let opener = std::sync::Arc::new(MobileOpener {
+                app: app.handle().clone(),
+            });
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = api.serve(19_340, store, opener).await {
+                    eprintln!("DockPanda local API failed to start: {error}");
+                }
+            });
+            crate::listen_for_links(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_web_window,
+            navigate_back,
+            navigate_forward,
+            reload_active,
+            shell_fullscreen,
+            hide_active_panel,
+            show_active_panel,
+            list_profiles,
+            create_profile,
+            list_shortcuts,
+            create_shortcut,
+            delete_shortcut,
+            open_shortcut,
+            get_api_info,
+            rotate_api_token,
+            list_allowed_origins,
+            set_allowed_origins
+        ])
+        .run(tauri::generate_context!())
+        .expect("DockPanda failed to start");
+}
