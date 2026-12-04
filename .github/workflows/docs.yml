@@ -33,6 +33,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        with:
+          # Turns Pages on (source: GitHub Actions) the first time. Needs a
+          # token with repository administration; the default token cannot.
+          enablement: true
+          token: ${{ secrets.DOCKPANDA_RELEASE_TOKEN || github.token }}
       - name: Build site
         run: |
           set -euo pipefail
