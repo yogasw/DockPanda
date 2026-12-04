@@ -3,6 +3,8 @@ use tauri::Manager;
 
 #[path = "extensions.rs"]
 mod extensions;
+#[path = "window_control.rs"]
+mod window_control;
 
 use crate::{load_or_create_token, new_token, save_token};
 
@@ -19,6 +21,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        .on_window_event(window_control::on_window_event)
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
@@ -46,6 +49,8 @@ pub fn run() {
             app.manage(crate::updater::UpdateState::default());
             crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
+            // Creates the tray icon and honors "start minimized".
+            window_control::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -69,6 +74,8 @@ pub fn run() {
             install_update,
             delete_shortcut,
             open_shortcut,
+            get_settings,
+            set_settings,
             get_api_info,
             rotate_api_token,
             pending_connect,
@@ -695,6 +702,21 @@ fn create_desktop_shortcut(
 ) -> Result<String, String> {
     ensure_trusted_shell(&window)?;
     let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    make_desktop_shortcut(&app, id).map(|written| written.message)
+}
+
+/// What [`make_desktop_shortcut`] wrote: a sentence for the user and the file
+/// that launches the app (on Linux the desktop copy when there is one).
+struct WrittenShortcut {
+    message: String,
+    path: std::path::PathBuf,
+}
+
+/// Shared by the shell command and `POST /v1/shortcuts/{id}/desktop-shortcut`.
+fn make_desktop_shortcut(
+    app: &tauri::AppHandle,
+    id: uuid::Uuid,
+) -> Result<WrittenShortcut, String> {
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let state = dockpanda_core::Store::new(root.join("state.json"))
         .load()
@@ -705,7 +727,7 @@ fn create_desktop_shortcut(
         .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
     let stem = dockpanda_core::os_shortcut::file_stem(&shortcut.name);
     let link = dockpanda_core::os_shortcut::shortcut_link(id);
-    write_os_shortcut(&app, shortcut, &stem, &link)
+    write_os_shortcut(app, shortcut, &stem, &link)
 }
 
 /// The program an OS shortcut should start: the AppImage itself when running
@@ -723,12 +745,16 @@ fn write_os_shortcut(
     _shortcut: &dockpanda_core::Shortcut,
     stem: &str,
     link: &str,
-) -> Result<String, String> {
+) -> Result<WrittenShortcut, String> {
     let desktop = app.path().desktop_dir().map_err(|e| e.to_string())?;
     let exe = launcher_path()?;
     let text = dockpanda_core::os_shortcut::windows_url_file(link, &exe.to_string_lossy());
-    std::fs::write(desktop.join(format!("{stem}.url")), text).map_err(|e| e.to_string())?;
-    Ok(format!("Shortcut “{stem}” added to your desktop."))
+    let path = desktop.join(format!("{stem}.url"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(WrittenShortcut {
+        message: format!("Shortcut “{stem}” added to your desktop."),
+        path,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -737,11 +763,15 @@ fn write_os_shortcut(
     _shortcut: &dockpanda_core::Shortcut,
     stem: &str,
     link: &str,
-) -> Result<String, String> {
+) -> Result<WrittenShortcut, String> {
     let desktop = app.path().desktop_dir().map_err(|e| e.to_string())?;
     let text = dockpanda_core::os_shortcut::macos_webloc(link);
-    std::fs::write(desktop.join(format!("{stem}.webloc")), text).map_err(|e| e.to_string())?;
-    Ok(format!("Shortcut “{stem}” added to your desktop."))
+    let path = desktop.join(format!("{stem}.webloc"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(WrittenShortcut {
+        message: format!("Shortcut “{stem}” added to your desktop."),
+        path,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -750,7 +780,7 @@ fn write_os_shortcut(
     shortcut: &dockpanda_core::Shortcut,
     stem: &str,
     link: &str,
-) -> Result<String, String> {
+) -> Result<WrittenShortcut, String> {
     use std::os::unix::fs::PermissionsExt;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     // The app's own icon when it is a png or svg data URL, else DockPanda's.
@@ -784,18 +814,27 @@ fn write_os_shortcut(
         .map_err(|e| e.to_string())?
         .join("applications");
     std::fs::create_dir_all(&applications).map_err(|e| e.to_string())?;
-    write(applications.join(format!("dockpanda-{}.desktop", shortcut.id)))?;
-    let on_desktop = match app.path().desktop_dir() {
+    let menu_entry = applications.join(format!("dockpanda-{}.desktop", shortcut.id));
+    write(menu_entry.clone())?;
+    let desktop_entry = match app.path().desktop_dir() {
         Ok(desktop) if desktop.is_dir() => {
-            write(desktop.join(format!("{stem}.desktop")))?;
-            true
+            let path = desktop.join(format!("{stem}.desktop"));
+            write(path.clone())?;
+            Some(path)
         }
-        _ => false,
+        _ => None,
     };
-    Ok(format!(
-        "Shortcut “{stem}” added to your applications menu{}.",
-        if on_desktop { " and desktop" } else { "" }
-    ))
+    Ok(WrittenShortcut {
+        message: format!(
+            "Shortcut “{stem}” added to your applications menu{}.",
+            if desktop_entry.is_some() {
+                " and desktop"
+            } else {
+                ""
+            }
+        ),
+        path: desktop_entry.unwrap_or(menu_entry),
+    })
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -804,7 +843,7 @@ fn write_os_shortcut(
     _shortcut: &dockpanda_core::Shortcut,
     _stem: &str,
     _link: &str,
-) -> Result<String, String> {
+) -> Result<WrittenShortcut, String> {
     Err("Desktop shortcuts are not supported on this system".into())
 }
 
@@ -1099,6 +1138,44 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         self.dispatch(move |app| set_workspace_fullscreen(&app, Some(enabled)))
     }
 
+    fn supports_window_control(&self) -> bool {
+        true
+    }
+
+    fn window_state(&self) -> Result<dockpanda_api::WindowState, String> {
+        self.dispatch(|app| window_control::read_state(&app))
+    }
+
+    fn window_action(
+        &self,
+        action: dockpanda_api::WindowAction,
+    ) -> Result<dockpanda_api::WindowState, String> {
+        self.dispatch(move |app| window_control::perform(&app, action))
+    }
+
+    fn set_always_on_top(&self, enabled: bool) -> Result<dockpanda_api::WindowState, String> {
+        self.dispatch(move |app| window_control::set_always_on_top(&app, enabled))
+    }
+
+    fn set_window_size(
+        &self,
+        size: dockpanda_api::WindowSize,
+    ) -> Result<dockpanda_api::WindowState, String> {
+        self.dispatch(move |app| window_control::set_size(&app, size))
+    }
+
+    fn set_window_position(
+        &self,
+        position: dockpanda_api::WindowPosition,
+    ) -> Result<dockpanda_api::WindowState, String> {
+        self.dispatch(move |app| window_control::set_position(&app, position))
+    }
+
+    fn create_desktop_shortcut(&self, shortcut_id: uuid::Uuid) -> Result<String, String> {
+        make_desktop_shortcut(&self.app, shortcut_id)
+            .map(|written| written.path.to_string_lossy().into_owned())
+    }
+
     fn supports_panel_layout(&self) -> bool {
         true
     }
@@ -1123,6 +1200,42 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     ) -> Result<dockpanda_api::PanelLayout, String> {
         self.dispatch(move |app| apply_panel_layout(&app, layout))
     }
+}
+
+/// The window preferences the shell's Settings section shows.
+#[tauri::command]
+fn get_settings(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<dockpanda_core::Settings, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    Ok(state.settings)
+}
+
+/// Saves the shell's Settings toggles; absent keys keep their value.
+#[tauri::command]
+fn set_settings(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    close_to_tray: Option<bool>,
+    start_minimized: Option<bool>,
+) -> Result<dockpanda_core::Settings, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    if let Some(value) = close_to_tray {
+        state.settings.close_to_tray = value;
+    }
+    if let Some(value) = start_minimized {
+        state.settings.start_minimized = value;
+    }
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(state.settings)
 }
 
 #[tauri::command]
