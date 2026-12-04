@@ -926,6 +926,8 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-single-instance",
  "uuid",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

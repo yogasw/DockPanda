@@ -181,6 +181,8 @@ fn open_profile_window(
             LogicalSize::new(width, height),
         )
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    page_zoom_off(&webview);
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
     let resize_handle = webview.clone();
     let resize_app = app.clone();
@@ -271,6 +273,33 @@ fn open_profile_window(
         serde_json::json!({ "windowId": label.clone(), "url": parsed.as_str(), "profile": profile.name }),
     );
     Ok(label)
+}
+
+/// WebView2 pinches and zooms the page itself, so a touchpad pinch never
+/// reaches the site (maps, design tools, dashboards that handle it). A page
+/// panel hands pinch to the page and turns the browser zoom hotkeys off.
+#[cfg(windows)]
+fn page_zoom_off(webview: &tauri::Webview) {
+    let result = webview.with_webview(|platform| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+        use windows_core::Interface;
+        // SAFETY: runs on the webview's UI thread with the live controller tauri gives us.
+        unsafe {
+            let Ok(core) = platform.controller().CoreWebView2() else {
+                return;
+            };
+            let Ok(settings) = core.Settings() else {
+                return;
+            };
+            let _ = settings.SetIsZoomControlEnabled(false);
+            if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                let _ = settings5.SetIsPinchZoomEnabled(false);
+            }
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("DockPanda could not turn off browser zoom for a panel: {error}");
+    }
 }
 
 // Space the built-in shell reserves around the page area, in logical pixels.
