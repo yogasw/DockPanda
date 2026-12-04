@@ -32,7 +32,7 @@ window.location.href = link;
 |---|---|---|
 | Needs the token | No | Yes |
 | Needs DockPanda running | No, the OS starts it | Yes |
-| Works from a remote web page | Yes | Only from a [paired origin](./pair-a-website) |
+| Works from a remote web page | Yes | Only from a [connected origin](./connect-a-site) |
 | Can return a panel ID, layout or events | No | Yes |
 | Can do more than open a URL | No | Yes |
 

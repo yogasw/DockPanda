@@ -1,6 +1,6 @@
 # Wick launcher
 
-A DockPanda build named "Wick Desktop" (`com.dockpanda.wick`) that uses the built-in shell. The shell has a start page with saved servers, an Add server dialog with a one-tap `wick` preset, and a Local API dialog for pairing websites.
+A DockPanda build named "Wick Desktop" (`com.dockpanda.wick`) that uses the built-in shell. The shell has a start page with saved servers, an Add server dialog with a one-tap `wick` preset, and a Connected apps dialog.
 
 ## Build
 
@@ -12,15 +12,15 @@ cargo xtask build --config examples/wick-launcher/launcher.toml --release
 
 `cargo xtask dev --config examples/wick-launcher/launcher.toml` runs the same configuration for development. Set `shell.start_url` in `launcher.toml` to your wick URL (for example `https://wick.example.com`) if the app should open it straight away. The default is empty, which opens the start page.
 
-## Pair wick with the local API
+## Connect wick to the local API
 
-A website may call the loopback API from the browser only after you pair its origin.
+A website may call the loopback API from the browser only after you allow it.
 
-1. Open Wick Desktop, choose **Add server**, tap the **wick** chip, enter your wick address and save. Saving pairs the wick origin automatically.
-2. To pair it by hand instead, open the menu, choose **Local API**, type the origin (for example `https://wick.example.com`) under **Paired websites** and press **Add**. Remove an origin there to unpair it.
-3. In the same dialog, copy the **Bearer token** and paste it into wick's DockPanda setting. If the token leaks, use **Revoke and replace** and paste the new one.
+1. Open Wick Desktop, choose **Add server**, tap the **wick** chip, enter your wick address and save.
+2. The first time wick's page asks to use DockPanda, a card appears with **Allow** and **Deny**. Click **Allow** once.
+3. To take the access back, open the menu, choose **Connected apps** and press **Disconnect** next to wick.
 
-Only the origin is paired: scheme, host and optional port, without a path.
+Access is per origin: scheme, host and optional port, without a path.
 
 ## Check the configuration
 

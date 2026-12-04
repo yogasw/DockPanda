@@ -1,19 +1,22 @@
+const DEFAULT_BASE_URL = "http://127.0.0.1:19340/v1";
+const GRANT_KEY = "dockpanda.grant";
+
 /** Authenticated client for DockPanda's local loopback API. Keep the token in trusted local code. */
 export class DockPandaClient {
   /**
    * Builds a client from the bridge DockPanda injects into a dashboard page
    * (`window.__DOCKPANDA__`). It exists only in a page opened by a shortcut
-   * marked `dashboard: true` whose origin is paired, so nothing is copy-pasted.
+   * marked `dashboard: true` whose origin is connected, so nothing is copy-pasted.
    */
   static fromWindow(scope = globalThis, options = {}) {
     const bridge = scope?.__DOCKPANDA__;
     if (!bridge || typeof bridge.token !== "string") {
-      throw new Error("The DockPanda bridge is not available: open this page from a dashboard shortcut on a paired website");
+      throw new Error("The DockPanda bridge is not available: open this page from a dashboard shortcut on a connected website");
     }
     return new DockPandaClient({ baseUrl: bridge.endpoint, token: bridge.token, ...options });
   }
 
-  constructor({ baseUrl = "http://127.0.0.1:19340/v1", token, fetch: fetchImpl = (...args) => globalThis.fetch(...args) }) {
+  constructor({ baseUrl = DEFAULT_BASE_URL, token, fetch: fetchImpl = (...args) => globalThis.fetch(...args) }) {
     if (!token || typeof token !== "string") throw new TypeError("A local API token is required");
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.token = token;
@@ -27,9 +30,10 @@ export class DockPandaClient {
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
     };
-    this.origins = {
-      list: () => this.#request("/origins"),
-      set: (origins) => this.#request("/origins", { method: "PUT", body: { origins } }),
+    // Managing grants needs the master token; a connected app cannot list or revoke others.
+    this.grants = {
+      list: () => this.#request("/grants"),
+      revoke: (origin) => this.#request(`/grants?origin=${encodeURIComponent(origin)}`, { method: "DELETE" }),
     };
     this.apps = {
       list: () => this.#request("/apps"),
@@ -125,6 +129,110 @@ export class DockPandaClient {
     if (!response.ok) throw await responseError(response);
     return response.status === 204 ? undefined : response.json();
   }
+}
+
+/**
+ * The documented entry point. `DockPanda.connect({ name })` returns a ready
+ * {@link DockPandaClient} without any copy-pasted token:
+ *
+ * 1. inside DockPanda, on a connected origin, it uses `window.__DOCKPANDA__`;
+ * 2. else it reuses the grant token saved under `dockpanda.grant`, after
+ *    checking with `GET /capabilities` that it still works (a revoked grant is
+ *    forgotten);
+ * 3. else it asks: `POST /connect`, then polls until the user answers in
+ *    DockPanda. It rejects with `error.code` `denied`, `timeout`, `busy`,
+ *    `unavailable` or `aborted`.
+ */
+export class DockPanda {
+  static async connect({
+    name,
+    baseUrl = DEFAULT_BASE_URL,
+    fetch: fetchImpl = (...args) => globalThis.fetch(...args),
+    scope = globalThis,
+    storage,
+    timeoutMs = 180_000,
+    pollDelayMs = 250,
+    signal,
+  } = {}) {
+    const bridge = scope?.__DOCKPANDA__;
+    if (bridge && typeof bridge.token === "string") return DockPandaClient.fromWindow(scope, { fetch: fetchImpl });
+    if (typeof name !== "string" || !name.trim()) throw new TypeError("connect() needs the name of your app");
+    const base = baseUrl.replace(/\/$/, "");
+    const store = storage ?? browserStorage(scope);
+
+    const saved = readGrant(store);
+    if (saved) {
+      const client = new DockPandaClient({ baseUrl: base, token: saved, fetch: fetchImpl });
+      try {
+        await client.capabilities.get();
+        return client;
+      } catch (error) {
+        if (error.status !== 401 && error.status !== 403) throw withCode(error, "unavailable");
+        forgetGrant(store); // revoked, or the master token was replaced: ask again
+      }
+    }
+
+    const token = await requestGrant({ base, name: name.trim(), fetchImpl, scope, timeoutMs, pollDelayMs, signal });
+    try { store?.setItem(GRANT_KEY, JSON.stringify({ token })); } catch { /* storage may be blocked: the app asks again next time */ }
+    return new DockPandaClient({ baseUrl: base, token, fetch: fetchImpl });
+  }
+}
+
+function browserStorage(scope) {
+  try { return scope?.localStorage ?? undefined; } catch { return undefined; }
+}
+function readGrant(store) {
+  try { return JSON.parse(store?.getItem(GRANT_KEY) ?? "null")?.token || undefined; } catch { return undefined; }
+}
+function forgetGrant(store) {
+  try { store?.removeItem(GRANT_KEY); } catch { /* nothing to forget */ }
+}
+function withCode(error, fallback) {
+  if (!error.code || error.code === "request_failed") error.code = fallback;
+  return error;
+}
+function codeError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+async function requestGrant({ base, name, fetchImpl, scope, timeoutMs, pollDelayMs, signal }) {
+  const call = async (path, init) => {
+    try {
+      return await fetchImpl(`${base}${path}`, { ...init, signal });
+    } catch (cause) {
+      if (signal?.aborted) throw codeError("aborted", "connect() was aborted");
+      throw codeError("unavailable", `DockPanda is not reachable: ${cause?.message ?? cause}`);
+    }
+  };
+  const inBrowser = typeof scope?.location?.origin === "string" && scope.location.origin !== "null";
+  const asked = await call("/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // A browser page is identified by its Origin header; a script says it is local.
+    body: JSON.stringify(inBrowser ? { name } : { name, kind: "local" }),
+  });
+  if (!asked.ok) {
+    const error = await responseError(asked);
+    if (error.code === "recently_denied") throw codeError("denied", "The user denied this app recently, so it cannot ask again yet");
+    if (error.code === "request_pending") throw codeError("busy", "Another app is waiting for the user's answer");
+    throw error;
+  }
+  const { requestId } = await asked.json();
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const polled = await call(`/connect/${encodeURIComponent(requestId)}`, { method: "GET" });
+    if (polled.status === 404) break; // the request expired on DockPanda's side
+    if (!polled.ok) throw await responseError(polled);
+    const answer = await polled.json();
+    if (answer.status === "allowed" && typeof answer.token === "string") return answer.token;
+    if (answer.status === "denied") throw codeError("denied", "The user denied the connection");
+    if (answer.status === "allowed") throw codeError("request_failed", "The token was already collected");
+    // `pending` after the server's own 25 second wait: poll again.
+    if (pollDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
+  }
+  throw codeError("timeout", "The user did not answer in time");
 }
 
 function definedOnly(values) {

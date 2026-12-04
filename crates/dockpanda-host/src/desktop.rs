@@ -28,6 +28,12 @@ pub fn run() {
             app.manage(PanelRegistry::default());
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
             app.manage(api.clone());
+            // A pairing request asks the shell to show its Allow / Deny card.
+            use tauri::Emitter;
+            let notify_handle = app.handle().clone();
+            api.set_connect_notifier(move |prompt| {
+                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
+            });
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
             // The shell's open_shortcut command shares this opener so a saved
             // shortcut re-activates its panel instead of opening a duplicate.
@@ -65,8 +71,10 @@ pub fn run() {
             open_shortcut,
             get_api_info,
             rotate_api_token,
-            list_allowed_origins,
-            set_allowed_origins
+            pending_connect,
+            resolve_connect,
+            list_grants,
+            revoke_grant
         ])
         .run(tauri::generate_context!())
         .expect("DockPanda failed to start");
@@ -166,7 +174,7 @@ fn open_profile_window(
         .on_new_window(move |url, _features| {
             route_new_window(&new_window_handle, &new_window_label, url)
         });
-    // Only a dashboard page on a paired origin gets the bridge: the script
+    // Only a dashboard page whose origin has a grant gets the bridge: the script
     // checks `location.origin` itself, so a redirect to another site loses it.
     let builder = match app.try_state::<dockpanda_api::ApiServer>() {
         Some(api) if dashboard => builder.initialization_script(state.dashboard_bridge_script(
@@ -890,37 +898,46 @@ async fn open_shortcut(
     )
 }
 
-/// Websites paired with the local API (CORS allowlist), for the shell's
-/// Local API dialog.
+/// The pairing request waiting for the user, if any (the shell asks on load).
 #[tauri::command]
-fn list_allowed_origins(
-    app: tauri::AppHandle,
+fn pending_connect(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-) -> Result<Vec<String>, String> {
+) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
     ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let state = dockpanda_core::Store::new(root.join("state.json"))
-        .load()
-        .map_err(|e| e.to_string())?;
-    Ok(state.allowed_origins)
+    Ok(api.pending_connect())
+}
+
+/// Allow or Deny from the connect card.
+#[tauri::command]
+fn resolve_connect(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    request_id: String,
+    allow: bool,
+) -> Result<dockpanda_api::ConnectPrompt, String> {
+    ensure_trusted_shell(&window)?;
+    api.resolve_connect(&request_id, allow)
+}
+
+/// Connected apps, for the shell's Connected apps dialog.
+#[tauri::command]
+fn list_grants(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_api::GrantView>, String> {
+    ensure_trusted_shell(&window)?;
+    api.list_grants()
 }
 
 #[tauri::command]
-fn set_allowed_origins(
-    app: tauri::AppHandle,
+fn revoke_grant(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-    origins: Vec<String>,
-) -> Result<Vec<String>, String> {
+    origin: String,
+) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let store = dockpanda_core::Store::new(root.join("state.json"));
-    let mut state = store.load().map_err(|e| e.to_string())?;
-    let list = state
-        .set_allowed_origins(&origins)
-        .map_err(|e| e.to_string())?
-        .to_vec();
-    store.save(&state).map_err(|e| e.to_string())?;
-    Ok(list)
+    api.revoke_grant(&origin)
 }
 
 struct AppWindowOpener {

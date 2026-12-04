@@ -83,7 +83,7 @@
         <button class="menu-item narrow-only" role="menuitem" type="button" id="menu-forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
       </div>
       <hr class="menu-sep">
-      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Local API</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
       <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state"></span></button>
       <hr class="menu-sep">
@@ -155,7 +155,7 @@
         <span class="chips-label">Quick add</span>
         <button class="chip" id="preset-wick" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>wick</button>
       </div>
-      <p class="hint" id="preset-hint" hidden>Wick is paired when you save, so its page can use this app’s local API. You can unpair it later in Local API.</p>
+      <p class="hint" id="preset-hint" hidden>Wick asks your permission the first time it connects. You can disconnect it later in Connected apps.</p>
       <div class="field"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
       <div class="app-preview" id="app-preview" aria-live="polite" hidden>
         <span class="app-preview-icon" id="app-preview-icon" aria-hidden="true"></span>
@@ -214,27 +214,49 @@
     </div>
   </dialog>
 
-  <!-- Local API -->
+  <!-- Connected apps -->
   <dialog id="api-dialog" aria-labelledby="api-title">
     <div class="dlg">
-      <div class="dlg-head"><h2 id="api-title">Local API</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">Apps on this device can open pages through the loopback API with this token. Keep it private.</p>
-      <div class="field"><label for="api-endpoint">Endpoint</label>
-        <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-      <div class="field"><label for="api-token">Bearer token</label>
-        <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-      <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
-      <hr class="sep">
-      <h3>Paired websites</h3>
-      <p class="muted">Only these websites can call the local API from the browser. Pair a site, then paste the token into its settings.</p>
-      <ul class="origin-list" id="origin-list" aria-label="Paired websites"></ul>
-      <p class="muted empty" id="origin-empty" hidden>No websites paired yet.</p>
-      <form class="input-row" id="origin-form" novalidate>
-        <label class="sr-only" for="origin-input">Website to pair</label>
-        <input id="origin-input" type="text" inputmode="url" placeholder="https://wick.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
-        <button class="btn btn-primary" type="submit">Add</button>
-      </form>
+      <div class="dlg-head"><h2 id="api-title">Connected apps</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">Sites and apps you allowed to open pages and manage panels and shortcuts. Disconnect one to take its access back.</p>
+      <ul class="grant-list" id="grant-list" aria-label="Connected apps"></ul>
+      <p class="muted empty" id="grant-empty" hidden>No apps are connected. An app that uses the DockPanda SDK asks for your permission the first time.</p>
       <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
+      <hr class="sep">
+      <details class="advanced" id="api-advanced">
+        <summary>Advanced (for developers)</summary>
+        <p class="muted">Scripts on this device can call the loopback API directly with this token. Keep it private. Apps should use the SDK and ask for permission instead.</p>
+        <div class="field"><label for="api-endpoint">Endpoint</label>
+          <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+        <div class="field"><label for="api-token">Master token</label>
+          <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+        <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
+      </details>
+    </div>
+  </dialog>
+
+  <!-- Connect request: an app asks, the user answers -->
+  <dialog id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-origin">
+    <div class="dlg connect-card">
+      <div class="connect-head">
+        <span class="connect-icon" id="connect-icon" aria-hidden="true"></span>
+        <div>
+          <h2 id="connect-title">An app wants to connect</h2>
+          <p class="connect-origin" id="connect-origin"></p>
+        </div>
+      </div>
+      <p class="muted" id="connect-lead">If you allow it, it will be able to:</p>
+      <ul class="connect-can">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Open pages in DockPanda</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Manage panels: show, hide, move and close them</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Create and change shortcuts</li>
+      </ul>
+      <p class="muted">You can disconnect it any time in Connected apps.</p>
+      <p class="form-status" id="connect-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions">
+        <button class="btn" id="connect-deny" type="button">Deny</button>
+        <button class="btn btn-primary" id="connect-allow" type="button">Allow</button>
+      </div>
     </div>
   </dialog>
 
