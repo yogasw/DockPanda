@@ -1,8 +1,10 @@
 name: docs
 
 on:
+  # develop builds and checks the site; main (the default branch, which
+  # follows every release) is the one GitHub Pages allows to deploy.
   push:
-    branches: [develop]
+    branches: [main, develop]
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yml'
@@ -60,7 +62,7 @@ jobs:
 
   deploy:
     needs: build
-    if: needs.build.outputs.pages == 'success'
+    if: needs.build.outputs.pages == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
