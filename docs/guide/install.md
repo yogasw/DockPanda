@@ -77,7 +77,7 @@ CI attaches a debug APK (`dockpanda-android` artifact, with `SHA256SUMS`) to pul
 
 ## Open links with DockPanda
 
-Once installed, `dockpanda://open?url=…` links open in DockPanda. See [Deep links](./deep-links).
+The installers register the `dockpanda://` scheme on Windows, macOS and Linux (Android declares it as an intent), so `dockpanda://open?url=…` links open in DockPanda. See [Deep links](./deep-links).
 
 ## Build from source
 

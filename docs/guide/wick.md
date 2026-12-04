@@ -10,6 +10,15 @@ DockPanda window (fullscreen, profile "wick")
         └── POST http://127.0.0.1:19340/v1/panels   (token + paired origin)
 ```
 
+## Two ways to connect
+
+| Path | Setup | Use it when |
+|---|---|---|
+| [Deep link](./deep-links) `dockpanda://open?url=…` | None. No token, no pairing. | wick only needs to open a link or chat in DockPanda. **Start here.** |
+| Local API + token (below) | Token and a paired origin | wick needs panels, layout, shortcuts or events. |
+
+Deep links are registered by the installers on Windows, macOS and Linux, and as an intent on Android. Everything below is the full path.
+
 ## 1. Add your wick server as a shortcut
 
 Create a dedicated profile so wick's cookies stay separate, then save the shortcut with fullscreen on:
@@ -25,9 +34,11 @@ const wick = await client.shortcuts.create({
 await client.shortcuts.open(wick.id);
 ```
 
-Or do the same from the shell: choose **Add Server**, enter the URL and name, pick the `wick` profile, and tick **Fullscreen**.
+Or do the same from the shell: choose **Add server**, tap the **wick** preset, enter the URL, pick the `wick` profile, and tick **Fullscreen**. The preset also pairs the origin when you save (step 2), and you can unpair it later under **Local API → Paired websites**.
 
 ## 2. Pair the wick origin <Badge type="tip" text="new" />
+
+Skip this step if you used the **wick** preset in the shell, because it pairs for you.
 
 A web page may call the loopback API only if its origin is paired. Pair your wick URL once:
 

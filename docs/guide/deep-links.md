@@ -37,6 +37,10 @@ window.location.href = link;
 
 Use a deep link for a simple "open this in DockPanda" button. Use the API when you need panels, layout, shortcuts or events. A deep link can only open a web URL; it cannot read data or change settings.
 
+## Safety
+
+Unknown actions and any `url` that is not an absolute `http://` or `https://` URL are refused. The link never carries or needs the API token, and it can only open a web page.
+
 ## Platform status
 
-The link is validated in the shared core on every platform. Registration of the `dockpanda` scheme is declared for desktop and mobile builds, but click behavior (browser prompts, cold start and already-running start) still has to be verified on each OS. Track it on [Tasks & roadmap](../project/tasks).
+The link is validated in the shared core on every platform. The installers register the `dockpanda` scheme on Windows, macOS and Linux, and the Android app declares it as an intent. Click behavior (browser prompts, cold start and already-running start) still has to be verified on each OS. Track it on [Tasks & roadmap](../project/tasks).

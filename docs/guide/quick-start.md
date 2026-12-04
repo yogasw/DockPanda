@@ -2,7 +2,7 @@
 
 ## 1. Type a URL
 
-When DockPanda opens, the cursor is already in the address bar. Type or paste a URL and press **Enter**. The page opens in the `default` profile. The toolbar gives you back, forward, reload, the current address and a profile picker. No account or setup is needed.
+When DockPanda opens you land on a **start page** that lists your saved shortcuts, with the cursor already in the address bar. Type or paste a URL and press **Enter**. The page opens in the `default` profile. The toolbar gives you back, forward, reload, the current address and a profile picker. No account or setup is needed.
 
 ## 2. Create a profile
 
@@ -10,7 +10,7 @@ Open the profile picker and create a profile such as `work` or `personal`. Open 
 
 ## 3. Save a shortcut
 
-After opening a site, choose **Save as shortcut**. The name is pre-filled and editable; the icon and fullscreen preference are optional. The shortcut stays in the dock and survives a restart. See [Shortcuts & dock](./shortcuts).
+Use **Add server** on the start page (or **Save as shortcut** after opening a site). The dialog has a **wick** preset: it fills in a name and a `https://wick.example.com` placeholder, and pairs the server's origin when you save, so its page can use the Local API (see [Use with wick](./wick)). The name is pre-filled and editable; the icon and fullscreen preference are optional. The shortcut stays in the dock and survives a restart. See [Shortcuts & dock](./shortcuts).
 
 ## 4. Go fullscreen
 

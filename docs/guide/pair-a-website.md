@@ -2,6 +2,10 @@
 
 By default only native clients (curl, the SDK under Node, your own desktop app) can call the Local API. Browsers are blocked. **Pairing** adds a website's origin to an allowlist so its pages may call the API with CORS and Private Network Access, still with the bearer token.
 
+## Pair from the app
+
+In the built-in shell, open **Local API → Paired websites** to add or remove an origin. The **wick** preset in the Add server dialog pairs your wick server's origin automatically when you save. The HTTP endpoints below do the same from code.
+
 ## What pairing allows
 
 - Requests that carry an `Origin` header are accepted only when that origin is paired. Any other origin gets `403 origin_not_allowed`.
