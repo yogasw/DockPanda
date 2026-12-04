@@ -39,3 +39,15 @@ test("reads events across chunk boundaries and supplies the last event ID", asyn
   for await (const event of dockpanda.events.subscribe({ lastEventId: "two" })) events.push(event);
   assert.deepEqual(events, [{ id: "three" }]);
 });
+
+test("replaces paired origins with PUT /origins", async () => {
+  let request;
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    request = { url, init };
+    return new Response(JSON.stringify({ origins: ["https://wick.example.com"] }), { status: 200 });
+  }});
+  assert.deepEqual(await client.origins.set(["https://wick.example.com/"]), { origins: ["https://wick.example.com"] });
+  assert.equal(request.url, "http://127.0.0.1:19340/v1/origins");
+  assert.equal(request.init.method, "PUT");
+  assert.deepEqual(JSON.parse(request.init.body), { origins: ["https://wick.example.com/"] });
+});

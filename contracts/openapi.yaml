@@ -112,6 +112,18 @@ paths:
       responses:
         '200': { description: Opened or focused window }
         '404': { description: Shortcut not found }
+  /origins:
+    get:
+      summary: List websites paired with the local API (CORS allowlist)
+      responses:
+        '200': { description: 'Paired origins, e.g. {"origins":["https://wick.example.com"]}' }
+    put:
+      summary: Replace the paired websites. Browser requests from any other Origin get 403 origin_not_allowed
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '200': { description: Normalized, deduplicated origins }
+        '400': { description: 'invalid_origin: not a bare http(s) scheme://host[:port]' }
   /panels:
     get:
       summary: List session panels

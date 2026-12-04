@@ -14,6 +14,10 @@ export class DockPandaClient {
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
     };
+    this.origins = {
+      list: () => this.#request("/origins"),
+      set: (origins) => this.#request("/origins", { method: "PUT", body: { origins } }),
+    };
     this.apps = { list: () => this.#request("/apps") };
     this.windows = {
       listNative: (appId) => this.#request(`/apps/${encodeURIComponent(appId)}/windows`),

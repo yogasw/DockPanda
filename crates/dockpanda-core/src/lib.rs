@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 pub const STORE_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE_NAME: &str = "default";
+/// Upper bound on paired websites, so a bad client cannot grow the state file.
+pub const MAX_ALLOWED_ORIGINS: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Profile {
@@ -50,6 +52,10 @@ pub struct PersistedState {
     pub schema_version: u32,
     pub profiles: BTreeMap<Uuid, Profile>,
     pub shortcuts: BTreeMap<Uuid, Shortcut>,
+    /// Websites paired by the user. Only these origins may call the loopback
+    /// API from a browser page (CORS). Absent in older state files.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
 }
 
 impl Default for PersistedState {
@@ -63,6 +69,7 @@ impl Default for PersistedState {
             schema_version: STORE_VERSION,
             profiles: [(id, profile)].into(),
             shortcuts: BTreeMap::new(),
+            allowed_origins: Vec::new(),
         }
     }
 }
@@ -81,6 +88,29 @@ pub enum DomainError {
     InvalidShortcutName,
     #[error("shortcut was not found")]
     ShortcutNotFound,
+    #[error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com")]
+    InvalidOrigin,
+    #[error("too many paired websites")]
+    TooManyOrigins,
+}
+
+/// Normalizes a website origin ("https://Example.com:443/" → "https://example.com").
+/// Rejects paths, queries, fragments and credentials so a pairing always means
+/// exactly one origin.
+pub fn normalize_origin(raw: &str) -> Result<String, DomainError> {
+    let raw = raw.trim();
+    let url = Url::parse(raw).map_err(|_| DomainError::InvalidOrigin)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+    {
+        return Err(DomainError::InvalidOrigin);
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 pub fn validate_web_url(raw: &str) -> Result<Url, DomainError> {
@@ -149,6 +179,26 @@ impl PersistedState {
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
     }
 
+    /// Replaces the paired websites. Entries are normalized and deduplicated.
+    pub fn set_allowed_origins(&mut self, origins: &[String]) -> Result<&[String], DomainError> {
+        let mut out: Vec<String> = Vec::new();
+        for raw in origins {
+            let origin = normalize_origin(raw)?;
+            if !out.contains(&origin) {
+                out.push(origin);
+            }
+        }
+        if out.len() > MAX_ALLOWED_ORIGINS {
+            return Err(DomainError::TooManyOrigins);
+        }
+        self.allowed_origins = out;
+        Ok(&self.allowed_origins)
+    }
+
+    pub fn origin_allowed(&self, origin: &str) -> bool {
+        normalize_origin(origin).is_ok_and(|o| self.allowed_origins.contains(&o))
+    }
+
     pub fn update_shortcut_name(&mut self, id: Uuid, name: &str) -> Result<&Shortcut, DomainError> {
         let name = name.trim();
         if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
@@ -179,6 +229,50 @@ mod tests {
         ] {
             assert_eq!(validate_web_url(value), Err(DomainError::InvalidUrl));
         }
+    }
+
+    #[test]
+    fn pairs_only_clean_origins() {
+        let mut state = PersistedState::default();
+        let list = state
+            .set_allowed_origins(&[
+                "https://Wick.Example.com:443/".into(),
+                "http://localhost:8080".into(),
+                "https://wick.example.com".into(),
+            ])
+            .unwrap()
+            .to_vec();
+        assert_eq!(list, ["https://wick.example.com", "http://localhost:8080"]);
+        assert!(state.origin_allowed("https://wick.example.com"));
+        assert!(!state.origin_allowed("https://evil.example.com"));
+        for bad in [
+            "wick.example.com",
+            "https://wick.example.com/path",
+            "https://user@wick.example.com",
+            "https://wick.example.com/?q=1",
+            "file:///tmp",
+            "null",
+        ] {
+            assert_eq!(
+                state.set_allowed_origins(&[bad.into()]),
+                Err(DomainError::InvalidOrigin),
+                "{bad}"
+            );
+        }
+        let many: Vec<String> = (0..=MAX_ALLOWED_ORIGINS)
+            .map(|i| format!("https://h{i}.example.com"))
+            .collect();
+        assert_eq!(
+            state.set_allowed_origins(&many),
+            Err(DomainError::TooManyOrigins)
+        );
+    }
+
+    #[test]
+    fn old_state_without_origins_still_loads() {
+        let json = r#"{"schema_version":1,"profiles":{},"shortcuts":{}}"#;
+        let state: PersistedState = serde_json::from_str(json).unwrap();
+        assert!(state.allowed_origins.is_empty());
     }
 
     #[test]

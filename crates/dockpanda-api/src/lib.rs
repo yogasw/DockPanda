@@ -6,8 +6,12 @@ pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem};
 
 use axum::{
     body::Bytes,
-    extract::{ConnectInfo, Path, State},
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    extract::{ConnectInfo, Path, Request, State},
+    http::{
+        header::{self, AUTHORIZATION},
+        HeaderMap, HeaderValue, Method, StatusCode,
+    },
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -170,8 +174,125 @@ impl ApiServer {
                 axum::routing::patch(update_shortcut).delete(delete_shortcut),
             )
             .route("/v1/shortcuts/{id}/open", post(open_shortcut))
+            .route("/v1/origins", get(list_origins).put(set_origins))
+            .layer(middleware::from_fn_with_state(state.clone(), cors))
             .with_state(state)
     }
+}
+
+/// Browser pages may call the API only from a paired origin. Requests without
+/// an Origin header (native clients, the SDK under Node) are unaffected; every
+/// operation still needs the bearer token.
+async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Response {
+    let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    else {
+        return next.run(request).await;
+    };
+    let allowed = lock_and_load(&state.store).is_ok_and(|s| s.origin_allowed(&origin));
+    if !allowed {
+        return error(
+            StatusCode::FORBIDDEN,
+            "origin_not_allowed",
+            "Pair this website in DockPanda (Local API settings) before calling the API from it",
+        );
+    }
+    let private_network = request
+        .headers()
+        .contains_key("access-control-request-private-network");
+    let mut response = if request.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    let h = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&origin) {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    h.append(header::VARY, HeaderValue::from_static("Origin"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type, last-event-id"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    if private_network {
+        h.insert(
+            "access-control-allow-private-network",
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
+}
+
+#[derive(Serialize, Deserialize)]
+struct Origins {
+    origins: Vec<String>,
+}
+
+async fn list_origins(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    match lock_and_load(&state.store) {
+        Ok(data) => (
+            StatusCode::OK,
+            Json(Origins {
+                origins: data.allowed_origins,
+            }),
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+async fn set_origins(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let Ok(input) = serde_json::from_slice::<Origins>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Request body must contain an origins array",
+        );
+    };
+    let Ok(guard) = state.store.lock() else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "state_error",
+            "State lock poisoned",
+        );
+    };
+    let mut data = match guard.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let origins = match data.set_allowed_origins(&input.origins) {
+        Ok(list) => list.to_vec(),
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_origin", e.to_string()),
+    };
+    if let Err(e) = guard.save(&data) {
+        return store_error(e);
+    }
+    (StatusCode::OK, Json(Origins { origins })).into_response()
 }
 
 fn authorized(headers: &HeaderMap, expected: &RwLock<String>) -> bool {
@@ -887,6 +1008,130 @@ mod tests {
                 .unwrap_or_default()
                 .to_owned(),
         )
+    }
+
+    async fn call(
+        router: &Router,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &'static str,
+    ) -> Response {
+        let mut builder = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            builder = builder.header(*k, *v);
+        }
+        let mut request = builder.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        router.clone().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn paired_origin_gets_cors_and_others_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+
+        let refused = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[
+                auth,
+                ("origin", "https://wick.example.com"),
+                ("content-type", "application/json"),
+            ],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(refused).await,
+            (StatusCode::FORBIDDEN, "origin_not_allowed".into())
+        );
+
+        let bad = call(
+            &router,
+            "PUT",
+            "/v1/origins",
+            &[auth],
+            r#"{"origins":["https://x.example.com/path"]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(bad).await,
+            (StatusCode::BAD_REQUEST, "invalid_origin".into())
+        );
+        let paired = call(
+            &router,
+            "PUT",
+            "/v1/origins",
+            &[auth],
+            r#"{"origins":["https://Wick.Example.com/"]}"#,
+        )
+        .await;
+        assert_eq!(paired.status(), StatusCode::OK);
+        let bytes = to_bytes(paired.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["origins"][0], "https://wick.example.com");
+
+        let preflight = call(
+            &router,
+            "OPTIONS",
+            "/v1/windows",
+            &[
+                ("origin", "https://wick.example.com"),
+                ("access-control-request-method", "POST"),
+                ("access-control-request-private-network", "true"),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        let h = preflight.headers();
+        assert_eq!(h["access-control-allow-origin"], "https://wick.example.com");
+        assert_eq!(h["access-control-allow-private-network"], "true");
+        assert!(h["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("authorization"));
+
+        let opened = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[
+                auth,
+                ("origin", "https://wick.example.com"),
+                ("content-type", "application/json"),
+            ],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(opened.status(), StatusCode::CREATED);
+        assert_eq!(
+            opened.headers()["access-control-allow-origin"],
+            "https://wick.example.com"
+        );
+
+        let no_token = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[("origin", "https://wick.example.com")],
+            "{}",
+        )
+        .await;
+        assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
+        assert!(no_token
+            .headers()
+            .contains_key("access-control-allow-origin"));
+
+        let listed = call(&router, "GET", "/v1/origins", &[auth], "").await;
+        assert_eq!(listed.status(), StatusCode::OK);
     }
 
     #[tokio::test]

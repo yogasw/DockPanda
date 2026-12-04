@@ -43,6 +43,8 @@ export declare class DockPandaClient {
     remove(id: string): Promise<void>;
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
   };
+  /** Websites allowed to call the API from a browser page (CORS). */
+  origins: { list(): Promise<{ origins: string[] }>; set(origins: string[]): Promise<{ origins: string[] }> };
   apps: { list(): Promise<NativeApp[]> };
   windows: { listNative(appId: string): Promise<NativeWindow[]> };
   panels: {

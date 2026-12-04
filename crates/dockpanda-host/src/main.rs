@@ -45,7 +45,9 @@ fn main() {
             list_profiles,
             create_profile,
             get_api_info,
-            rotate_api_token
+            rotate_api_token,
+            list_allowed_origins,
+            set_allowed_origins
         ])
         .run(tauri::generate_context!())
         .expect("DockPanda failed to start");
@@ -360,6 +362,39 @@ fn create_profile(
         .clone();
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(profile)
+}
+
+/// Websites paired with the local API (CORS allowlist), for the shell's
+/// Local API dialog.
+#[tauri::command]
+fn list_allowed_origins(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<Vec<String>, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    Ok(state.allowed_origins)
+}
+
+#[tauri::command]
+fn set_allowed_origins(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    origins: Vec<String>,
+) -> Result<Vec<String>, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let list = state
+        .set_allowed_origins(&origins)
+        .map_err(|e| e.to_string())?
+        .to_vec();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(list)
 }
 
 struct AppWindowOpener {
