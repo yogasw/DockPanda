@@ -1,10 +1,16 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+mod connect;
 mod deeplink;
 pub mod os_shortcut;
 mod store;
 pub mod update;
 
+pub use connect::{
+    hash_token, local_origin, new_grant_token, unix_now, validate_connect_name, ConnectBroker,
+    ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant, DENY_COOLDOWN_SECS,
+    LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+};
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,8 +21,6 @@ use uuid::Uuid;
 
 pub const STORE_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE_NAME: &str = "default";
-/// Upper bound on paired websites, so a bad client cannot grow the state file.
-pub const MAX_ALLOWED_ORIGINS: usize = 32;
 /// Upper bound on a stored shortcut icon (the whole `data:` URL).
 pub const MAX_ICON_BYTES: usize = 256 * 1024;
 const ICON_PREFIXES: [&str; 5] = [
@@ -101,10 +105,13 @@ pub struct PersistedState {
     pub schema_version: u32,
     pub profiles: BTreeMap<Uuid, Profile>,
     pub shortcuts: BTreeMap<Uuid, Shortcut>,
-    /// Websites paired by the user. Only these origins may call the loopback
-    /// API from a browser page (CORS). Absent in older state files.
-    #[serde(default)]
+    /// Legacy paired-websites list. Read only to migrate into `grants`
+    /// ([`PersistedState::migrate_allowed_origins`]); never written back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_origins: Vec<String>,
+    /// Sites and apps the user allowed to use the local API, one per origin.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
 }
 
 impl Default for PersistedState {
@@ -119,6 +126,7 @@ impl Default for PersistedState {
             profiles: [(id, profile)].into(),
             shortcuts: BTreeMap::new(),
             allowed_origins: Vec::new(),
+            grants: Vec::new(),
         }
     }
 }
@@ -139,8 +147,10 @@ pub enum DomainError {
     ShortcutNotFound,
     #[error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com")]
     InvalidOrigin,
-    #[error("too many paired websites")]
-    TooManyOrigins,
+    #[error("too many connected apps")]
+    TooManyGrants,
+    #[error("app name must be 1 to 64 characters without control characters")]
+    InvalidConnectName,
     #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
@@ -367,31 +377,22 @@ impl PersistedState {
         Ok(shortcut)
     }
 
-    /// Replaces the paired websites. Entries are normalized and deduplicated.
-    pub fn set_allowed_origins(&mut self, origins: &[String]) -> Result<&[String], DomainError> {
-        let mut out: Vec<String> = Vec::new();
-        for raw in origins {
-            let origin = normalize_origin(raw)?;
-            if !out.contains(&origin) {
-                out.push(origin);
-            }
-        }
-        if out.len() > MAX_ALLOWED_ORIGINS {
-            return Err(DomainError::TooManyOrigins);
-        }
-        self.allowed_origins = out;
-        Ok(&self.allowed_origins)
-    }
-
     /// Initialization script for a dashboard page. It defines
-    /// `window.__DOCKPANDA__` only when the page's own origin is one of the
-    /// paired websites, so no other page ever sees the token.
+    /// `window.__DOCKPANDA__` only when the page's own origin has a grant, so
+    /// no other page ever sees the token.
     pub fn dashboard_bridge_script(&self, endpoint: &str, token: &str, version: &str) -> String {
-        dashboard_bridge_script(&self.allowed_origins, endpoint, token, version)
+        let origins: Vec<String> = self
+            .grants
+            .iter()
+            .filter(|g| !g.is_local())
+            .map(|g| g.origin.clone())
+            .collect();
+        dashboard_bridge_script(&origins, endpoint, token, version)
     }
 
+    /// True when a web origin has a grant (it may call the API from a browser page).
     pub fn origin_allowed(&self, origin: &str) -> bool {
-        normalize_origin(origin).is_ok_and(|o| self.allowed_origins.contains(&o))
+        normalize_origin(origin).is_ok_and(|o| self.grants.iter().any(|g| g.origin == o))
     }
 
     /// Removes a shortcut and returns it, so callers can close its panel.
@@ -452,7 +453,7 @@ mod tests {
         assert!(!old.dashboard);
         let mut state = PersistedState::default();
         state
-            .set_allowed_origins(&["https://wick.example.com".to_owned()])
+            .upsert_grant("https://wick.example.com", "Wick", hash_token("t"), 1)
             .unwrap();
         let script =
             state.dashboard_bridge_script("http://127.0.0.1:19340/v1", "tok\"</script>", "0.2.0");
@@ -478,43 +479,6 @@ mod tests {
         ] {
             assert_eq!(validate_web_url(value), Err(DomainError::InvalidUrl));
         }
-    }
-
-    #[test]
-    fn pairs_only_clean_origins() {
-        let mut state = PersistedState::default();
-        let list = state
-            .set_allowed_origins(&[
-                "https://Wick.Example.com:443/".into(),
-                "http://localhost:8080".into(),
-                "https://wick.example.com".into(),
-            ])
-            .unwrap()
-            .to_vec();
-        assert_eq!(list, ["https://wick.example.com", "http://localhost:8080"]);
-        assert!(state.origin_allowed("https://wick.example.com"));
-        assert!(!state.origin_allowed("https://evil.example.com"));
-        for bad in [
-            "wick.example.com",
-            "https://wick.example.com/path",
-            "https://user@wick.example.com",
-            "https://wick.example.com/?q=1",
-            "file:///tmp",
-            "null",
-        ] {
-            assert_eq!(
-                state.set_allowed_origins(&[bad.into()]),
-                Err(DomainError::InvalidOrigin),
-                "{bad}"
-            );
-        }
-        let many: Vec<String> = (0..=MAX_ALLOWED_ORIGINS)
-            .map(|i| format!("https://h{i}.example.com"))
-            .collect();
-        assert_eq!(
-            state.set_allowed_origins(&many),
-            Err(DomainError::TooManyOrigins)
-        );
     }
 
     #[test]
@@ -724,6 +688,7 @@ mod tests {
         let json = r#"{"schema_version":1,"profiles":{},"shortcuts":{}}"#;
         let state: PersistedState = serde_json::from_str(json).unwrap();
         assert!(state.allowed_origins.is_empty());
+        assert!(state.grants.is_empty());
     }
 
     #[test]
