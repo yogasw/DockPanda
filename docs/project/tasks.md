@@ -41,7 +41,7 @@ Last reviewed: 4 December 2026.
 | Typed ESM SDK installable from a packed tarball | <span class="st st-done">Done</span> | M2 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47364726108) |
 | Panel layout with revisions and overlap rejection | <span class="st st-done">Done</span> | M2 | Windows CI, two-panel layout |
 | SSE event stream with replay | <span class="st st-done">Done</span> | M2 | [Events](../reference/events) |
-| Pair a website: CORS allowlist and Private Network Access | <span class="st st-progress">In progress</span> | M2 | [Pair a website](../guide/pair-a-website) |
+| Connect a site or app: Allow / Deny, per-origin grants, CORS and Private Network Access | <span class="st st-progress">In progress</span> | M2 | [Connect a site or app](../guide/connect-a-site) |
 | Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-progress">In progress</span> | M2 | SDK and API tests exist; shared fixtures pending |
 | Remaining events: fullscreen, badge, notification, capabilities changed | <span class="st st-open">Open</span> | M2 | Defined in the plan, not emitted yet |
 | `dockpanda://open?url=` deep link, validated in core, no token needed | <span class="st st-progress">In progress</span> | M2 | [Deep links](../guide/deep-links). Parsing is tested; click behavior per OS is not verified |

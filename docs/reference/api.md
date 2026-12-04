@@ -3,15 +3,15 @@
 DockPanda serves an HTTP API on the loopback interface only.
 
 - **Base URL:** `http://127.0.0.1:19340/v1`
-- **Auth:** `Authorization: Bearer <local-token>` on every request. Copy the token from **Settings → Local API**; rotating it there revokes all clients.
+- **Auth:** `Authorization: Bearer <token>` on every request except `/health` and [`/connect`](#connect). Apps get their own token by [asking the user](../guide/connect-a-site); scripts on the same machine can use the master token under **Connected apps → Advanced (for developers)**, where replacing it revokes it.
 - **Format:** JSON bodies, `Content-Type: application/json`.
 - **Contract:** [`contracts/openapi.yaml`](https://github.com/yogasw/DockPanda/blob/develop/contracts/openapi.yaml) (OpenAPI 3.1, API version `1`).
-- **Browsers:** only [paired origins](../guide/pair-a-website) may call from a web page.
+- **Browsers:** only [connected origins](../guide/connect-a-site) may call from a web page; any page may ask to connect.
 
 Health probe, no token needed: `GET /health` → `204 No Content`.
 
 ```sh
-export DOCKPANDA_TOKEN="…"   # from Local API settings
+export DOCKPANDA_TOKEN="…"   # master token, or a grant token from /v1/connect
 alias dp='curl -sS -H "Authorization: Bearer $DOCKPANDA_TOKEN" -H "Content-Type: application/json"'
 ```
 
@@ -30,12 +30,15 @@ Every error uses the same envelope:
 | 400 | `invalid_profile` | Profile name is empty, too long, or a duplicate. |
 | 400 | `invalid_shortcut` | Shortcut name, `iconId`, `icon` or `themeColor` is invalid, or `isolated` was combined with `profile`. |
 | 502 | `fetch_failed` | [`POST /v1/apps/inspect`](#post-v1-apps-inspect) could not load the page. The message says why. |
-| 400 | `invalid_origin` | An origin is not a clean HTTP(S) origin. |
+| 400 | `invalid_origin` | The `Origin` header is not a clean HTTP(S) origin. |
+| 400 | `origin_required`, `invalid_name` | [`POST /v1/connect`](#post-v1-connect) has no origin or local name, or the name is invalid. |
 | 400 | `invalid_layout`, `layout_invalid` | Layout geometry or item list is invalid. |
 | 400 | `invalid_geometry` | `x`, `y`, `width`, `height` on `POST /v1/panels` are partial or out of range. |
-| 401 | `unauthorized` | Token missing, wrong or rotated. |
+| 401 | `unauthorized` | Token missing, wrong, replaced or revoked, or a grant token used from another origin. |
 | 403 | `loopback_only` | The request did not come from a loopback address. |
-| 403 | `origin_not_allowed` | A browser page called from an origin that is not paired. |
+| 403 | `origin_not_allowed` | A browser page called from an origin the user has not connected. |
+| 404 | `request_not_found`, `grant_not_found` | Unknown or expired connect request; no grant for that origin. |
+| 429 | `request_pending`, `recently_denied` | Another connect request is waiting; this origin was denied in the last 24 hours. |
 | 404 | `profile_not_found` | No profile with that name. |
 | 404 | `shortcut_not_found` | No shortcut with that ID. |
 | 404 | `panel_not_found` | No panel with that ID in this session. |
@@ -132,7 +135,7 @@ dp -X POST http://127.0.0.1:19340/v1/shortcuts \
 | `standalone` | boolean | Default `false`. Marks an installed app. A custom shell decides its own chrome. |
 | `showAddressBar` | boolean | Default `false`. The built-in launcher shows the address bar for this app. Without it an app opens with its name, icon and profile in the header. |
 | `isolated` | boolean | Default `false`. Creates a profile named `app-<name>` (`app-<name>-2`, `-3` when taken) and uses it, so the app has its own cookies and sign-ins. Cannot be combined with `profile`. |
-| `dashboard` | boolean | Default `false`. When `true` and the page's origin is [paired](../guide/pair-a-website), the page gets the [dashboard bridge](../guide/build-a-browser#the-dashboard-bridge) (`window.__DOCKPANDA__`). |
+| `dashboard` | boolean | Default `false`. When `true` and the page's origin is [connected](../guide/connect-a-site), the page gets the [dashboard bridge](../guide/build-a-browser#the-dashboard-bridge) (`window.__DOCKPANDA__`). |
 
 Returns `201` with the shortcut. Errors: `400 invalid_request | invalid_url | invalid_shortcut`, `404 profile_not_found`.
 
@@ -287,17 +290,70 @@ dp -X PUT http://127.0.0.1:19340/v1/window/fullscreen -d '{"enabled":true}'
 
 The response is the **actual** state after the change. Errors: `400 invalid_request`, `422 unsupported_capability`, `500 fullscreen_failed`.
 
-## Origins <Badge type="tip" text="new" />
+## Connect
 
-### `GET /v1/origins`
+How a site or app gets its own key without a copied token. The user answers **Allow** or **Deny** in DockPanda. See [Connect a site or app](../guide/connect-a-site) for the flow and the [SDK](./sdk#dockpanda-connect-options) call that wraps it.
 
-```json
-{ "origins": ["https://wick.example.com"] }
+### `POST /v1/connect`
+
+No bearer token. A browser page is identified by its `Origin` header; a local script sends `{"name": "...", "kind": "local"}` and no `Origin`. `name` is 1 to 64 characters and is shown on the card (for a browser page it defaults to the origin).
+
+```sh
+curl -X POST http://127.0.0.1:19340/v1/connect \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Backup script","kind":"local"}'
 ```
 
-### `PUT /v1/origins`
+```json
+{ "requestId": "3f0c2c1e-8b0e-4a35-9a5e-2f8f3a6b7c10" }
+```
 
-Replace the list of paired origins (same body and response). At most 32 origins are stored. Errors: `400 invalid_request`, `400 invalid_origin`, `401`. See [Pair a website](../guide/pair-a-website).
+| Status | Code | When |
+|---|---|---|
+| `202` | | The request is waiting for the user. Emits `connect.requested` on [events](./events). |
+| `400` | `invalid_request` | Body is not a JSON object. |
+| `400` | `origin_required` | No `Origin` header and no `{"kind": "local", "name": …}`. |
+| `400` | `invalid_origin` | The `Origin` header is not an HTTP(S) origin (for example `null`). |
+| `400` | `invalid_name` | `name` is empty, too long or has control characters. |
+| `429` | `request_pending` | Another request is waiting for the user. Try again shortly. |
+| `429` | `recently_denied` | The user denied this origin in the last 24 hours. `Retry-After` says how many seconds remain. |
+
+### `GET /v1/connect/{requestId}`
+
+No bearer token. Long-polls for up to 25 seconds, then answers `pending`, so call it in a loop. It answers only the requester that made the request (the same `Origin`, or no `Origin` for a local script); anyone else gets `404 request_not_found`.
+
+```json
+{ "status": "pending" }
+{ "status": "allowed", "token": "dpg_…" }
+{ "status": "denied" }
+```
+
+The `token` is returned **exactly once**, on the first poll after Allow. A later poll answers `{ "status": "allowed" }` without it. An unanswered request expires after three minutes and reads as `denied`. After a while the request is forgotten (`404 request_not_found`).
+
+### Using a grant token
+
+A grant token is a bearer token for one origin. It works for every endpoint except grant management. It is accepted only from the origin it was issued to (a local script's token only without an `Origin` header); from any other origin it gets `401 unauthorized`.
+
+## Grants
+
+### `GET /v1/grants`
+
+Everything the user allowed. Needs the **master token** and no `Origin` header (a connected app cannot list or revoke others).
+
+```json
+{
+  "grants": [
+    { "origin": "https://app.example.com", "name": "My dashboard", "local": false,
+      "createdAt": 1796400000, "lastUsedAt": 1796403600, "hasToken": true }
+  ]
+}
+```
+
+`createdAt` and `lastUsedAt` are Unix seconds. `hasToken` is `false` for a website migrated from the old pairing list: it can call the API only after it connects again. Token hashes are never returned.
+
+### `DELETE /v1/grants?origin=<origin>`
+
+Revokes one grant (`204`). Its token stops working at once and its event streams end. Same authentication as `GET`. `404 grant_not_found` when there is none. A local script's origin is `local:<lowercase name>`.
 
 ## Events
 
