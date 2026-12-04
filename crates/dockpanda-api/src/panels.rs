@@ -532,6 +532,9 @@ pub async fn panel_action(
             "panel_not_found",
             "The requested panel does not exist",
         ),
+        Err(message) if message == "panel_action_unsupported" => {
+            unsupported("This action does not apply to this kind of panel")
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "panel_action_failed",

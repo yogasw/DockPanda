@@ -3,6 +3,8 @@ use tauri::Manager;
 
 #[path = "extensions.rs"]
 mod extensions;
+#[path = "native_panels.rs"]
+mod native_panels;
 
 use crate::{load_or_create_token, new_token, save_token};
 
@@ -26,6 +28,7 @@ pub fn run() {
             store.load()?;
             app.manage(ActivePanel::default());
             app.manage(PanelRegistry::default());
+            app.manage(native_panels::NativeHost::default());
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
             app.manage(api.clone());
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
@@ -66,10 +69,26 @@ pub fn run() {
             get_api_info,
             rotate_api_token,
             list_allowed_origins,
-            set_allowed_origins
+            set_allowed_origins,
+            list_native_apps,
+            list_native_windows,
+            create_native_shortcut
         ])
-        .run(tauri::generate_context!())
-        .expect("DockPanda failed to start");
+        .build(tauri::generate_context!())
+        .expect("DockPanda failed to start")
+        .run(|app, event| match event {
+            // Embedded app windows go back to the desktop before the launcher
+            // window is destroyed, which would destroy them with it.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => native_panels::release_all(app),
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                native_panels::release_all(app)
+            }
+            _ => {}
+        });
 }
 
 #[tauri::command]
@@ -238,6 +257,8 @@ fn open_profile_window(
                 label.clone(),
                 dockpanda_api::PanelDescriptor {
                     panel_id: label.clone(),
+                    kind: dockpanda_api::PanelKind::Web,
+                    native_window: None,
                     url: parsed.to_string(),
                     profile_id: profile.id,
                     profile: profile.name.clone(),
@@ -460,6 +481,9 @@ fn active_webview(
 }
 
 fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
+    if native_panels::is_native(app, label) {
+        return native_panels::activate(app, label);
+    }
     let active = app.state::<ActivePanel>();
     let mut active = active
         .0
@@ -475,9 +499,7 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
             for id in visible {
-                if let Some(webview) = app.get_webview(&id) {
-                    let _ = webview.hide();
-                }
+                let _ = native_panels::hide_view(app, &id);
                 if let Some(panel) = state.panels.get_mut(&id) {
                     panel.visible = false;
                 }
@@ -541,9 +563,7 @@ fn hide_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<()
         .map_err(|_| "Active panel lock poisoned".to_owned())?
         .clone();
     if let Some(label) = label {
-        if let Some(webview) = app.get_webview(&label) {
-            webview.hide().map_err(|e| e.to_string())?;
-        }
+        native_panels::hide_view(&app, &label)?;
         if let Some(registry) = app.try_state::<PanelRegistry>() {
             if let Ok(mut state) = registry.state.lock() {
                 if let Some(panel) = state.panels.get_mut(&label) {
@@ -881,6 +901,21 @@ async fn open_shortcut(
         .profiles
         .get(&shortcut.profile_id)
         .ok_or_else(|| dockpanda_core::DomainError::ProfileNotFound.to_string())?;
+    if shortcut.kind == dockpanda_core::ShortcutKind::Native {
+        let target = shortcut
+            .native
+            .clone()
+            .ok_or_else(|| "Native shortcut has no target".to_owned())?;
+        // Waits for the app's window, so it runs off the async runtime.
+        let opener = opener.inner().clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            opener
+                .open_native_shortcut(id, &target)
+                .map(|panel| panel.panel_id)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     opener.open_shortcut(
         id,
         &shortcut.url,
@@ -1047,6 +1082,7 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     }
 
     fn list_panels(&self) -> Result<Vec<dockpanda_api::PanelDescriptor>, String> {
+        native_panels::reap(&self.app);
         let registry = self.app.state::<PanelRegistry>();
         let state = registry
             .state
@@ -1055,7 +1091,10 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         Ok(state
             .panels
             .values()
-            .filter(|panel| self.app.get_webview(&panel.panel_id).is_some())
+            .filter(|panel| {
+                panel.kind == dockpanda_api::PanelKind::Native
+                    || self.app.get_webview(&panel.panel_id).is_some()
+            })
             .cloned()
             .collect())
     }
@@ -1106,6 +1145,103 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     ) -> Result<dockpanda_api::PanelLayout, String> {
         self.dispatch(move |app| apply_panel_layout(&app, layout))
     }
+
+    fn native_unavailable_reason(&self) -> Option<&'static str> {
+        native_panels::unavailable_reason()
+    }
+
+    fn list_native_apps(&self) -> Result<Vec<dockpanda_core::NativeApp>, String> {
+        dockpanda_native::list_apps()
+    }
+
+    fn list_native_windows(
+        &self,
+        app_id: &str,
+    ) -> Result<Vec<dockpanda_core::NativeWindow>, String> {
+        dockpanda_native::list_windows(app_id)
+    }
+
+    fn open_native_panel(
+        &self,
+        window_id: &str,
+        placement: &dockpanda_api::PanelPlacement,
+    ) -> Result<dockpanda_api::PanelDescriptor, String> {
+        let (window_id, placement) = (window_id.to_owned(), *placement);
+        self.dispatch(move |app| {
+            native_panels::open(
+                &app,
+                &window_id,
+                (!placement.is_empty()).then_some(placement),
+                None,
+            )
+        })
+    }
+
+    fn open_native_shortcut(
+        &self,
+        shortcut_id: uuid::Uuid,
+        target: &dockpanda_core::NativeTarget,
+    ) -> Result<dockpanda_api::PanelDescriptor, String> {
+        native_panels::open_shortcut(self, shortcut_id, target)
+    }
+}
+
+/// Running apps with windows the shell can embed (Add server → Desktop app).
+#[tauri::command]
+async fn list_native_apps(
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_core::NativeApp>, String> {
+    ensure_trusted_shell(&window)?;
+    if let Some(reason) = native_panels::unavailable_reason() {
+        return Err(reason.to_owned());
+    }
+    tauri::async_runtime::spawn_blocking(dockpanda_native::list_apps)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_native_windows(
+    window: tauri::Webview,
+    app_id: String,
+) -> Result<Vec<dockpanda_core::NativeWindow>, String> {
+    ensure_trusted_shell(&window)?;
+    if let Some(reason) = native_panels::unavailable_reason() {
+        return Err(reason.to_owned());
+    }
+    tauri::async_runtime::spawn_blocking(move || dockpanda_native::list_windows(&app_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Saves a desktop app window as a shortcut that reopens after a restart.
+#[tauri::command]
+fn create_native_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    name: String,
+    exe_path: String,
+    window_title: Option<String>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    if let Some(reason) = native_panels::unavailable_reason() {
+        return Err(reason.to_owned());
+    }
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let shortcut = state
+        .create_native_shortcut(
+            &name,
+            dockpanda_core::NativeTarget {
+                exe_path,
+                window_title: window_title.filter(|title| !title.trim().is_empty()),
+            },
+        )
+        .map_err(|e| e.to_string())?
+        .clone();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(shortcut)
 }
 
 #[tauri::command]
@@ -1162,7 +1298,7 @@ fn apply_panel_layout(
         (state.revision, previous, state.panels.clone())
     };
     for item in &layout.items {
-        if app.get_webview(&item.id).is_none() || !descriptors.contains_key(&item.id) {
+        if !panel_exists(app, &item.id) || !descriptors.contains_key(&item.id) {
             return Err("panel_not_found".into());
         }
     }
@@ -1170,18 +1306,9 @@ fn apply_panel_layout(
     let restore = |items: &[dockpanda_api::PanelLayoutItem]| -> Result<(), String> {
         let mut failures = Vec::new();
         for item in items {
-            if let Some(webview) = app.get_webview(&item.id) {
-                let bounds = layout_bounds(app, item);
-                if let Err(error) = webview.set_bounds(bounds) {
-                    failures.push(error.to_string());
-                }
-                let result = if item.visible {
-                    webview.show()
-                } else {
-                    webview.hide()
-                };
-                if let Err(error) = result {
-                    failures.push(error.to_string());
+            if panel_exists(app, &item.id) {
+                if let Err(error) = place_panel(app, item) {
+                    failures.push(error);
                 }
             }
         }
@@ -1198,21 +1325,8 @@ fn apply_panel_layout(
     ordered.sort_by_key(|item| item.z);
     let mut apply_error = None;
     for item in ordered {
-        let Some(webview) = app.get_webview(&item.id) else {
-            apply_error = Some("Page panel is unavailable".to_owned());
-            break;
-        };
-        if let Err(error) = webview.set_bounds(layout_bounds(app, item)) {
-            apply_error = Some(error.to_string());
-            break;
-        }
-        let result = if item.visible {
-            webview.show()
-        } else {
-            webview.hide()
-        };
-        if let Err(error) = result {
-            apply_error = Some(error.to_string());
+        if let Err(error) = place_panel(app, item) {
+            apply_error = Some(error);
             break;
         }
     }
@@ -1283,10 +1397,41 @@ fn apply_panel_layout(
     }
     drop(state);
     drop(active);
-    if let Some(webview) = top.and_then(|id| app.get_webview(&id)) {
-        let _ = webview.set_focus();
+    if let Some(id) = top {
+        if let Some(webview) = app.get_webview(&id) {
+            let _ = webview.set_focus();
+        } else {
+            native_panels::focus(app, &id);
+        }
     }
     Ok(layout)
+}
+
+/// A panel is a page webview or an embedded app window.
+fn panel_exists(app: &tauri::AppHandle, id: &str) -> bool {
+    app.get_webview(id).is_some() || native_panels::is_native(app, id)
+}
+
+/// Moves a panel to its layout rectangle and shows or hides it.
+fn place_panel(
+    app: &tauri::AppHandle,
+    item: &dockpanda_api::PanelLayoutItem,
+) -> Result<(), String> {
+    if native_panels::is_native(app, &item.id) {
+        return native_panels::place(app, item);
+    }
+    let webview = app
+        .get_webview(&item.id)
+        .ok_or_else(|| "Page panel is unavailable".to_owned())?;
+    webview
+        .set_bounds(layout_bounds(app, item))
+        .map_err(|e| e.to_string())?;
+    if item.visible {
+        webview.show()
+    } else {
+        webview.hide()
+    }
+    .map_err(|e| e.to_string())
 }
 
 fn layout_bounds(app: &tauri::AppHandle, item: &dockpanda_api::PanelLayoutItem) -> tauri::Rect {
@@ -1302,6 +1447,9 @@ fn apply_panel_action(
     id: &str,
     action: dockpanda_api::PanelAction,
 ) -> Result<dockpanda_api::PanelDescriptor, String> {
+    if native_panels::is_native(app, id) {
+        return native_panels::apply_action(app, id, action);
+    }
     let Some(mut descriptor) = app
         .state::<PanelRegistry>()
         .state
@@ -1410,6 +1558,9 @@ fn navigate_panel(
     id: &str,
     url: &str,
 ) -> Result<dockpanda_api::PanelDescriptor, String> {
+    if native_panels::is_native(app, id) {
+        return Err("panel_action_unsupported".into());
+    }
     let parsed = dockpanda_core::validate_web_url(url).map_err(|e| e.to_string())?;
     let webview = app
         .get_webview(id)

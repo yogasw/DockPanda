@@ -26,6 +26,13 @@ pub fn launch(_exe_path: &str) -> Result<(), String> {
     Err(REASON.into())
 }
 
+pub fn wait_for_window(
+    _target: &NativeTarget,
+    _timeout: std::time::Duration,
+) -> Option<NativeWindow> {
+    None
+}
+
 /// Holds nothing here; exists so the host code is the same on every OS.
 #[derive(Default)]
 pub struct Embedder;
