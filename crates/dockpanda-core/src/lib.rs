@@ -15,6 +15,15 @@ pub const STORE_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE_NAME: &str = "default";
 /// Upper bound on paired websites, so a bad client cannot grow the state file.
 pub const MAX_ALLOWED_ORIGINS: usize = 32;
+/// Upper bound on a stored shortcut icon (the whole `data:` URL).
+pub const MAX_ICON_BYTES: usize = 256 * 1024;
+const ICON_PREFIXES: [&str; 5] = [
+    "data:image/png;base64,",
+    "data:image/svg+xml;base64,",
+    "data:image/webp;base64,",
+    "data:image/x-icon;base64,",
+    "data:image/vnd.microsoft.icon;base64,",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Profile {
@@ -37,6 +46,17 @@ pub struct Shortcut {
     /// its origin is a paired website.
     #[serde(default)]
     pub dashboard: bool,
+    /// Site icon as a `data:` URL (png, svg, webp or ico, at most
+    /// [`MAX_ICON_BYTES`]). Validated with [`validate_icon`].
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Theme color of the site (`#rgb` or `#rrggbb`).
+    #[serde(default)]
+    pub theme_color: Option<String>,
+    /// Opens the page as an installed app: the dashboard decides the chrome
+    /// (no address bar) where the host supports it.
+    #[serde(default)]
+    pub standalone: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +118,67 @@ pub enum DomainError {
     InvalidOrigin,
     #[error("too many paired websites")]
     TooManyOrigins,
+    #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
+    InvalidIcon,
+    #[error("theme color must look like #rgb or #rrggbb")]
+    InvalidThemeColor,
+}
+
+/// Checks a shortcut icon: a base64 `data:` URL with an allowed image type and
+/// a bounded size. Returns it unchanged.
+pub fn validate_icon(icon: &str) -> Result<&str, DomainError> {
+    let prefix = ICON_PREFIXES
+        .iter()
+        .find(|prefix| icon.starts_with(*prefix))
+        .ok_or(DomainError::InvalidIcon)?;
+    let body = &icon[prefix.len()..];
+    if icon.len() > MAX_ICON_BYTES
+        || body.is_empty()
+        || !body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    {
+        return Err(DomainError::InvalidIcon);
+    }
+    Ok(icon)
+}
+
+/// Checks a theme color and returns it lower-cased.
+pub fn validate_theme_color(color: &str) -> Result<String, DomainError> {
+    let color = color.trim();
+    let digits = color
+        .strip_prefix('#')
+        .ok_or(DomainError::InvalidThemeColor)?;
+    if !matches!(digits.len(), 3 | 6) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(DomainError::InvalidThemeColor);
+    }
+    Ok(color.to_ascii_lowercase())
+}
+
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    for ch in name.chars() {
+        if ch.is_alphanumeric() {
+            slug.extend(ch.to_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "app".into()
+    } else {
+        // Profile names are capped at 64 bytes; "app-" takes four and a clash
+        // suffix a few more.
+        let mut out = String::new();
+        for ch in slug.chars() {
+            if out.len() + ch.len_utf8() > 48 {
+                break;
+            }
+            out.push(ch);
+        }
+        out.trim_end_matches('-').to_owned()
+    }
 }
 
 /// Normalizes a website origin ("https://Example.com:443/" → "https://example.com").
@@ -153,6 +234,19 @@ impl PersistedState {
         Ok(self.profiles.get(&id).expect("inserted profile"))
     }
 
+    /// Creates a profile of its own for an installed app: `app-<slug>`, with
+    /// `-2`, `-3`… appended when the name is taken.
+    pub fn create_app_profile(&mut self, name: &str) -> Result<&Profile, DomainError> {
+        let base = format!("app-{}", slugify(name));
+        let mut candidate = base.clone();
+        let mut n = 2;
+        while self.profile_by_name(&candidate).is_some() {
+            candidate = format!("{base}-{n}");
+            n += 1;
+        }
+        self.create_profile(&candidate)
+    }
+
     pub fn resolve_profile(&self, name: Option<&str>) -> Result<&Profile, DomainError> {
         self.profile_by_name(name.unwrap_or(DEFAULT_PROFILE_NAME))
             .ok_or(DomainError::ProfileNotFound)
@@ -181,6 +275,9 @@ impl PersistedState {
                 fullscreen: false,
                 icon_id: None,
                 dashboard: false,
+                icon: None,
+                theme_color: None,
+                standalone: false,
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
@@ -334,6 +431,87 @@ mod tests {
             state.set_allowed_origins(&many),
             Err(DomainError::TooManyOrigins)
         );
+    }
+
+    #[test]
+    fn old_shortcuts_load_without_the_app_fields() {
+        let old: Shortcut = serde_json::from_str(
+            r#"{"id":"00000000-0000-0000-0000-000000000001","name":"a","url":"https://example.com/","profileId":"00000000-0000-0000-0000-000000000002"}"#,
+        )
+        .unwrap();
+        assert!(old.icon.is_none() && old.theme_color.is_none() && !old.standalone);
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("themeColor").is_some() && json["standalone"] == false);
+    }
+
+    #[test]
+    fn validates_icons() {
+        assert!(validate_icon("data:image/png;base64,iVBORw0KGgo=").is_ok());
+        assert!(validate_icon("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=").is_ok());
+        assert!(validate_icon("data:image/webp;base64,UklGRg==").is_ok());
+        assert!(validate_icon("data:image/x-icon;base64,AAABAA==").is_ok());
+        for bad in [
+            "",
+            "https://example.com/a.png",
+            "data:text/html;base64,PGI+",
+            "data:image/gif;base64,R0lG",
+            "data:image/png,rawbytes",
+            "data:image/png;base64,",
+            "data:image/png;base64,a b\"onload=",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(validate_icon(bad), Err(DomainError::InvalidIcon), "{bad}");
+        }
+        let big = format!("data:image/png;base64,{}", "A".repeat(MAX_ICON_BYTES));
+        assert_eq!(validate_icon(&big), Err(DomainError::InvalidIcon));
+        let limit = "data:image/png;base64,";
+        let fits = format!("{limit}{}", "A".repeat(MAX_ICON_BYTES - limit.len()));
+        assert!(validate_icon(&fits).is_ok());
+    }
+
+    #[test]
+    fn validates_theme_colors() {
+        assert_eq!(validate_theme_color("#FFF").unwrap(), "#fff");
+        assert_eq!(validate_theme_color(" #1A2b3C ").unwrap(), "#1a2b3c");
+        for bad in [
+            "",
+            "fff",
+            "#ffff",
+            "#12345g",
+            "red",
+            "#",
+            "rgb(0,0,0)",
+            "#ffffff;x",
+        ] {
+            assert_eq!(
+                validate_theme_color(bad),
+                Err(DomainError::InvalidThemeColor),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn app_profiles_get_unique_slugged_names() {
+        let mut state = PersistedState::default();
+        assert_eq!(
+            state.create_app_profile("Acme Mail!").unwrap().name,
+            "app-acme-mail"
+        );
+        assert_eq!(
+            state.create_app_profile("Acme Mail").unwrap().name,
+            "app-acme-mail-2"
+        );
+        assert_eq!(
+            state.create_app_profile("acme  mail").unwrap().name,
+            "app-acme-mail-3"
+        );
+        assert_eq!(state.create_app_profile("???").unwrap().name, "app-app");
+        assert_eq!(
+            state.create_app_profile("Café Ünï").unwrap().name,
+            "app-café-ünï"
+        );
+        assert_eq!(state.profiles.len(), 6);
     }
 
     #[test]
