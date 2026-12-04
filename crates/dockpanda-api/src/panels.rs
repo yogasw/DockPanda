@@ -18,6 +18,51 @@ pub struct PanelDescriptor {
     pub profile_id: Uuid,
     pub profile: String,
     pub visible: bool,
+    /// The page's document title; empty until the page reports one.
+    pub title: String,
+}
+
+/// Where a new panel goes, in logical pixels inside the launcher window (the
+/// same space as [`PanelLayoutItem`]). Geometry is all or nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PanelPlacement {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub visible: Option<bool>,
+}
+
+impl PanelPlacement {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn geometry(&self) -> Option<(f64, f64, f64, f64)> {
+        Some((self.x?, self.y?, self.width?, self.height?))
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let parts = [self.x, self.y, self.width, self.height];
+        let given = parts.iter().filter(|part| part.is_some()).count();
+        if given == 0 {
+            return Ok(());
+        }
+        let Some((x, y, width, height)) = self.geometry() else {
+            return Err("x, y, width and height must be given together");
+        };
+        if ![x, y, width, height].into_iter().all(f64::is_finite)
+            || x < 0.0
+            || y < 0.0
+            || width <= 0.0
+            || height <= 0.0
+            || x + width > 16_384.0
+            || y + height > 16_384.0
+        {
+            return Err("Panel geometry is out of range");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -61,10 +106,13 @@ impl PanelLayout {
                 return Err("layout_invalid:geometry_out_of_range");
             }
         }
+        // Visible panels may overlap only when their `z` differ: the higher z
+        // is drawn on top. Equal z on overlapping panels stays an error.
         for (index, a) in self.items.iter().enumerate() {
             for b in self.items.iter().skip(index + 1) {
                 if a.visible
                     && b.visible
+                    && a.z == b.z
                     && a.x < b.x + b.width
                     && a.x + a.width > b.x
                     && a.y < b.y + b.height
@@ -86,11 +134,18 @@ pub enum PanelAction {
     Show,
     Maximize,
     Close,
+    Back,
+    Forward,
+    Reload,
+    Stop,
+    Navigate,
 }
 
 #[derive(Deserialize)]
 pub struct ActionRequest {
     action: PanelAction,
+    /// Required by `navigate`, ignored by every other action.
+    url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +154,11 @@ struct PanelRequest {
     target: Target,
     profile: Option<String>,
     slot_id: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    visible: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +202,16 @@ pub async fn open_panel(
             )
         }
     };
+    let placement = PanelPlacement {
+        x: request.x,
+        y: request.y,
+        width: request.width,
+        height: request.height,
+        visible: request.visible,
+    };
+    if let Err(message) = placement.validate() {
+        return error(StatusCode::BAD_REQUEST, "invalid_geometry", message);
+    }
     let data = match lock_and_load(&state.store) {
         Ok(data) => data,
         Err(e) => return store_error(e),
@@ -157,7 +227,10 @@ pub async fn open_panel(
         }
         Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()),
     };
-    match state.opener.open(url.as_str(), profile.id, &profile.name) {
+    match state
+        .opener
+        .open_placed(url.as_str(), profile.id, &profile.name, &placement)
+    {
         Ok(panel_id) => {
             state.events.opened(&panel_id, profile.id);
             (
@@ -167,10 +240,14 @@ pub async fn open_panel(
                     url: url.into(),
                     profile_id: profile.id,
                     profile: profile.name.clone(),
-                    visible: true,
+                    visible: placement.visible.unwrap_or(true),
+                    title: String::new(),
                 }),
             )
                 .into_response()
+        }
+        Err(message) if message == "panel_placement_unsupported" => {
+            unsupported("Placing a panel is unavailable on this backend")
         }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -236,7 +313,7 @@ pub async fn set_layout(
         let (status, message) = match code {
             "layout_overlap_unsupported" => (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "Overlapping visible panels are not supported by this backend",
+                "Overlapping visible panels need different z values",
             ),
             _ => (StatusCode::BAD_REQUEST, "Invalid panel layout geometry"),
         };
@@ -294,7 +371,28 @@ pub async fn panel_action(
             )
         }
     };
-    match state.opener.panel_action(&id, action.action) {
+    let result = if action.action == PanelAction::Navigate {
+        let Some(url) = action.url.as_deref() else {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "The navigate action requires a url",
+            );
+        };
+        match validate_web_url(url) {
+            Ok(url) => state.opener.panel_navigate(&id, url.as_str()),
+            Err(_) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_url",
+                    "URL must use HTTP or HTTPS",
+                )
+            }
+        }
+    } else {
+        state.opener.panel_action(&id, action.action)
+    };
+    match result {
         Ok(panel) => {
             state
                 .events

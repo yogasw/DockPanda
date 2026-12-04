@@ -48,6 +48,7 @@ export default defineConfig({
           items: [
             { text: 'Use with wick', link: '/guide/wick' },
             { text: 'Pair a website', link: '/guide/pair-a-website' },
+            { text: 'Build an in-app browser', link: '/guide/build-a-browser' },
             { text: 'Deep links', link: '/guide/deep-links' },
             { text: 'Android and iOS', link: '/guide/mobile' },
             { text: 'Build your own launcher', link: '/guide/build-your-own' }
