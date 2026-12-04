@@ -47,6 +47,9 @@ pub trait WindowOpener: Send + Sync + 'static {
     fn supports_panel_layout(&self) -> bool {
         false
     }
+    fn get_layout(&self) -> Result<PanelLayout, String> {
+        Err("Panel layout is unavailable".into())
+    }
     fn set_layout(&self, _layout: PanelLayout) -> Result<PanelLayout, String> {
         Err("Panel layout is unavailable".into())
     }
@@ -135,7 +138,7 @@ impl ApiServer {
             )
             .route(
                 "/v1/panels/layout",
-                axum::routing::patch(panels::set_layout),
+                get(panels::get_layout).patch(panels::set_layout),
             )
             .route("/v1/panels/{id}/actions", post(panels::panel_action))
             .route(
@@ -1064,6 +1067,46 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "layout_overlap_unsupported".into()
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn replacing_the_token_revokes_the_previous_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = ApiServer::new("first".into());
+        let router = server.router(
+            Store::new(dir.path().join("state.json")),
+            Arc::new(TestOpener),
+        );
+        let request = |token: &str| {
+            Request::builder()
+                .uri("/v1/capabilities")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request("first"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        server.replace_token("second".into()).unwrap();
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request("first"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router.oneshot(request("second")).await.unwrap().status(),
+            StatusCode::OK
         );
     }
 }

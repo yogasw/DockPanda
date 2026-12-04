@@ -126,6 +126,15 @@ paths:
         '201': { description: Opened panel descriptor }
         '422': { $ref: '#/components/responses/Unsupported' }
   /panels/layout:
+    get:
+      summary: Read the latest committed layout and its revision
+      responses:
+        '200':
+          description: Current workspace layout
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PanelLayout' }
+        '422': { $ref: '#/components/responses/Unsupported' }
     patch:
       summary: Apply an atomic, revisioned panel layout
       description: Coordinates are logical pixels relative to the workspace content area. Visible rectangles must not overlap.

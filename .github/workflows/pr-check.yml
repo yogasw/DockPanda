@@ -42,6 +42,7 @@ jobs:
           cargo clippy --locked -p dockpanda-core -p dockpanda-api -p xtask --all-targets -- -D warnings
           npm --prefix sdk ci
           npm --prefix sdk test
+          npm --prefix examples/add-server-dashboard test
       - name: Package SDK
         run: |
           mkdir sdk-pkg

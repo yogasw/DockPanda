@@ -39,6 +39,7 @@ fn main() {
             navigate_back,
             navigate_forward,
             reload_active,
+            shell_fullscreen,
             hide_active_panel,
             show_active_panel,
             list_profiles,
@@ -478,17 +479,25 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     }
 
     fn set_fullscreen(&self, enabled: bool) -> Result<bool, String> {
-        self.dispatch(move |app| {
-            let window = app
-                .get_window("main")
-                .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
-            window.set_fullscreen(enabled).map_err(|e| e.to_string())?;
-            window.is_fullscreen().map_err(|e| e.to_string())
-        })
+        self.dispatch(move |app| set_workspace_fullscreen(&app, Some(enabled)))
     }
 
     fn supports_panel_layout(&self) -> bool {
         true
+    }
+
+    fn get_layout(&self) -> Result<dockpanda_api::PanelLayout, String> {
+        let registry = self.app.state::<PanelRegistry>();
+        let state = registry
+            .state
+            .lock()
+            .map_err(|_| "Panel registry lock poisoned".to_owned())?;
+        let mut items = state.layout.values().cloned().collect::<Vec<_>>();
+        items.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+        Ok(dockpanda_api::PanelLayout {
+            revision: state.revision,
+            items,
+        })
     }
 
     fn set_layout(
@@ -497,6 +506,26 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     ) -> Result<dockpanda_api::PanelLayout, String> {
         self.dispatch(move |app| apply_panel_layout(&app, layout))
     }
+}
+
+#[tauri::command]
+fn shell_fullscreen(window: tauri::Webview, enabled: Option<bool>) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    set_workspace_fullscreen(window.app_handle(), enabled)
+}
+
+fn set_workspace_fullscreen(app: &tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
+    let enabled = match enabled {
+        Some(value) => value,
+        None => !window.is_fullscreen().map_err(|error| error.to_string())?,
+    };
+    window
+        .set_fullscreen(enabled)
+        .map_err(|error| error.to_string())?;
+    window.is_fullscreen().map_err(|error| error.to_string())
 }
 
 fn apply_panel_layout(
@@ -673,6 +702,7 @@ fn apply_panel_action(
     let webview = app
         .get_webview(id)
         .ok_or_else(|| "panel_not_found".to_owned())?;
+    let mut maximized_geometry = None;
     match action {
         dockpanda_api::PanelAction::Focus | dockpanda_api::PanelAction::Show => {
             activate_webview(app, id)?;
@@ -694,16 +724,15 @@ fn apply_panel_action(
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
             let scale = window.scale_factor().map_err(|e| e.to_string())?;
             let size = window.inner_size().map_err(|e| e.to_string())?;
+            let width = f64::from(size.width) / scale;
+            let height = (f64::from(size.height) / scale - 58.0).max(1.0);
             webview
                 .set_bounds(tauri::Rect {
                     position: tauri::LogicalPosition::new(0.0, 58.0).into(),
-                    size: tauri::LogicalSize::new(
-                        f64::from(size.width) / scale,
-                        (f64::from(size.height) / scale - 58.0).max(1.0),
-                    )
-                    .into(),
+                    size: tauri::LogicalSize::new(width, height).into(),
                 })
                 .map_err(|e| e.to_string())?;
+            maximized_geometry = Some((width, height));
             descriptor.visible = true;
         }
         dockpanda_api::PanelAction::Close => {
@@ -728,6 +757,12 @@ fn apply_panel_action(
         state.panels.insert(id.to_owned(), descriptor.clone());
         if let Some(item) = state.layout.get_mut(id) {
             item.visible = descriptor.visible;
+            if let Some((width, height)) = maximized_geometry {
+                item.x = 0.0;
+                item.y = 0.0;
+                item.width = width;
+                item.height = height;
+            }
         }
     }
     Ok(descriptor)

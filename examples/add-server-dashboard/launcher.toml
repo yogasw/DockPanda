@@ -1,0 +1,7 @@
+[app]
+id = "com.example.dockpanda.addserver"
+name = "DockPanda Add Server Dashboard"
+
+[shell]
+assets_dir = "examples/add-server-dashboard"
+start_url = "http://127.0.0.1:4173"

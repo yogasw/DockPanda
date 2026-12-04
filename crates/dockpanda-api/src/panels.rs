@@ -194,6 +194,23 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
     }
 }
 
+pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return unauthorized();
+    }
+    if !state.opener.supports_panel_layout() {
+        return unsupported("Panel layout is unavailable on this backend");
+    }
+    match state.opener.get_layout() {
+        Ok(layout) => Json(layout).into_response(),
+        Err(message) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "layout_read_failed",
+            message,
+        ),
+    }
+}
+
 pub async fn set_layout(
     State(state): State<ApiState>,
     headers: HeaderMap,

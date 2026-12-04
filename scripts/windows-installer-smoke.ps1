@@ -98,6 +98,30 @@ try {
     if ($profiles[0] -eq $profiles[1] -or $panels[0] -eq $panels[1]) {
         throw 'The two profile requests returned duplicate identifiers'
     }
+    $layoutUrl = "$api/v1/panels/layout"
+    $current = Invoke-RestMethod $layoutUrl -Headers $headers -TimeoutSec 10
+    $layout = @{
+        revision = $current.revision + 1
+        items = @(
+            @{ id = $panels[0]; x = 0; y = 0; width = 400; height = 400; z = 0; visible = $true },
+            @{ id = $panels[1]; x = 420; y = 0; width = 400; height = 400; z = 1; visible = $true }
+        )
+    } | ConvertTo-Json -Depth 4 -Compress
+    $result = Invoke-RestMethod $layoutUrl -Method Patch -Headers $headers `
+        -ContentType 'application/json' -Body $layout -TimeoutSec 15
+    $readback = Invoke-RestMethod $layoutUrl -Headers $headers -TimeoutSec 10
+    if ($readback.revision -ne $result.revision -or @($readback.items | Where-Object visible).Count -ne 2) {
+        throw 'The saved panel layout did not expose both panes at the accepted revision'
+    }
+    $stale = Invoke-WebRequest $layoutUrl -Method Patch -Headers $headers `
+        -ContentType 'application/json' -Body $layout -TimeoutSec 15 -SkipHttpErrorCheck
+    if ($stale.StatusCode -ne 409) { throw 'The launcher accepted a stale panel layout revision' }
+    Write-Host 'Verified two visible panel panes and rejection of a stale layout revision'
+    foreach ($enabled in $true, $false) {
+        $fullscreen = Invoke-RestMethod "$api/v1/window/fullscreen" -Method Put -Headers $headers `
+            -ContentType 'application/json' -Body (@{ enabled = $enabled } | ConvertTo-Json -Compress) -TimeoutSec 15
+        if ($fullscreen.enabled -ne $enabled) { throw "Fullscreen state did not become $enabled" }
+    }
     foreach ($name in 'personal', 'work') { Open-TestPage $name 'verify' | Out-Null }
 
     if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000)) {

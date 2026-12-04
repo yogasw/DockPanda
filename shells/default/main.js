@@ -37,6 +37,22 @@ for (const [id, action] of [["back", "back"], ["forward", "forward"], ["reload",
   });
 }
 
+const fullscreen = document.getElementById("fullscreen");
+async function setFullscreen(enabled) {
+  try {
+    const active = await window.__TAURI__.core.invoke("shell_fullscreen", { enabled });
+    fullscreen.setAttribute("aria-pressed", String(active));
+  } catch (error) {
+    status.textContent = String(error);
+  }
+}
+fullscreen.addEventListener("click", () => { void setFullscreen(null); });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
+    void setFullscreen(false);
+  }
+});
+
 window.__TAURI__.event.listen("panel-opened", ({ payload }) => {
   document.body.classList.add("has-panel");
   address.value = payload.url;

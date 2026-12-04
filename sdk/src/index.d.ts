@@ -47,6 +47,7 @@ export declare class DockPandaClient {
   windows: { listNative(appId: string): Promise<NativeWindow[]> };
   panels: {
     list(): Promise<Panel[]>;
+    getLayout(): Promise<Layout>;
     setLayout(layout: Layout): Promise<Layout>;
     focus(id: string): Promise<Panel>;
     hide(id: string): Promise<Panel>;

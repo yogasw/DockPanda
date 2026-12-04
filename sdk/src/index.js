@@ -20,6 +20,7 @@ export class DockPandaClient {
     };
     this.panels = {
       list: () => this.#request("/panels"),
+      getLayout: () => this.#request("/panels/layout"),
       setLayout: (layout) => this.#request("/panels/layout", { method: "PATCH", body: layout }),
       focus: (id) => this.#panelAction(id, "focus"),
       hide: (id) => this.#panelAction(id, "hide"),
