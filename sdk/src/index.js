@@ -29,6 +29,11 @@ export class DockPandaClient {
       update: (id, shortcut) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "PATCH", body: shortcut }),
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
+      createDesktopShortcut: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/desktop-shortcut`, { method: "POST" }),
+    };
+    this.settings = {
+      get: () => this.#request("/settings"),
+      set: (settings) => this.#request("/settings", { method: "PUT", body: settings }),
     };
     // Managing grants needs the master token; a connected app cannot list or revoke others.
     this.grants = {
@@ -62,6 +67,19 @@ export class DockPandaClient {
       close: (id) => this.#panelAction(id, "close"),
     };
     this.window = {
+      get: () => this.#request("/window"),
+      minimize: () => this.#windowAction("minimize"),
+      maximize: () => this.#windowAction("maximize"),
+      unmaximize: () => this.#windowAction("unmaximize"),
+      restore: () => this.#windowAction("restore"),
+      hide: () => this.#windowAction("hide"),
+      show: () => this.#windowAction("show"),
+      focus: () => this.#windowAction("focus"),
+      close: () => this.#windowAction("close"),
+      quit: () => this.#windowAction("quit"),
+      setAlwaysOnTop: (enabled) => this.#request("/window/always-on-top", { method: "PUT", body: { enabled } }),
+      setSize: (width, height) => this.#request("/window/size", { method: "PUT", body: { width, height } }),
+      setPosition: (x, y) => this.#request("/window/position", { method: "PUT", body: { x, y } }),
       setFullscreen: (enabled) => this.#request("/window/fullscreen", { method: "PUT", body: { enabled } }),
     };
     this.notifications = {
@@ -82,6 +100,10 @@ export class DockPandaClient {
 
   openPanel(request) {
     return this.#request("/panels", { method: "POST", body: request });
+  }
+
+  #windowAction(action) {
+    return this.#request("/window/actions", { method: "POST", body: { action } });
   }
 
   #panelAction(id, action, extra = {}) {

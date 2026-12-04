@@ -293,3 +293,65 @@ test("connect can be aborted and validates the app name", async () => {
   await assert.rejects(DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), signal: controller.signal, ...fast }), (e) => e.code === "aborted");
   await assert.rejects(DockPanda.connect({ name: " ", fetch, scope: browserScope() }), TypeError);
 });
+
+function windowRecorder(reply = { ok: true }, status = 200) {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init = {}) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : undefined });
+    return status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(reply), { status });
+  }});
+  return { client, requests };
+}
+
+test("window controls call the window endpoints with the right body", async () => {
+  const { client, requests } = windowRecorder({ visible: true });
+  await client.window.get();
+  for (const action of ["minimize", "maximize", "unmaximize", "restore", "hide", "show", "focus", "close", "quit"]) {
+    await client.window[action]();
+  }
+  await client.window.setAlwaysOnTop(true);
+  await client.window.setSize(1024, 700);
+  await client.window.setPosition(-20, 40);
+  await client.window.setFullscreen(false);
+  const base = "http://127.0.0.1:19340/v1";
+  assert.deepEqual(requests[0], { url: `${base}/window`, method: "GET", body: undefined });
+  const actions = requests.slice(1, 10);
+  assert.ok(actions.every((r) => r.url === `${base}/window/actions` && r.method === "POST"));
+  assert.deepEqual(actions.map((r) => r.body.action), ["minimize", "maximize", "unmaximize", "restore", "hide", "show", "focus", "close", "quit"]);
+  assert.deepEqual(requests.slice(10), [
+    { url: `${base}/window/always-on-top`, method: "PUT", body: { enabled: true } },
+    { url: `${base}/window/size`, method: "PUT", body: { width: 1024, height: 700 } },
+    { url: `${base}/window/position`, method: "PUT", body: { x: -20, y: 40 } },
+    { url: `${base}/window/fullscreen`, method: "PUT", body: { enabled: false } },
+  ]);
+});
+
+test("window control rejects with the stable unsupported code on mobile", async () => {
+  const { client } = windowRecorder({ error: { code: "unsupported_capability", message: "no window" } }, 422);
+  await assert.rejects(client.window.minimize(), (error) => error.code === "unsupported_capability" && error.status === 422);
+});
+
+test("settings, shortcut updates and desktop shortcuts use their endpoints", async () => {
+  const { client, requests } = windowRecorder({ closeToTray: true, startMinimized: false, path: "/home/user/Desktop/Acme.desktop" });
+  assert.equal((await client.settings.set({ closeToTray: true })).closeToTray, true);
+  await client.settings.get();
+  await client.shortcuts.update("abc/1", { name: "Acme", showAddressBar: true, standalone: true, fullscreen: false, profile: "work", icon: null });
+  const created = await client.shortcuts.createDesktopShortcut("abc/1");
+  assert.equal(created.path, "/home/user/Desktop/Acme.desktop");
+  const base = "http://127.0.0.1:19340/v1";
+  assert.deepEqual(requests, [
+    { url: `${base}/settings`, method: "PUT", body: { closeToTray: true } },
+    { url: `${base}/settings`, method: "GET", body: undefined },
+    { url: `${base}/shortcuts/abc%2F1`, method: "PATCH", body: { name: "Acme", showAddressBar: true, standalone: true, fullscreen: false, profile: "work", icon: null } },
+    { url: `${base}/shortcuts/abc%2F1/desktop-shortcut`, method: "POST", body: undefined },
+  ]);
+});
+
+test("window.state events reach subscribers", async () => {
+  const frame = { id: "e1", type: "window.state", panelId: "", payload: { minimized: true } };
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(`data: ${JSON.stringify(frame)}\n\n`) });
+  const events = [];
+  for await (const event of client.events.subscribe()) events.push(event);
+  assert.equal(events[0].type, "window.state");
+  assert.equal(events[0].payload.minimized, true);
+});
