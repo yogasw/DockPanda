@@ -1,0 +1,7 @@
+[app]
+id = "com.example.dockpanda.custom"
+name = "DockPanda Custom"
+
+[shell]
+assets_dir = "examples/custom-shell/assets"
+start_url = ""

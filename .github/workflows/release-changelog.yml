@@ -1,0 +1,61 @@
+name: Refresh DockPanda changelog
+
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpanda-changelog
+  cancel-in-progress: false
+
+jobs:
+  changelog:
+    if: "!startsWith(github.event.head_commit.message, 'chore: sync changelog')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Update changelog PR
+        env:
+          GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DOCKPANDA_GEMINI_MODEL: ${{ vars.DOCKPANDA_GEMINI_MODEL }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN to update changelog PRs}"
+          git fetch origin --tags
+          target=$(git rev-parse HEAD)
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n $latest ]]; then
+            base=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)' --grep='^Develop-Head:' "$latest")
+          else
+            base=$(git rev-list --max-parents=0 HEAD)
+          fi
+          [[ $base =~ ^[a-f0-9]{40}$ ]]
+          {
+            printf '# Changelog\n\n## Unreleased\n\n'
+            python3 scripts/release-notes.py "$base" "$target" "$GITHUB_REPOSITORY" --resolve-prs
+            while read -r tag; do
+              [[ -n $tag ]] || continue
+              printf '\n'
+              gh release view "$tag" --json body --jq .body
+            done < <(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          } > CHANGELOG.md
+          git add CHANGELOG.md
+          git diff --cached --quiet && exit 0
+          git config user.name 'DockPanda release'
+          git config user.email 'dockpanda-release@users.noreply.github.com'
+          git commit -m "chore: sync changelog"
+          gh auth setup-git
+          branch=automation/changelog
+          remote_sha=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
+          if [[ -z $(gh pr list --base develop --head "$branch" --json number --jq '.[0].number // empty') ]]; then
+            gh pr create --base develop --head "$branch" --title "chore: sync changelog" --body "Update Unreleased and the published version notes."
+          fi

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DockPanda",
+  "version": "0.1.0",
+  "identifier": "com.dockpanda.desktop",
+  "build": {
+    "frontendDist": "../../shells/default"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "DockPanda",
+        "width": 1100,
+        "height": 760,
+        "url": "index.html"
+      }
+    ],
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi",
+      "deb",
+      "appimage",
+      "dmg"
+    ],
+    "shortDescription": "A profile-based desktop web launcher",
+    "category": "Utility",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
+    "android": {
+      "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "dockpanda"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "dockpanda"
+          ],
+          "appLink": false
+        }
+      ]
+    }
+  }
+}

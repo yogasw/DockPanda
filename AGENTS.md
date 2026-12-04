@@ -1,0 +1,9 @@
+# DockPanda repository guide
+
+- `crates/dockpanda-core` owns URL validation, profile state and persistence. Keep the core independent of GUI and HTTP frameworks.
+- `crates/dockpanda-api` adapts the loopback protocol to the core. The desktop host supplies native operations.
+- `crates/dockpanda-host` owns the webviews and OS integration. Keep third-party integration behavior out of the core.
+- `shells/` contains launcher UI. `contracts/` defines versioned wire schemas, and `sdk/` exposes the TypeScript-facing client.
+- Use a feature branch and open a PR into develop. Run core/API tests, SDK tests, formatting, and the platform checks relevant to the change. Report what was verified on real platform runners.
+- Stable dependency and toolchain versions must be pinned and tested. Commit lockfiles with dependency changes.
+- Only a release batch promotes changes to master. Preserve the Develop-Head trailer and squash the batch into one commit.
