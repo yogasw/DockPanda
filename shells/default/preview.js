@@ -44,7 +44,8 @@ export function previewStore() {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null }));
     seed.origins = ["https://wick.example.com"];
-    seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true };
+    seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
+    seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
     seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
     seed.shortcuts[5] = { ...seed.shortcuts[5], icon: previewIcon("G", "#16a34a"), themeColor: "#16a34a", standalone: false };
   }
@@ -82,9 +83,22 @@ export async function previewInvoke(command, args = {}) {
         profile = { id: `p${Date.now()}`, name };
         data.profiles.push(profile);
       }
-      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null, icon: args.icon ?? null, themeColor: args.themeColor ?? null, standalone: Boolean(args.standalone) };
+      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null, icon: args.icon ?? null, themeColor: args.themeColor ?? null, standalone: Boolean(args.standalone), showAddressBar: Boolean(args.showAddressBar) };
       data.shortcuts.push(created); previewSave(); return created;
     }
+    case "update_shortcut": {
+      const found = data.shortcuts.find((item) => item.id === args.id);
+      if (!found) throw new Error("shortcut not found");
+      if (args.profile != null) {
+        const profile = data.profiles.find((item) => item.name === args.profile);
+        if (!profile) throw new Error("profile not found");
+        found.profileId = profile.id;
+      }
+      if (args.showAddressBar != null) found.showAddressBar = Boolean(args.showAddressBar);
+      previewSave(); return { ...found };
+    }
+    case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }
+    case "app_version": return "0.3.0";
     case "inspect_app": return previewInspect(args.url);
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }
