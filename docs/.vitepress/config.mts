@@ -79,6 +79,8 @@ export default defineConfig({
           text: 'Project',
           items: [
             { text: 'Tasks & roadmap', link: '/project/tasks' },
+            { text: 'CI measurements', link: '/project/ci-measurements' },
+            { text: 'CI cache', link: '/project/ci-cache' },
             { text: 'Contributing', link: '/project/contributing' },
             { text: 'Changelog', link: '/project/changelog' }
           ]
