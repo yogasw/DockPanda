@@ -40,7 +40,8 @@ The menu opens over the app without leaving it:
 | Profiles | Lists profiles and creates a new one. |
 | Show address bar | Per app, remembered. Only shown inside an app. |
 | Create desktop shortcut | Only shown inside an app, on desktop. See [Desktop shortcuts](#desktop-shortcuts). |
-| Local API, Updates, Fullscreen, About | Settings and information. |
+| Local API, Updates, Fullscreen | Settings. |
+| About | Version, platform, updates, reinstall and links. See [Updates](./updates). |
 
 While the menu, the profile list or a dialog is open, the page is hidden so the popover is not covered by it, and it comes back when you close it. The keyboard works too: arrow keys move, Esc closes.
 
