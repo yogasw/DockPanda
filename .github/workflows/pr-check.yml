@@ -77,12 +77,6 @@ jobs:
         working-directory: crates/dockpanda-host
         shell: bash
         run: npx --yes "@tauri-apps/cli@$TAURI_CLI_VERSION" build --bundles msi,nsis -- --locked
-      - name: Install, launch and uninstall MSI
-        shell: pwsh
-        run: |
-          $msi = Get-ChildItem target/release/bundle/msi -Filter '*.msi' -File | Select-Object -First 1
-          if (!$msi) { throw 'Windows MSI bundle is missing' }
-          ./scripts/windows-installer-smoke.ps1 -Msi $msi.FullName -Version (Get-Content VERSION -Raw).Trim()
       - name: Checksum installers
         working-directory: target/release/bundle
         shell: bash
@@ -99,6 +93,12 @@ jobs:
             target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
+      - name: Install, launch and uninstall MSI
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem target/release/bundle/msi -Filter '*.msi' -File | Select-Object -First 1
+          if (!$msi) { throw 'Windows MSI bundle is missing' }
+          ./scripts/windows-installer-smoke.ps1 -Msi $msi.FullName -Version (Get-Content VERSION -Raw).Trim()
 
   unix:
     if: inputs.candidate_ref != '' || github.base_ref == 'develop'
@@ -125,7 +125,7 @@ jobs:
           package-manager-cache: false
       - name: Install Linux desktop dependencies
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install --yes libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+        run: sudo apt-get update && sudo apt-get install --yes libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev xvfb
       - name: Stage version metadata
         run: python3 scripts/stage-version.py
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
@@ -155,3 +155,34 @@ jobs:
             target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14
+      - name: Install and launch Linux package
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(target/release/bundle/deb/*.deb)
+          test -f "${packages[0]}"
+          sudo apt-get install -y "$PWD/${packages[0]}"
+          dockpanda --version | grep -F -- "$(cat VERSION)"
+          xvfb-run --auto-servernum dockpanda &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true' EXIT
+          curl --fail --silent --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:19340/health
+      - name: Mount and launch macOS package
+        if: matrix.target == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          images=(target/release/bundle/dmg/*.dmg)
+          test -f "${images[0]}"
+          mount="$RUNNER_TEMP/dockpanda-volume"
+          mkdir "$mount"
+          hdiutil attach "${images[0]}" -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount" -force' EXIT
+          app="$mount/DockPanda.app"
+          binary="$app/Contents/MacOS/dockpanda"
+          "$binary" --version | grep -F -- "$(cat VERSION)"
+          "$binary" &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true; hdiutil detach "$mount" -force' EXIT
+          curl --fail --silent --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:19340/health

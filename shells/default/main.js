@@ -44,10 +44,32 @@ window.__TAURI__.event.listen("panel-opened", ({ payload }) => {
 });
 window.__TAURI__.event.listen("panel-navigated", ({ payload }) => { address.value = payload; });
 
+const profileDialog = document.querySelector("#profile-dialog");
+document.querySelector("#add-profile").addEventListener("click", () => {
+  document.querySelector("#profile-name").value = "";
+  void window.__TAURI__.core.invoke("hide_active_panel").then(() => {
+    profileDialog.showModal();
+    document.querySelector("#profile-name").focus();
+  });
+});
+profileDialog.addEventListener("close", () => { void window.__TAURI__.core.invoke("show_active_panel"); });
+document.querySelector("#profile-cancel").addEventListener("click", () => profileDialog.close());
+document.querySelector("#profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = document.querySelector("#profile-name").value.trim();
+  try {
+    const item = await window.__TAURI__.core.invoke("create_profile", { name });
+    const option = new Option(item.name, item.name, true, true);
+    profile.add(option);
+    profileDialog.close();
+  } catch (error) { document.querySelector("#profile-status").textContent = String(error); }
+});
+
 document.querySelector("#api-settings").addEventListener("click", async () => {
-  try { await refreshApiInfo(); apiDialog.showModal(); apiStatus.textContent = ""; }
+  try { await window.__TAURI__.core.invoke("hide_active_panel"); await refreshApiInfo(); apiDialog.showModal(); apiStatus.textContent = ""; }
   catch (error) { status.textContent = `Local API is unavailable: ${error}`; }
 });
+apiDialog.addEventListener("close", () => { void window.__TAURI__.core.invoke("show_active_panel"); });
 document.querySelector("#copy-token").addEventListener("click", async () => {
   await navigator.clipboard.writeText(apiToken.value);
   apiStatus.textContent = "Token copied to clipboard.";

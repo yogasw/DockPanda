@@ -78,7 +78,91 @@ paths:
       responses:
         '201': { description: Profile created }
         '400': { description: Invalid or duplicate profile name }
+  /shortcuts:
+    get:
+      summary: List persisted shortcuts
+      responses:
+        '200': { description: Shortcut records }
+    post:
+      summary: Persist a shortcut
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '201': { description: Persisted shortcut }
+  /shortcuts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      summary: Update an existing shortcut
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '200': { description: Updated shortcut }
+        '404': { description: Shortcut not found }
+    delete:
+      summary: Remove a persisted shortcut
+      responses:
+        '204': { description: Shortcut removed }
+        '404': { description: Shortcut not found }
+  /shortcuts/{id}/open:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      summary: Open or focus the shortcut panel in the local workspace
+      responses:
+        '200': { description: Opened or focused window }
+        '404': { description: Shortcut not found }
+  /panels:
+    get:
+      summary: List session panels
+      responses:
+        '200': { description: Panel descriptors }
+        '422': { $ref: '#/components/responses/Unsupported' }
+    post:
+      summary: Open a panel
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '201': { description: Opened panel descriptor }
+        '422': { $ref: '#/components/responses/Unsupported' }
+  /panels/{id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      summary: Focus, hide, show, maximize, or close a session panel
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '200': { description: Panel descriptor after the action }
+        '404': { description: Panel not found }
+        '422': { $ref: '#/components/responses/Unsupported' }
+  /window/fullscreen:
+    put:
+      summary: Set fullscreen on the workspace window
+      requestBody:
+        $ref: '#/components/requestBodies/JsonInput'
+      responses:
+        '200': { description: Actual fullscreen state }
+        '422': { $ref: '#/components/responses/Unsupported' }
 components:
+  parameters:
+    Id:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+  requestBodies:
+    JsonInput:
+      required: true
+      content:
+        application/json:
+          schema: { type: object }
+  responses:
+    Unsupported:
+      description: The selected backend or target does not implement this capability
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   schemas:

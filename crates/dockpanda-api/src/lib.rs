@@ -1,6 +1,8 @@
 //! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
 
 mod events;
+mod panels;
+pub use panels::{PanelAction, PanelDescriptor};
 
 use axum::{
     body::Bytes,
@@ -31,6 +33,19 @@ pub trait WindowOpener: Send + Sync + 'static {
         profile_name: &str,
     ) -> Result<String, String> {
         self.open(url, profile_id, profile_name)
+    }
+
+    fn supports_panel_management(&self) -> bool {
+        false
+    }
+    fn list_panels(&self) -> Result<Vec<PanelDescriptor>, String> {
+        Err("Panel management is unavailable".into())
+    }
+    fn panel_action(&self, _id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
+        Err("Panel management is unavailable".into())
+    }
+    fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
+        Err("Fullscreen is unavailable".into())
     }
 }
 
@@ -108,6 +123,37 @@ impl ApiServer {
             .route("/v1/capabilities", get(get_capabilities))
             .route("/v1/windows", post(open_window))
             .route("/v1/events", get(subscribe_events))
+            .route(
+                "/v1/panels",
+                get(panels::list_panels).post(panels::open_panel),
+            )
+            .route(
+                "/v1/panels/layout",
+                axum::routing::patch(panels::unsupported_operation),
+            )
+            .route("/v1/panels/{id}/actions", post(panels::panel_action))
+            .route(
+                "/v1/window/fullscreen",
+                axum::routing::put(panels::set_fullscreen),
+            )
+            .route("/v1/apps", get(panels::unsupported_operation))
+            .route("/v1/apps/{id}/windows", get(panels::unsupported_operation))
+            .route(
+                "/v1/panels/{id}/notification-permission",
+                get(panels::unsupported_operation).post(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/panels/{id}/notification-policy",
+                axum::routing::put(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/panels/{id}/audio",
+                axum::routing::put(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/audio/cues/{id}/play",
+                post(panels::unsupported_operation),
+            )
             .route("/v1/profiles", get(list_profiles).post(create_profile))
             .route("/v1/shortcuts", get(list_shortcuts).post(create_shortcut))
             .route(
@@ -164,8 +210,7 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
     for name in [
         "apps",
         "nativeWindows",
-        "panels",
-        "fullscreen",
+        "panelLayout",
         "notifications",
         "audio",
         "recipes",
@@ -176,6 +221,16 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             Capability {
                 available: false,
                 reason: Some("This backend capability is not implemented yet"),
+            },
+        );
+    }
+    let available = state.opener.supports_panel_management();
+    for name in ["panels", "fullscreen"] {
+        features.insert(
+            name,
+            Capability {
+                available,
+                reason: (!available).then_some("Panel management is unavailable on this backend"),
             },
         );
     }
@@ -751,6 +806,10 @@ mod tests {
 
     struct TestOpener;
     impl WindowOpener for TestOpener {
+        fn supports_panel_management(&self) -> bool {
+            true
+        }
+
         fn open(
             &self,
             _url: &str,
@@ -891,5 +950,38 @@ mod tests {
         let event = std::str::from_utf8(&bytes).unwrap();
         assert!(event.contains("event: panel.changed"));
         assert!(event.contains(r#""panelId":"win-test""#));
+    }
+
+    #[tokio::test]
+    async fn web_panels_return_a_versioned_descriptor() {
+        let response = send(
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"target":{"type":"web","url":"https://example.com"}}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["panelId"], "win-test");
+        assert_eq!(json["profile"], "default");
+        assert_eq!(json["visible"], true);
+    }
+
+    #[tokio::test]
+    async fn unsupported_native_targets_have_stable_error_codes() {
+        let response = send(
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"target":{"type":"native","appId":"com.example.notes"}}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".into()
+            ),
+        );
     }
 }

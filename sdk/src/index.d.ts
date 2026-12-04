@@ -9,7 +9,7 @@ export type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };
 export interface OpenPanelRequest { target: PanelTarget; profile?: string; slotId?: string }
-export interface Panel extends OpenPanelRequest { panelId: string }
+export interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean }
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
@@ -48,11 +48,11 @@ export declare class DockPandaClient {
   panels: {
     list(): Promise<Panel[]>;
     setLayout(layout: Layout): Promise<Layout>;
-    focus(id: string): Promise<void>;
-    hide(id: string): Promise<void>;
-    show(id: string): Promise<void>;
-    maximize(id: string): Promise<void>;
-    close(id: string): Promise<void>;
+    focus(id: string): Promise<Panel>;
+    hide(id: string): Promise<Panel>;
+    show(id: string): Promise<Panel>;
+    maximize(id: string): Promise<Panel>;
+    close(id: string): Promise<Panel>;
   };
   window: { setFullscreen(enabled: boolean): Promise<{ enabled: boolean }> };
   notifications: {

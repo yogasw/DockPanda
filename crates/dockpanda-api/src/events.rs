@@ -1,3 +1,4 @@
+use super::PanelAction;
 use axum::response::sse::Event;
 use serde::Serialize;
 use std::{
@@ -42,19 +43,34 @@ impl EventBus {
     }
 
     pub fn opened(&self, panel_id: &str, profile_id: Uuid) {
+        self.emit(panel_id, profile_id, "panel.changed", "opened");
+    }
+
+    pub fn action(&self, panel_id: &str, profile_id: Uuid, action: PanelAction) {
+        let (kind, action) = match action {
+            PanelAction::Focus => ("panel.changed", "focused"),
+            PanelAction::Hide => ("panel.changed", "hidden"),
+            PanelAction::Show => ("panel.changed", "shown"),
+            PanelAction::Maximize => ("panel.changed", "maximized"),
+            PanelAction::Close => ("panel.closed", "closed"),
+        };
+        self.emit(panel_id, profile_id, kind, action);
+    }
+
+    fn emit(&self, panel_id: &str, profile_id: Uuid, kind: &'static str, action: &'static str) {
         let Ok(mut recent) = self.recent.lock() else {
             return;
         };
         let event = PanelEvent {
             id: Uuid::new_v4(),
-            kind: "panel.changed",
+            kind,
             timestamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|elapsed| elapsed.as_millis() as u64)
                 .unwrap_or_default(),
             profile_id,
             panel_id: panel_id.to_owned(),
-            payload: Opened { action: "opened" },
+            payload: Opened { action },
         };
         if recent.len() == RETAINED_EVENTS {
             recent.pop_front();
