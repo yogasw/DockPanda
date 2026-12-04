@@ -191,6 +191,7 @@ pub(super) fn open(
         serde_json::json!({
             "windowId": panel_id,
             "kind": "native",
+            "url": "",
             "title": window.title,
         }),
     );
