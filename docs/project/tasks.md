@@ -71,14 +71,14 @@ Last reviewed: 5 December 2026.
 |---|---|---|---|
 | Windows 0.1.0 x64 installers (MSI, EXE), install/launch/uninstall smoke | <span class="st st-done">Done</span> | M5 | [Windows artifacts](https://github.com/yogasw/DockPanda/actions/runs/47363459116/artifacts/15854069364) |
 | Android APK built in CI and attached to releases (single-page mode) | <span class="st st-done">Done</span> | M5 | `DockPanda_0.3.0_android-arm64.apk` in [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); device test tracked below |
-| Android APK install and launch on an emulator | <span class="st st-progress">In progress</span> | M5 | [Android and iOS](../guide/mobile). Built in CI. [Emulator job](./ci-measurements#android-emulator) (API 34, x86_64) added, results pending; no physical device test |
+| Android APK install and launch on an emulator | <span class="st st-done">Done</span> | M5 | [Emulator job](https://github.com/yogasw/DockPanda/actions/runs/47446631068): MainActivity displayed in 2.9 s, local API healthy ([details](./ci-measurements#android-emulator)) |
 | iOS library compiled for device and simulator | <span class="st st-progress">In progress</span> | M5 | Compile check only; no installable build |
 | Per-profile cookie storage on mobile | <span class="st st-open">Open</span> | M5 | Mobile webviews share one store today |
 | Linux DEB and AppImage, macOS DMG, startup smoke | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47363459116) |
 | Batch release to `master`, generated changelog, GitHub Releases | <span class="st st-done">Done</span> | M5 | Bot-driven end to end for [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0): release PR, promote PR, candidate build, publish |
 | Documentation site on GitHub Pages | <span class="st st-done">Done</span> | M5 | [yogasw.github.io/DockPanda](https://yogasw.github.io/DockPanda/), deployed from `main` |
 | Gemini-written release notes | <span class="st st-done">Done</span> | M5 | [v0.3.0 notes](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); defaults to the latest Flash alias, English only |
-| Startup time and memory measurements on a reference machine | <span class="st st-progress">In progress</span> | M5 | [CI measurements](./ci-measurements): scripted in the Windows, Linux and macOS smoke steps, reported per runner; real numbers pending the first CI run. Target: warm median startup 2 s or less |
+| Startup time and memory measurements on a reference machine | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47446631068): warm start 24 ms (Windows), 51 ms (Linux), 362 ms (macOS); RAM in [CI measurements](./ci-measurements#latest-results) |
 
 ## How status is decided
 

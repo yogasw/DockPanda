@@ -31,3 +31,19 @@ The `android-emulator` job builds an x86_64 debug APK, boots an API 34 `google_a
 - `android-emulator-evidence`: `screenshot.png`, `logcat.txt`, `result.txt`.
 
 A crash, an ANR or a missing process fails the job. The emulator is not accelerated on Linux without KVM, so the job opens `/dev/kvm` first.
+
+## Latest results
+
+From [pr-check run 47446631068](https://github.com/yogasw/DockPanda/actions/runs/47446631068) on GitHub-hosted runners (Windows `windows-latest`, Linux `ubuntu-24.04`, macOS `macos-15`), installed packages, 10 warm launches each.
+
+| OS | First launch → main window | Warm median → main window | Warm median → API `/health` | RAM idle (RSS) | RAM, two profiles (RSS) |
+|---|---|---|---|---|---|
+| Windows | 167 ms | **24 ms** | 506 ms | 312.8 MB (7 processes) | 646.6 MB (14 processes) |
+| Linux | 165 ms | **51 ms** | 84 ms | 341.5 MB (3 processes) | 754.0 MB (7 processes) |
+| macOS | 1533 ms | **362 ms** | 260 ms | not captured in this run | not captured in this run |
+
+All three meet the warm-start target of 2 s or less. macOS memory read 0 because the OS refuses detailed memory info for the WebKit helper processes; the script now falls back to RSS, so the next run records it.
+
+### Android emulator
+
+The x86_64 APK installs and starts on an API 34 emulator: `MainActivity` is displayed after **2.9 s** and the local API answers `/health` (`status=displayed+health`). Screenshot and logcat are attached to the run as `android-emulator-evidence`.

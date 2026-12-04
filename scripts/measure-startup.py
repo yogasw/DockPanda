@@ -183,8 +183,13 @@ def sample_memory(psutil, root, baseline: set[int]) -> dict:
     count = 0
     for proc in process_set(psutil, root, baseline):
         try:
-            mem = proc.memory_full_info()
             name = proc.name()
+            try:
+                mem = proc.memory_full_info()
+            except (psutil.AccessDenied, OSError):
+                # macOS denies USS/PSS for processes we did not start as root
+                # (WebKit helpers): count their RSS, private stays unknown.
+                mem = proc.memory_info()
         except (psutil.Error, OSError):
             continue
         count += 1
