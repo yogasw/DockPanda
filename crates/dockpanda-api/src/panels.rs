@@ -355,7 +355,7 @@ pub(crate) fn native_error(message: &str, fallback_code: &'static str) -> Respon
 
 /// `GET /v1/apps`: running apps with embeddable windows.
 pub async fn list_apps(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if let Some(reason) = state.opener.native_unavailable_reason() {
@@ -373,7 +373,7 @@ pub async fn list_app_windows(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if let Some(reason) = state.opener.native_unavailable_reason() {
@@ -400,7 +400,7 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
 }
 
 pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -421,7 +421,7 @@ pub async fn set_layout(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -577,14 +577,14 @@ pub async fn set_fullscreen(
 }
 
 pub async fn unsupported_operation(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     unsupported("This backend capability is unavailable")
 }
 
 fn panel_management_rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, &state.token) {
+    if !authorized(headers, state) {
         return Some(unauthorized());
     }
     (!state.opener.supports_panel_management())

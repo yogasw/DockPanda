@@ -1,6 +1,6 @@
 // DockPanda built-in shell. This page is local: remote web content never
 // receives the Tauri command bridge, and the shell never fetches the loopback
-// API (its origin is not paired) — everything goes through Tauri commands.
+// API (its origin has no grant) — everything goes through Tauri commands.
 //
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
@@ -22,7 +22,7 @@ const invoke = preview ? mock.previewInvoke : (command, args) => tauri.core.invo
 const listen = preview ? mock.previewListen : (name, handler) => tauri.event.listen(name, handler);
 
 const state = {
-  profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
+  profiles: [], shortcuts: [], grants: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
   preset: false, nameEdited: false, inspection: null, inspecting: null,
   app: null, // the focused app (a saved shortcut), or null on Home and when browsing
   browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
@@ -379,7 +379,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
     else menuButton.focus();
   });
   // Tapping the backdrop closes the dialog (useful for bottom sheets).
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "connect-dialog") dialog.close(); });
 }
 
 /* profiles dialog: list and create; from the profile popover a new profile is also applied */
@@ -698,10 +698,6 @@ $("#server-form").addEventListener("submit", async (event) => {
     });
     state.shortcuts.push(created);
     if (isolated) state.profiles = await invoke("list_profiles");
-    if (state.preset) {
-      const origin = new URL(url).origin;
-      state.origins = await invoke("set_allowed_origins", { origins: [...new Set([...(await invoke("list_allowed_origins")), origin])] });
-    }
     renderShortcuts();
     serverDialog.close();
     announce(`${name} saved.`);
@@ -722,30 +718,45 @@ async function refreshApiInfo(command = "get_api_info") {
   $("#api-endpoint").value = info.endpoint;
   apiToken.value = info.token;
 }
-function renderOrigins() {
-  $("#origin-empty").hidden = state.origins.length > 0;
-  $("#origin-list").replaceChildren(...state.origins.map((origin) => el("li", {}, el("code", { text: origin, title: origin }),
-    el("button", { class: "icon-btn", type: "button", "aria-label": `Remove ${origin}`, title: "Remove", onclick: () => saveOrigins(state.origins.filter((item) => item !== origin), `${origin} unpaired.`) }, icon("trash")))));
+const agoText = (seconds) => {
+  if (!seconds) return "never used";
+  const diff = Math.max(0, Date.now() / 1000 - seconds);
+  if (diff < 90) return "used just now";
+  if (diff < 5400) return `used ${Math.round(diff / 60)} min ago`;
+  if (diff < 129600) return `used ${Math.round(diff / 3600)} h ago`;
+  return `used ${Math.round(diff / 86400)} days ago`;
+};
+const grantWhere = (grant) => (grant.local ? "A program on this computer" : grant.origin);
+function renderGrants() {
+  $("#grant-empty").hidden = state.grants.length > 0;
+  $("#grant-list").replaceChildren(...state.grants.map((grant) => el("li", {},
+    el("span", { class: "avatar", style: `--tile-h:${hueOf(grant.origin)}`, text: initialOf(grant.name) }),
+    el("span", { class: "grant-info" },
+      el("strong", { text: grant.name }),
+      el("small", { text: grantWhere(grant), title: grant.origin }),
+      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" })),
+    el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Disconnect ${grant.name}`, onclick: () => revokeGrant(grant) }, "Disconnect"))));
 }
-async function saveOrigins(next, message) {
+async function revokeGrant(grant) {
   try {
-    state.origins = await invoke("set_allowed_origins", { origins: next });
-    renderOrigins();
-    setStatus(apiStatus, message);
-    return true;
-  } catch (error) { setStatus(apiStatus, messageOf(error), true); return false; }
+    await invoke("revoke_grant", { origin: grant.origin });
+    state.grants = await invoke("list_grants");
+    renderGrants();
+    setStatus(apiStatus, `${grant.name} disconnected.`);
+  } catch (error) { setStatus(apiStatus, messageOf(error), true); }
 }
 $("#api-settings").addEventListener("click", async () => {
   closeMenu();
   try {
     await refreshApiInfo();
-    state.origins = await invoke("list_allowed_origins");
-  } catch (error) { toast(`Local API is unavailable: ${messageOf(error)}`); return; }
-  renderOrigins();
+    state.grants = await invoke("list_grants");
+  } catch (error) { toast(`Connected apps are unavailable: ${messageOf(error)}`); return; }
+  renderGrants();
   setStatus(apiStatus, "");
   apiToken.type = "password";
   $("#toggle-token").setAttribute("aria-pressed", "false");
-  $("#origin-input").value = "";
+  $("#toggle-token").setAttribute("aria-label", "Show token");
+  $("#api-advanced").open = false;
   await openDialog(apiDialog, menuButton, $("#api-close"));
 });
 let toastTimer;
@@ -774,14 +785,59 @@ $("#rotate-token").addEventListener("click", async () => {
   try { await refreshApiInfo("rotate_api_token"); setStatus(apiStatus, "Previous token revoked. Update apps that used it."); }
   catch (error) { setStatus(apiStatus, `Could not replace token: ${messageOf(error)}`, true); }
 });
-$("#origin-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const input = $("#origin-input");
-  const raw = input.value.trim();
-  if (!raw) { setStatus(apiStatus, "Enter the website address to pair.", true); input.focus(); return; }
-  const origin = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
-  if (await saveOrigins([...state.origins, origin], "Website paired.")) input.value = "";
-});
+
+/* ---------- connect request: Allow or Deny ---------- */
+
+const connectDialog = $("#connect-dialog");
+const connectStatus = $("#connect-status");
+let connectRequest = null;
+let connectTimer;
+function showConnect(prompt) {
+  if (!prompt || (connectRequest && connectRequest.requestId === prompt.requestId)) return;
+  connectRequest = prompt;
+  const icon = $("#connect-icon");
+  icon.textContent = initialOf(prompt.name);
+  icon.style.setProperty("--tile-h", hueOf(prompt.origin));
+  $("#connect-title").textContent = `${prompt.name} wants to connect`;
+  $("#connect-origin").textContent = prompt.local ? "A program on this computer" : prompt.origin;
+  setStatus(connectStatus, "");
+  $("#connect-allow").disabled = false;
+  $("#connect-deny").disabled = false;
+  void openDialog(connectDialog, document.activeElement, $("#connect-deny"));
+  // The request expires on its own; close the card when it is no longer waiting.
+  clearInterval(connectTimer);
+  connectTimer = setInterval(async () => {
+    const current = await safe("pending_connect");
+    if (!current || current.requestId !== connectRequest?.requestId) closeConnect();
+  }, 3000);
+  announce(`${prompt.name} wants to connect. Choose Allow or Deny.`);
+}
+function closeConnect() {
+  clearInterval(connectTimer);
+  connectRequest = null;
+  if (connectDialog.open) connectDialog.close();
+}
+async function answerConnect(allow) {
+  if (!connectRequest) return;
+  const { name } = connectRequest;
+  $("#connect-allow").disabled = true;
+  $("#connect-deny").disabled = true;
+  try {
+    await invoke("resolve_connect", { requestId: connectRequest.requestId, allow });
+    closeConnect();
+    toast(allow ? `${name} is connected.` : `${name} was denied.`, allow ? "ok" : "error");
+  } catch (error) {
+    $("#connect-allow").disabled = false;
+    $("#connect-deny").disabled = false;
+    setStatus(connectStatus, messageOf(error), true);
+    if (/no longer waiting/.test(messageOf(error))) setTimeout(closeConnect, 1500);
+  }
+}
+$("#connect-allow").addEventListener("click", () => answerConnect(true));
+$("#connect-deny").addEventListener("click", () => answerConnect(false));
+// The card needs an answer: Escape and the backdrop do not dismiss it.
+connectDialog.addEventListener("cancel", (event) => event.preventDefault());
+listen("connect-requested", ({ payload }) => showConnect(payload));
 
 /* ---------- About and updates ---------- */
 
@@ -927,6 +983,7 @@ listen("update-progress", ({ payload }) => {
 });
 listen("update-available", ({ payload }) => showUpdateDot(payload));
 void safe("pending_update").then((info) => { if (info) showUpdateDot(info); });
+void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt); });
 
 /* ---------- global keys ---------- */
 
