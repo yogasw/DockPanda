@@ -2,10 +2,23 @@
 
 ## Unreleased
 
-- CI builds the platforms listed in `.github/build-targets`; releases include the Android APK; every secret is optional (bots and Pages skip with a notice).
+- CI resolves Android Gradle dependencies from Google's Maven Central mirror first, which stops the HTTP 429 failures from the main repository. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The landing page app mock is animated, an agent skill and llms.txt are added, and the SDK installs straight from the GitHub Release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- Version 0.3.0: install sites as apps, in-app updater, APK in releases, build-targets file and optional secrets. ([#21](https://github.com/yogasw/DockPanda/pull/21))
+- An in-app updater checks GitHub Releases, downloads the installer for the platform and verifies it against the release checksums. ([#19](https://github.com/yogasw/DockPanda/pull/19))
+- CI: build targets file, APK in releases, optional secrets ([#17](https://github.com/yogasw/DockPanda/pull/17))
+- Sites can be installed as standalone apps using their manifest, icon and an optional profile of their own, with SDK and docs updates. ([#15](https://github.com/yogasw/DockPanda/pull/15))
 
-- Local API: panel actions `back`, `forward`, `reload`, `stop` and `navigate` (with `url`), panels opened at a given place (`x`, `y`, `width`, `height`, `visible`), `title` on panel descriptors, overlapping visible panels when their `z` differ, and the `panel.navigated`, `panel.title` and `panel.newWindow` events.
-- New windows (`window.open`, `target="_blank"`) stay inside DockPanda: an event for a connected dashboard, otherwise a new panel.
-- Dashboard bridge: shortcuts with `dashboard: true` get `window.__DOCKPANDA__` on a paired origin; `DockPandaClient.fromWindow()` reads it.
-- SDK: `panels.open`, `panels.navigate`, `panels.back/forward/reload/stop`, typed browser events; the default `fetch` no longer breaks in browsers.
-- Linux release checksums list only the shipped .deb and .AppImage, not AppImage build tools.
+## v0.2.0 (2026-12-04)
+
+- chore: release 0.2.0 ([#12](https://github.com/yogasw/DockPanda/pull/12))
+- In-app browser API: tabs, navigation, new windows, dashboard bridge ([#10](https://github.com/yogasw/DockPanda/pull/10))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.1.1...v0.2.0)
+
+
+## v0.1.1 (2026-12-04)
+
+- fix: checksum only shipped Linux packages (0.1.1) ([#6](https://github.com/yogasw/DockPanda/pull/6))
+- DockPanda launcher 0.1.0 ([#2](https://github.com/yogasw/DockPanda/pull/2))
+
