@@ -46,6 +46,27 @@ pub(crate) fn listen_for_links(app: &tauri::AppHandle) {
     });
 }
 
+/// What the About panel shows.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppInfo {
+    version: &'static str,
+    /// `windows`, `macos`, `linux`, `android` or `ios`.
+    os: &'static str,
+    arch: &'static str,
+    /// The repository releases and docs are published from.
+    repo_url: String,
+}
+
+pub(crate) fn app_info() -> AppInfo {
+    AppInfo {
+        version: env!("DOCKPANDA_VERSION"),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        repo_url: updater::repo_url(),
+    }
+}
+
 /// Changes which profile an app uses and whether its address bar shows (the
 /// shell's profile popover and menu). Same validation as the API's PATCH.
 pub(crate) fn update_shortcut_view(

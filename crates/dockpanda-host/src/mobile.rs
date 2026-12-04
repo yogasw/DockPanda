@@ -169,11 +169,11 @@ fn update_shortcut(
     crate::update_shortcut_view(&app, &id, profile.as_deref(), show_address_bar)
 }
 
-/// The running version (the shell's About dialog).
+/// Version, platform and links (the shell's About panel).
 #[tauri::command]
-fn app_version(window: tauri::Webview) -> Result<String, String> {
+fn app_info(window: tauri::Webview) -> Result<crate::AppInfo, String> {
     ensure_trusted_shell(&window)?;
-    Ok(env!("DOCKPANDA_VERSION").to_owned())
+    Ok(crate::app_info())
 }
 
 /// OS shortcuts are a desktop feature.
@@ -215,15 +215,17 @@ fn pending_update(
     Ok(crate::updater::pending(&app))
 }
 
-/// Downloads the update, verifies its SHA-256 and hands it to the OS. Only
+/// Downloads the update, verifies its SHA-256 and hands it to the OS. With
+/// `reinstall` it fetches the running version again instead (repair). Only
 /// the user's click in the shell reaches this.
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
     window: tauri::Webview,
+    reinstall: Option<bool>,
 ) -> Result<crate::updater::InstallOutcome, String> {
     ensure_trusted_shell(&window)?;
-    crate::updater::install(app).await
+    crate::updater::install(app, reinstall.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -378,7 +380,7 @@ pub fn run() {
             create_shortcut,
             update_shortcut,
             create_desktop_shortcut,
-            app_version,
+            app_info,
             inspect_app,
             check_update,
             pending_update,
