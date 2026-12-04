@@ -64,6 +64,7 @@ function previewNormalizeOrigin(raw) {
 }
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
+  (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
   await new Promise((resolve) => setTimeout(resolve, 60));
   const data = previewData;
   switch (command) {
