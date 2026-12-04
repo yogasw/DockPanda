@@ -1869,6 +1869,137 @@ mod tests {
         );
     }
 
+    /// Substitutes `${name}` in every string of a fixture value.
+    fn fill(
+        value: &serde_json::Value,
+        vars: &std::collections::HashMap<String, String>,
+    ) -> serde_json::Value {
+        match value {
+            serde_json::Value::String(text) => {
+                let mut text = text.clone();
+                for (name, replacement) in vars {
+                    text = text.replace(&format!("${{{name}}}"), replacement);
+                }
+                serde_json::Value::String(text)
+            }
+            serde_json::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(|item| fill(item, vars)).collect())
+            }
+            serde_json::Value::Object(map) => serde_json::Value::Object(
+                map.iter()
+                    .map(|(key, item)| (key.clone(), fill(item, vars)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// Exact comparison except for the `$uuid`, `$string` and `$any` matchers.
+    fn fixture_matches(
+        expected: &serde_json::Value,
+        actual: &serde_json::Value,
+        path: &str,
+    ) -> Result<(), String> {
+        use serde_json::Value;
+        match (expected, actual) {
+            (Value::String(matcher), _) if matcher == "$any" => Ok(()),
+            (Value::String(matcher), Value::String(text)) if matcher == "$uuid" => {
+                Uuid::parse_str(text)
+                    .map(|_| ())
+                    .map_err(|_| format!("{path}: {text} is not a UUID"))
+            }
+            (Value::String(matcher), Value::String(text)) if matcher == "$string" => {
+                if text.is_empty() {
+                    Err(format!("{path}: empty string"))
+                } else {
+                    Ok(())
+                }
+            }
+            (Value::Object(want), Value::Object(got)) => {
+                for key in want.keys().chain(got.keys()) {
+                    if !want.contains_key(key) || !got.contains_key(key) {
+                        return Err(format!("{path}.{key}: present on one side only"));
+                    }
+                }
+                want.iter().try_for_each(|(key, value)| {
+                    fixture_matches(value, &got[key], &format!("{path}.{key}"))
+                })
+            }
+            (Value::Array(want), Value::Array(got)) if want.len() == got.len() => want
+                .iter()
+                .zip(got)
+                .enumerate()
+                .try_for_each(|(index, (want, got))| {
+                    fixture_matches(want, got, &format!("{path}[{index}]"))
+                }),
+            (want, got) if want == got => Ok(()),
+            (want, got) => Err(format!("{path}: expected {want}, got {got}")),
+        }
+    }
+
+    #[tokio::test]
+    async fn contract_fixtures_replay_against_the_router() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/fixtures");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        assert!(
+            files.len() >= 6,
+            "expected the contract fixtures in {dir:?}"
+        );
+        for file in files {
+            let scenario: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            let state_dir = tempfile::tempdir().unwrap();
+            let store = Store::new(state_dir.path().join("state.json"));
+            store.load().unwrap();
+            let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+            let mut vars = std::collections::HashMap::new();
+            for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+                let label = format!(
+                    "{} step {index}",
+                    file.file_name().unwrap().to_string_lossy()
+                );
+                let request = fill(&step["request"], &vars);
+                let mut builder = Request::builder()
+                    .method(request["method"].as_str().unwrap())
+                    .uri(request["path"].as_str().unwrap());
+                if step["auth"] != "none" {
+                    builder = builder.header(AUTHORIZATION, "Bearer secret");
+                }
+                let body = match request.get("body") {
+                    Some(body) => {
+                        builder = builder.header("content-type", "application/json");
+                        Body::from(body.to_string())
+                    }
+                    None => Body::empty(),
+                };
+                let mut request = builder.body(body).unwrap();
+                request
+                    .extensions_mut()
+                    .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(
+                    u64::from(response.status().as_u16()),
+                    step["response"]["status"].as_u64().unwrap(),
+                    "{label}: status"
+                );
+                let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+                let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if let Err(message) = fixture_matches(&step["response"]["body"], &actual, "body") {
+                    panic!("{label}: {message}\nactual: {actual}");
+                }
+                for (name, field) in step["capture"].as_object().into_iter().flatten() {
+                    let value = actual[field.as_str().unwrap()].as_str().unwrap();
+                    vars.insert(name.clone(), value.to_owned());
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn shortcuts_carry_the_dashboard_flag() {
         let dir = tempfile::tempdir().unwrap();

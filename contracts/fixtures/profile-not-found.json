@@ -1,0 +1,10 @@
+{
+  "description": "Opening a window in an unknown profile fails with a stable code.",
+  "steps": [
+    {
+      "sdk": { "call": "open", "args": [{ "url": "https://example.com", "profile": "gone" }] },
+      "request": { "method": "POST", "path": "/v1/windows", "body": { "url": "https://example.com", "profile": "gone" } },
+      "response": { "status": 404, "body": { "error": { "code": "profile_not_found", "message": "$string" } } }
+    }
+  ]
+}
