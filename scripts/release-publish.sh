@@ -57,7 +57,6 @@ if [[ $draft != false ]]; then
     gh release create "$tag" --target "$head" --title "$tag" --notes-file "$work/notes.md" --draft
   fi
   gh release upload "$tag" --clobber "${assets[@]}"
-  gh release edit "$tag" --draft=false
 fi
 
 for asset in "${assets[@]}"; do
@@ -65,4 +64,7 @@ for asset in "${assets[@]}"; do
   gh release download "$tag" --pattern "$name" --clobber --output "$work/verified"
   cmp "$asset" "$work/verified"
 done
+if [[ $draft != false ]]; then
+  gh release edit "$tag" --draft=false
+fi
 gh release view "$tag" --json url --jq .url
