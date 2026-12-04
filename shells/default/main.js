@@ -25,13 +25,24 @@ form.addEventListener("submit", async (event) => {
     const url = normalizeUrl(address.value.trim());
     status.textContent = "Opening…";
     await window.__TAURI__.core.invoke("open_web_window", { url, profile: profile.value });
-    status.textContent = "Page opened in a new window.";
+    status.textContent = "Page opened.";
   } catch (error) { status.textContent = String(error); address.focus(); }
 });
 
 for (const [id, action] of [["back", "back"], ["forward", "forward"], ["reload", "reload"]]) {
-  document.getElementById(id).addEventListener("click", () => { status.textContent = `Navigation ${action} is available in web windows.`; });
+  document.getElementById(id).addEventListener("click", async () => {
+    const command = { back: "navigate_back", forward: "navigate_forward", reload: "reload_active" }[action];
+    try { await window.__TAURI__.core.invoke(command); status.textContent = ""; }
+    catch (error) { status.textContent = String(error); }
+  });
 }
+
+window.__TAURI__.event.listen("panel-opened", ({ payload }) => {
+  document.body.classList.add("has-panel");
+  address.value = payload.url;
+  status.textContent = "";
+});
+window.__TAURI__.event.listen("panel-navigated", ({ payload }) => { address.value = payload; });
 
 document.querySelector("#api-settings").addEventListener("click", async () => {
   try { await refreshApiInfo(); apiDialog.showModal(); apiStatus.textContent = ""; }

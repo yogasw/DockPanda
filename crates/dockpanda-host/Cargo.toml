@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 dockpanda-core = { path = "../dockpanda-core" }
 dockpanda-api = { path = "../dockpanda-api" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13.0", features = ["unstable"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

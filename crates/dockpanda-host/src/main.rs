@@ -12,6 +12,7 @@ fn main() {
             std::fs::create_dir_all(&root)?;
             let store = dockpanda_core::Store::new(root.join("state.json"));
             store.load()?;
+            app.manage(ActivePanel::default());
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
             app.manage(api.clone());
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
@@ -24,6 +25,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_web_window,
+            navigate_back,
+            navigate_forward,
+            reload_active,
             list_profiles,
             get_api_info,
             rotate_api_token
@@ -40,7 +44,7 @@ fn open_web_window(
     profile: Option<String>,
 ) -> Result<String, String> {
     ensure_trusted_shell(&window)?;
-    open_profile_window(&app, &url, profile.as_deref())
+    open_profile_window(&app, &url, profile.as_deref(), None)
 }
 
 fn open_profile_window(
@@ -51,6 +55,7 @@ fn open_profile_window(
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
     use tauri::Manager;
+    use tauri::{Emitter, LogicalPosition, LogicalSize, WebviewBuilder, WindowEvent};
     let parsed = validate_web_url(url).map_err(|e| e.to_string())?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = Store::new(root.join("state.json"));
@@ -58,17 +63,128 @@ fn open_profile_window(
     let profile = state
         .resolve_profile(profile_name.or(Some(DEFAULT_PROFILE_NAME)))
         .map_err(|e| e.to_string())?;
-    let profile_data_dir = root.join("profiles").join(profile.id.to_string());
-    std::fs::create_dir_all(&profile_data_dir).map_err(|e| e.to_string())?;
-    let id = existing_label.unwrap_or_else(|| format!("win-{}", uuid::Uuid::new_v4()));
-    let label = id.clone();
-    let title = format!("DockPanda — {}", profile.name);
-    tauri::WebviewWindowBuilder::new(app, label.clone(), tauri::WebviewUrl::External(parsed))
-        .title(title)
-        .data_directory(profile_data_dir)
-        .build()
+    let base_data_dir = root.join("webview-data");
+    std::fs::create_dir_all(&base_data_dir).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let data_dir = base_data_dir.join(profile.id.to_string());
+    #[cfg(not(target_os = "linux"))]
+    let data_dir = base_data_dir;
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    let label = existing_label.unwrap_or_else(|| format!("panel-{}", uuid::Uuid::new_v4()));
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
+    let scale = main.scale_factor().map_err(|e| e.to_string())?;
+    let inner = main.inner_size().map_err(|e| e.to_string())?;
+    let width = f64::from(inner.width) / scale;
+    let height = (f64::from(inner.height) / scale - 58.0).max(1.0);
+    let app_handle = app.clone();
+    let navigation_handle = app.clone();
+    let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
+        .data_directory(data_dir)
+        .profile_identifier(*profile.id.as_bytes())
+        .on_navigation(move |url| {
+            let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
+            if allowed {
+                let _ = navigation_handle.emit_to("main", "panel-navigated", url.as_str());
+            }
+            allowed
+        });
+    let webview = main
+        .as_ref()
+        .window()
+        .add_child(
+            builder,
+            LogicalPosition::new(0.0, 58.0),
+            LogicalSize::new(width, height),
+        )
         .map_err(|e| e.to_string())?;
+    let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
+    let resize_handle = webview.clone();
+    let parent = main.clone();
+    main.on_window_event(move |event| {
+        if let WindowEvent::Resized(size) = event {
+            let scale = parent.scale_factor().unwrap_or(1.0);
+            let width = f64::from(size.width) / scale;
+            let height = (f64::from(size.height) / scale - 58.0).max(1.0);
+            if let Ok(webview) = resize_handle.lock() {
+                let bounds = tauri::Rect {
+                    position: LogicalPosition::new(0.0, 58.0).into(),
+                    size: LogicalSize::new(width, height).into(),
+                };
+                let _ = webview.set_bounds(bounds);
+            }
+        }
+    });
+    activate_webview(app, &label)?;
+    let _ = app_handle.emit_to(
+        "main",
+        "panel-opened",
+        serde_json::json!({ "windowId": label, "url": parsed.as_str(), "profile": profile.name }),
+    );
     Ok(label)
+}
+
+#[derive(Default)]
+struct ActivePanel(std::sync::Mutex<Option<String>>);
+
+fn active_webview(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+) -> Result<tauri::Webview, String> {
+    use tauri::Manager;
+    ensure_trusted_shell(window)?;
+    let label = app
+        .state::<ActivePanel>()
+        .0
+        .lock()
+        .map_err(|_| "Active panel lock poisoned".to_owned())?
+        .clone()
+        .ok_or_else(|| "Open a page first".to_owned())?;
+    app.get_webview(&label)
+        .ok_or_else(|| "Active page was closed".to_owned())
+}
+
+fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
+    use tauri::Manager;
+    let active = app.state::<ActivePanel>();
+    let mut active = active
+        .0
+        .lock()
+        .map_err(|_| "Active panel lock poisoned".to_owned())?;
+    if let Some(previous) = active.as_deref().filter(|previous| *previous != label) {
+        if let Some(webview) = app.get_webview(previous) {
+            let _ = webview.hide();
+        }
+    }
+    let webview = app
+        .get_webview(label)
+        .ok_or_else(|| "Page panel is unavailable".to_owned())?;
+    webview.show().map_err(|e| e.to_string())?;
+    webview.set_focus().map_err(|e| e.to_string())?;
+    *active = Some(label.to_owned());
+    Ok(())
+}
+
+#[tauri::command]
+fn navigate_back(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    active_webview(&app, &window)?
+        .eval("history.back()")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn navigate_forward(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    active_webview(&app, &window)?
+        .eval("history.forward()")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reload_active(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    active_webview(&app, &window)?
+        .eval("location.reload()")
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -85,7 +201,65 @@ fn list_profiles(
     Ok(state.profiles.into_values().collect())
 }
 
-struct AppWindowOpener(tauri::AppHandle);
+struct AppWindowOpener {
+    app: tauri::AppHandle,
+    shortcuts: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<uuid::Uuid, (String, String, uuid::Uuid)>>,
+    >,
+}
+
+impl AppWindowOpener {
+    fn new(app: tauri::AppHandle) -> Self {
+        Self {
+            app,
+            shortcuts: Default::default(),
+        }
+    }
+
+    fn run_on_ui(
+        &self,
+        url: String,
+        profile_name: String,
+        shortcut: Option<(uuid::Uuid, uuid::Uuid)>,
+    ) -> Result<String, String> {
+        use tauri::Manager;
+        let app = self.app.clone();
+        let shortcuts = self.shortcuts.clone();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        app.run_on_main_thread(move || {
+            let result = (|| {
+                let profile_id = shortcut.as_ref().map(|(_, profile_id)| *profile_id);
+                if let Some((shortcut_id, shortcut_profile)) = shortcut {
+                    let mut windows = shortcuts
+                        .lock()
+                        .map_err(|_| "Shortcut window map poisoned".to_owned())?;
+                    if let Some((label, old_url, old_profile)) = windows.get(&shortcut_id).cloned()
+                    {
+                        if old_url == url && old_profile == shortcut_profile {
+                            if let Some(webview) = app.get_webview(&label) {
+                                activate_webview(&app, &label)?;
+                                return Ok(label);
+                            }
+                        }
+                        if let Some(webview) = app.get_webview(&label) {
+                            let _ = webview.close();
+                        }
+                        windows.remove(&shortcut_id);
+                    }
+                    let label = open_profile_window(&app, &url, Some(&profile_name), None)?;
+                    windows.insert(shortcut_id, (label.clone(), url, shortcut_profile));
+                    return Ok(label);
+                }
+                let _ = profile_id;
+                open_profile_window(&app, &url, Some(&profile_name), None)
+            })();
+            let _ = sender.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+        receiver.recv().map_err(|e| e.to_string())?
+    }
+}
+
 impl dockpanda_api::WindowOpener for AppWindowOpener {
     fn open(
         &self,
@@ -94,6 +268,20 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         profile_name: &str,
     ) -> Result<String, String> {
         self.run_on_ui(url.to_owned(), profile_name.to_owned(), None)
+    }
+
+    fn open_shortcut(
+        &self,
+        shortcut_id: uuid::Uuid,
+        url: &str,
+        profile_id: uuid::Uuid,
+        profile_name: &str,
+    ) -> Result<String, String> {
+        self.run_on_ui(
+            url.to_owned(),
+            profile_name.to_owned(),
+            Some((shortcut_id, profile_id)),
+        )
     }
 }
 

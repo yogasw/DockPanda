@@ -19,7 +19,6 @@ env:
 
 jobs:
   verify:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -39,6 +38,17 @@ jobs:
           cargo clippy --locked -p dockpanda-core -p dockpanda-api -p xtask --all-targets -- -D warnings
           npm --prefix sdk ci
           npm --prefix sdk test
+      - name: Package SDK
+        run: |
+          mkdir sdk-pkg
+          npm --prefix sdk pack --pack-destination "$PWD/sdk-pkg"
+          (cd sdk-pkg && sha256sum ./*.tgz > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dockpanda-sdk
+          path: sdk-pkg
+          if-no-files-found: error
+          retention-days: 14
 
   windows:
     if: inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master'

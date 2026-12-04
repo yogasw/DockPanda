@@ -37,7 +37,42 @@ try {
     $process.Refresh()
     if ($process.HasExited) { throw "DockPanda exited during startup with code $($process.ExitCode)" }
     if ($process.MainWindowHandle -eq 0) { throw 'DockPanda did not create its main window' }
-    Write-Host "Installed and started DockPanda $Version"
+    $api = 'http://127.0.0.1:19340'
+    $profileRoot = Join-Path $env:APPDATA 'com.dockpanda.desktop'
+    $tokenFile = Join-Path $profileRoot 'api-token'
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 15; $attempt++) {
+        try {
+            $health = Invoke-WebRequest "$api/health" -TimeoutSec 2
+            if (($health.StatusCode -eq 204) -and (Test-Path $tokenFile)) {
+                $ready = $true
+                break
+            }
+        }
+        catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+    if (!$ready) { throw 'The installed launcher did not start its local API' }
+
+    $headers = @{ Authorization = "Bearer $((Get-Content $tokenFile -Raw).Trim())" }
+    $profiles = @()
+    $panels = @()
+    foreach ($name in 'smoke-personal', 'smoke-work') {
+        $created = Invoke-RestMethod "$api/v1/profiles" -Method Post -Headers $headers `
+            -ContentType 'application/json' -Body (@{ name = $name } | ConvertTo-Json -Compress) -TimeoutSec 15
+        if ($created.name -ne $name -or !$created.id) { throw "Profile creation failed for $name" }
+        $profiles += $created.id
+
+        $window = Invoke-RestMethod "$api/v1/windows" -Method Post -Headers $headers `
+            -ContentType 'application/json' -Body (@{ url = "$api/health"; profile = $name } | ConvertTo-Json -Compress) -TimeoutSec 15
+        if ($window.profile -ne $name -or !$window.windowId) { throw "Window opening failed for $name" }
+        $panels += $window.windowId
+    }
+    if ($profiles[0] -eq $profiles[1] -or $panels[0] -eq $panels[1]) {
+        throw 'The two profile requests returned duplicate identifiers'
+    }
+    Write-Host "Installed and started DockPanda $Version and opened two profile windows"
 }
 finally {
     if ($process -and !$process.HasExited) {

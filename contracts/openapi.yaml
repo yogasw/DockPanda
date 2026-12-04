@@ -30,6 +30,21 @@ paths:
                         available: { type: boolean }
                         reason: { type: string }
         '401': { description: Missing or invalid bearer token }
+  /events:
+    get:
+      summary: Subscribe to authenticated window lifecycle events
+      description: Timestamps use Unix milliseconds. Reconnect with the last event ID to replay retained events.
+      parameters:
+        - in: header
+          name: Last-Event-ID
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Server-sent events. Each data field is a JSON event envelope.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Missing or invalid bearer token }
   /windows:
     post:
       summary: Open an HTTP or HTTPS URL in a profile window

@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 assets=()
 mkdir "$work/assets"
-for target in windows linux macos; do
+for target in windows linux macos sdk; do
   bundle="$work/$target"
   gh run download "$RUN" --name "dockpanda-$target" --dir "$bundle"
   test -s "$bundle/SHA256SUMS"

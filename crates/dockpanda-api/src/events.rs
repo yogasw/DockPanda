@@ -1,0 +1,105 @@
+use axum::response::sse::Event;
+use serde::Serialize;
+use std::{
+    collections::VecDeque,
+    convert::Infallible,
+    sync::{Mutex, RwLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+const RETAINED_EVENTS: usize = 128;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PanelEvent {
+    id: Uuid,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    timestamp: u64,
+    profile_id: Uuid,
+    panel_id: String,
+    payload: Opened,
+}
+
+#[derive(Clone, Serialize)]
+struct Opened {
+    action: &'static str,
+}
+
+pub struct EventBus {
+    recent: Mutex<VecDeque<PanelEvent>>,
+    live: broadcast::Sender<PanelEvent>,
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        Self {
+            recent: Mutex::new(VecDeque::with_capacity(RETAINED_EVENTS)),
+            live: broadcast::channel(RETAINED_EVENTS).0,
+        }
+    }
+
+    pub fn opened(&self, panel_id: &str, profile_id: Uuid) {
+        let Ok(mut recent) = self.recent.lock() else {
+            return;
+        };
+        let event = PanelEvent {
+            id: Uuid::new_v4(),
+            kind: "panel.changed",
+            timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis() as u64)
+                .unwrap_or_default(),
+            profile_id,
+            panel_id: panel_id.to_owned(),
+            payload: Opened { action: "opened" },
+        };
+        if recent.len() == RETAINED_EVENTS {
+            recent.pop_front();
+        }
+        recent.push_back(event.clone());
+        let _ = self.live.send(event);
+    }
+
+    pub fn subscribe(
+        &self,
+        last_id: Option<Uuid>,
+        token: std::sync::Arc<RwLock<String>>,
+        expected: String,
+    ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<> {
+        let recent = self.recent.lock().ok();
+        let mut backlog = VecDeque::new();
+        if let (Some(last_id), Some(recent)) = (last_id, recent.as_ref()) {
+            if let Some(index) = recent.iter().position(|event| event.id == last_id) {
+                backlog.extend(recent.iter().skip(index + 1).cloned());
+            }
+        }
+        let receiver = self.live.subscribe();
+        drop(recent);
+
+        futures_util::stream::unfold(
+            (backlog, receiver, token, expected),
+            |(mut backlog, mut receiver, token, expected)| async move {
+                let event = match backlog.pop_front() {
+                    Some(event) => event,
+                    None => receiver.recv().await.ok()?,
+                };
+                if !token
+                    .read()
+                    .ok()
+                    .is_some_and(|current| *current == expected)
+                {
+                    return None;
+                }
+                let event = Event::default()
+                    .id(event.id.to_string())
+                    .event(event.kind)
+                    .json_data(event)
+                    .ok()?;
+                Some((Ok(event), (backlog, receiver, token, expected)))
+            },
+        )
+    }
+}

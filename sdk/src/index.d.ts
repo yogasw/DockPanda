@@ -3,8 +3,8 @@ export interface OpenedWindow { windowId: string; profile: string }
 export interface Profile { id: string; name: string }
 export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
-export interface ShortcutInput { name: string; url: string; profile?: string }
-export interface Shortcut extends ShortcutInput { id: string }
+export interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string }
+export interface Shortcut { id: string; name: string; url: string; profile_id: string; fullscreen: boolean; icon_id: string | null }
 export type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };
@@ -21,7 +21,7 @@ export type NotificationDelivery = "os" | "dashboard" | "silent";
 export interface DockPandaEvent {
   id: string;
   type: string;
-  timestamp: string;
+  timestamp: number;
   profileId: string;
   panelId?: string;
   payload: unknown;
@@ -41,7 +41,7 @@ export declare class DockPandaClient {
     create(shortcut: ShortcutInput): Promise<Shortcut>;
     update(id: string, shortcut: Partial<ShortcutInput>): Promise<Shortcut>;
     remove(id: string): Promise<void>;
-    open(id: string): Promise<OpenedWindow>;
+    open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
   };
   apps: { list(): Promise<NativeApp[]> };
   windows: { listNative(appId: string): Promise<NativeWindow[]> };

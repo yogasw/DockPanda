@@ -12,7 +12,7 @@ export class DockPandaClient {
       create: (shortcut) => this.#request("/shortcuts", { method: "POST", body: shortcut }),
       update: (id, shortcut) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "PATCH", body: shortcut }),
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
-      open: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST" }),
+      open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
     };
     this.apps = { list: () => this.#request("/apps") };
     this.windows = {

@@ -1,5 +1,7 @@
 //! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
 
+mod events;
+
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, Path, State},
@@ -37,6 +39,7 @@ struct ApiState {
     token: Arc<RwLock<String>>,
     store: Arc<Mutex<Store>>,
     opener: Arc<dyn WindowOpener>,
+    events: Arc<events::EventBus>,
 }
 
 #[derive(Serialize)]
@@ -98,11 +101,13 @@ impl ApiServer {
             token: self.token.clone(),
             store: Arc::new(Mutex::new(store)),
             opener,
+            events: Arc::new(events::EventBus::new()),
         };
         Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
             .route("/v1/capabilities", get(get_capabilities))
             .route("/v1/windows", post(open_window))
+            .route("/v1/events", get(subscribe_events))
             .route("/v1/profiles", get(list_profiles).post(create_profile))
             .route("/v1/shortcuts", get(list_shortcuts).post(create_shortcut))
             .route(
@@ -147,7 +152,7 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         );
     }
     let mut features = std::collections::BTreeMap::new();
-    for name in ["profiles", "windows", "shortcuts"] {
+    for name in ["profiles", "windows", "shortcuts", "events"] {
         features.insert(
             name,
             Capability {
@@ -161,7 +166,6 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         "nativeWindows",
         "panels",
         "fullscreen",
-        "events",
         "notifications",
         "audio",
         "recipes",
@@ -182,6 +186,29 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             features,
         }),
     )
+        .into_response()
+}
+
+async fn subscribe_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let Some(expected) = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|_| authorized(&headers, &state.token))
+        .map(str::to_owned)
+    else {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    };
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok());
+    axum::response::Sse::new(state.events.subscribe(last_id, state.token, expected))
+        .keep_alive(axum::response::sse::KeepAlive::default())
         .into_response()
 }
 
@@ -247,14 +274,17 @@ async fn open_window(
         Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()),
     };
     match state.opener.open(url.as_str(), profile.id, &profile.name) {
-        Ok(window_id) => (
-            StatusCode::CREATED,
-            Json(OpenedWindow {
-                window_id,
-                profile: profile.name,
-            }),
-        )
-            .into_response(),
+        Ok(window_id) => {
+            state.events.opened(&window_id, profile.id);
+            (
+                StatusCode::CREATED,
+                Json(OpenedWindow {
+                    window_id,
+                    profile: profile.name,
+                }),
+            )
+                .into_response()
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "window_open_failed",
@@ -655,14 +685,17 @@ async fn open_shortcut(
         .opener
         .open_shortcut(id, url.as_str(), profile.id, &profile.name)
     {
-        Ok(window_id) => (
-            StatusCode::OK,
-            Json(OpenedWindow {
-                window_id,
-                profile: profile.name.clone(),
-            }),
-        )
-            .into_response(),
+        Ok(window_id) => {
+            state.events.opened(&window_id, profile.id);
+            (
+                StatusCode::OK,
+                Json(OpenedWindow {
+                    window_id,
+                    profile: profile.name.clone(),
+                }),
+            )
+                .into_response()
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "window_open_failed",
@@ -806,5 +839,57 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["windowId"], "win-test");
         assert_eq!(json["profile"], "default");
+    }
+
+    #[tokio::test]
+    async fn authenticated_stream_emits_successful_window_open() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+
+        let subscribe = |token: &str| {
+            Request::builder()
+                .uri("/v1/events")
+                .header(AUTHORIZATION, token)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let denied = router
+            .clone()
+            .oneshot(subscribe("Bearer invalid"))
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let response = router
+            .clone()
+            .oneshot(subscribe("Bearer secret"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let mut open = Request::builder()
+            .method("POST")
+            .uri("/v1/windows")
+            .header(AUTHORIZATION, "Bearer secret")
+            .body(Body::from(r#"{"url":"https://example.com"}"#))
+            .unwrap();
+        open.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        assert_eq!(
+            router.oneshot(open).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let mut stream = response.into_body().into_data_stream();
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let event = std::str::from_utf8(&bytes).unwrap();
+        assert!(event.contains("event: panel.changed"));
+        assert!(event.contains(r#""panelId":"win-test""#));
     }
 }
