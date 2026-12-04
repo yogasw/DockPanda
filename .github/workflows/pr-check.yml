@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
+      windows: ${{ steps.targets.outputs.windows }}
+      android: ${{ steps.targets.outputs.android }}
+      ios: ${{ steps.targets.outputs.ios }}
+      unix_matrix: ${{ steps.targets.outputs.unix_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +46,26 @@ jobs:
             fi
           fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+      # .github/build-targets lists the platforms to build (all when missing).
+      - id: targets
+        run: |
+          set -euo pipefail
+          if [[ -f .github/build-targets ]]; then
+            list=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets | grep -v '^$' || true)
+          else
+            list=$'windows\nlinux\nmacos\nandroid\nios'
+          fi
+          has() { grep -qx "$1" <<< "$list" && echo true || echo false; }
+          unix='[]'
+          if [[ $(has linux) == true ]]; then unix=$(jq -c '. + [{"target":"linux","runner":"ubuntu-24.04","bundles":"deb,appimage"}]' <<< "$unix"); fi
+          if [[ $(has macos) == true ]]; then unix=$(jq -c '. + [{"target":"macos","runner":"macos-15","bundles":"dmg"}]' <<< "$unix"); fi
+          {
+            echo "windows=$(has windows)"
+            echo "android=$(has android)"
+            echo "ios=$(has ios)"
+            echo "unix_matrix={\"include\":$unix}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building: $(tr '\n' ' ' <<< "$list")"
 
   verify:
     needs: changes
@@ -93,7 +117,7 @@ jobs:
 
   windows:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
+    if: needs.changes.outputs.windows == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -140,17 +164,10 @@ jobs:
 
   unix:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.unix_matrix != '{"include":[]}' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: linux
-            runner: ubuntu-24.04
-            bundles: deb,appimage
-          - target: macos
-            runner: macos-15
-            bundles: dmg
+      matrix: ${{ fromJSON(needs.changes.outputs.unix_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -236,7 +253,7 @@ jobs:
 
   android:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -271,12 +288,22 @@ jobs:
           printf '{"private":true,"scripts":{"tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"%s"}}\n' "$TAURI_CLI_VERSION" > package.json
           npm install --no-audit --no-fund
           npm run tauri -- android init --ci
-          npm run tauri -- android build --ci --debug --apk --target aarch64
-          find gen/android -name '*.apk' -print0 | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
-          test -s "$RUNNER_TEMP/SHA256SUMS"
+          # Maven Central rate-limits shared runners now and then (HTTP 429);
+          # try again with a pause instead of failing the whole check.
+          for attempt in 1 2 3 4; do
+            if npm run tauri -- android build --ci --debug --apk --target aarch64; then break; fi
+            if [[ $attempt == 4 ]]; then exit 1; fi
+            echo "::warning::Android build attempt $attempt failed, retrying in $((attempt * 45))s"
+            sleep $((attempt * 45))
+          done
+          # One installable APK (debug-signed until a release keystore is
+          # configured), named like the desktop packages.
+          apk=$(find gen/android -name '*.apk' -path '*universal*' -print -quit)
+          apk=${apk:-$(find gen/android -name '*.apk' -print -quit)}
+          test -n "$apk"
           mkdir -p "$RUNNER_TEMP/apk"
-          find gen/android -name '*.apk' -exec cp {} "$RUNNER_TEMP/apk/" \;
-          cp "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/apk/"
+          cp "$apk" "$RUNNER_TEMP/apk/DockPanda_$(cat ../../VERSION)_android-arm64.apk"
+          (cd "$RUNNER_TEMP/apk" && sha256sum ./*.apk > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dockpanda-android
@@ -286,7 +313,7 @@ jobs:
 
   ios:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
     runs-on: macos-15
     timeout-minutes: 45
     steps:

@@ -63,8 +63,15 @@ try {
     $results = Join-Path $env:RUNNER_TEMP "dockpanda-profiles-$([guid]::NewGuid())"
     $fixtureScript = Join-Path $PSScriptRoot 'profile-smoke-fixture.py'
     $fixture = Start-Process python -ArgumentList "`"$fixtureScript`" `"$results`"" -PassThru
-    Start-Sleep -Seconds 2
-    Invoke-WebRequest "$fixtureUrl/health" -TimeoutSec 5 | Out-Null
+    # Python can take a while to start on a busy runner: wait for the fixture.
+    for ($attempt = 0; ; $attempt++) {
+        try { Invoke-WebRequest "$fixtureUrl/health" -TimeoutSec 2 | Out-Null; break }
+        catch {
+            if ($fixture.HasExited) { throw "The profile fixture exited with code $($fixture.ExitCode)" }
+            if ($attempt -ge 30) { throw }
+            Start-Sleep -Seconds 1
+        }
+    }
 
     function Open-TestPage($name, $phase, $expected) {
         if (!$expected) { $expected = $name }
