@@ -26,13 +26,13 @@ function previewInspect(raw) {
 const previewUpdateInfo = () => location.hash.includes("update-none")
   ? { current: "0.2.0", latest: "0.2.0", available: false, notes: "", assetName: null, size: null, releaseUrl: null }
   : { current: "0.2.0", latest: "0.3.0", available: true, notes: "v0.3.0\n\n- Install a site as an app\n- In-app updates on every platform\n- Faster start on large profiles", assetName: "DockPanda_0.3.0_amd64.deb", size: 48 * 1048576, releaseUrl: "https://github.com/acme/launcher/releases/tag/v0.3.0" };
-async function previewInstall() {
+async function previewInstall(reinstall) {
   const total = 48 * 1048576;
   for (let received = 0; received < total; received += total / 8) {
     previewEmit("update-progress", { received: Math.min(received, total), total });
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  if (location.hash.includes("update-fail")) throw new Error("the downloaded file does not match its checksum");
+  if (location.hash.includes("update-fail") && !reinstall) throw new Error("the downloaded file does not match its checksum");
   previewEmit("update-progress", { received: total, total });
   return { action: "installerOpened", path: "/home/user/.cache/dockpanda/update/DockPanda_0.3.0_amd64.deb" };
 }
@@ -44,7 +44,8 @@ export function previewStore() {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null }));
     seed.origins = ["https://wick.example.com"];
-    seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true };
+    seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
+    seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
     seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
     seed.shortcuts[5] = { ...seed.shortcuts[5], icon: previewIcon("G", "#16a34a"), themeColor: "#16a34a", standalone: false };
   }
@@ -63,6 +64,7 @@ function previewNormalizeOrigin(raw) {
 }
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
+  (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
   await new Promise((resolve) => setTimeout(resolve, 60));
   const data = previewData;
   switch (command) {
@@ -82,9 +84,22 @@ export async function previewInvoke(command, args = {}) {
         profile = { id: `p${Date.now()}`, name };
         data.profiles.push(profile);
       }
-      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null, icon: args.icon ?? null, themeColor: args.themeColor ?? null, standalone: Boolean(args.standalone) };
+      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null, icon: args.icon ?? null, themeColor: args.themeColor ?? null, standalone: Boolean(args.standalone), showAddressBar: Boolean(args.showAddressBar) };
       data.shortcuts.push(created); previewSave(); return created;
     }
+    case "update_shortcut": {
+      const found = data.shortcuts.find((item) => item.id === args.id);
+      if (!found) throw new Error("shortcut not found");
+      if (args.profile != null) {
+        const profile = data.profiles.find((item) => item.name === args.profile);
+        if (!profile) throw new Error("profile not found");
+        found.profileId = profile.id;
+      }
+      if (args.showAddressBar != null) found.showAddressBar = Boolean(args.showAddressBar);
+      previewSave(); return { ...found };
+    }
+    case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }
+    case "app_info": return { version: "0.3.0", os: location.hash.includes("os-mac") ? "macos" : "windows", arch: "x86_64", commit: "a1b2c3d4e", buildDate: "2026-12-05", repoUrl: "https://github.com/acme/launcher" };
     case "inspect_app": return previewInspect(args.url);
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }
@@ -98,7 +113,7 @@ export async function previewInvoke(command, args = {}) {
     }
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
-    case "install_update": return previewInstall();
+    case "install_update": return previewInstall(Boolean(args.reinstall));
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }

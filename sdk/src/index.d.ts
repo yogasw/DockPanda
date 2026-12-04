@@ -16,10 +16,12 @@ export interface ShortcutInput {
   themeColor?: string;
   /** Open as an installed app: no address bar where the host supports it. */
   standalone?: boolean;
+  /** Show the address bar for this app in the built-in shell. Default `false`: an app opens without one. */
+  showAddressBar?: boolean;
   /** Create a profile of its own (`app-<name>`) for this shortcut. Cannot be combined with `profile`. */
   isolated?: boolean;
 }
-/** On update, `icon` and `themeColor` also accept `null` to clear them, and `isolated: true` moves the shortcut to a new profile. */
+/** On update, `icon` and `themeColor` also accept `null` to clear them, `isolated: true` moves the shortcut to a new profile of its own and `profile` moves it to an existing one. */
 export type ShortcutUpdate = Omit<Partial<ShortcutInput>, "icon" | "themeColor"> & { icon?: string | null; themeColor?: string | null };
 export interface Shortcut {
   id: string;
@@ -32,6 +34,7 @@ export interface Shortcut {
   icon: string | null;
   themeColor: string | null;
   standalone: boolean;
+  showAddressBar: boolean;
 }
 /** What `apps.inspect` found at a site. Without a manifest, `name` is the page title and `hasManifest` is false. */
 export interface AppInspection {

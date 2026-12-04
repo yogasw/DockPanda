@@ -54,6 +54,9 @@ pub fn run() {
             create_profile,
             list_shortcuts,
             create_shortcut,
+            update_shortcut,
+            create_desktop_shortcut,
+            app_info,
             inspect_app,
             check_update,
             pending_update,
@@ -119,8 +122,10 @@ fn open_profile_window(
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
     let scale = main.scale_factor().map_err(|e| e.to_string())?;
     let inner = main.inner_size().map_err(|e| e.to_string())?;
-    let window_width = f64::from(inner.width) / scale;
-    let window_height = (f64::from(inner.height) / scale - 58.0).max(1.0);
+    let full_width = f64::from(inner.width) / scale;
+    let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
+    let window_width = (full_width - inset_left).max(1.0);
+    let window_height = (f64::from(inner.height) / scale - inset_top - inset_bottom).max(1.0);
     // A placed panel belongs to a dashboard that arranges panels itself: it
     // opens where it was asked to and never hides its siblings.
     let geometry = placement.and_then(|placement| placement.geometry());
@@ -139,6 +144,9 @@ fn open_profile_window(
     let new_window_label = label.clone();
     let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
         .data_directory(data_dir)
+        // Page panels never zoom themselves (Windows: IsZoomControlEnabled), so
+        // ctrl+wheel and pinch reach the page, as in Chrome.
+        .zoom_hotkeys_enabled(false)
         .profile_identifier(*profile.id.as_bytes())
         .on_navigation(move |url| {
             let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
@@ -172,10 +180,12 @@ fn open_profile_window(
     let webview = main
         .add_child(
             builder,
-            LogicalPosition::new(x, y + 58.0),
+            LogicalPosition::new(x + inset_left, y + inset_top),
             LogicalSize::new(width, height),
         )
         .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    page_zoom_off(&webview);
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
     let resize_handle = webview.clone();
     let resize_app = app.clone();
@@ -184,8 +194,11 @@ fn open_profile_window(
     main.on_window_event(move |event| {
         if let WindowEvent::Resized(size) = event {
             let scale = parent.scale_factor().unwrap_or(1.0);
-            let default_width = f64::from(size.width) / scale;
-            let default_height = (f64::from(size.height) / scale - 58.0).max(1.0);
+            let full_width = f64::from(size.width) / scale;
+            let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
+            let default_width = (full_width - inset_left).max(1.0);
+            let default_height =
+                (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
             let item = resize_app
                 .try_state::<PanelRegistry>()
                 .and_then(|registry| {
@@ -201,7 +214,7 @@ fn open_profile_window(
                 .unwrap_or((0.0, 0.0, default_width, default_height));
             if let Ok(webview) = resize_handle.lock() {
                 let bounds = tauri::Rect {
-                    position: LogicalPosition::new(x, y + 58.0).into(),
+                    position: LogicalPosition::new(x + inset_left, y + inset_top).into(),
                     size: LogicalSize::new(width, height).into(),
                 };
                 let _ = webview.set_bounds(bounds);
@@ -263,6 +276,62 @@ fn open_profile_window(
         serde_json::json!({ "windowId": label.clone(), "url": parsed.as_str(), "profile": profile.name }),
     );
     Ok(label)
+}
+
+/// WebView2 pinches and zooms the page itself, so a touchpad pinch never
+/// reaches the site (maps, design tools, dashboards that handle it). A page
+/// panel hands pinch to the page (`zoom_hotkeys_enabled(false)` on the
+/// builder keeps ctrl+wheel and the hotkeys with the page too).
+#[cfg(windows)]
+fn page_zoom_off(webview: &tauri::Webview) {
+    let result = webview.with_webview(|platform| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+        use windows_core::Interface;
+        // SAFETY: runs on the webview's UI thread with the live controller tauri gives us.
+        unsafe {
+            let Ok(core) = platform.controller().CoreWebView2() else {
+                return;
+            };
+            let Ok(settings) = core.Settings() else {
+                return;
+            };
+            if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                let _ = settings5.SetIsPinchZoomEnabled(false);
+            }
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("DockPanda could not turn off browser zoom for a panel: {error}");
+    }
+}
+
+// Space the built-in shell reserves around the page area, in logical pixels.
+// Keep in sync with --toolbar-h, --rail-w and --bar-h in shells/default/style.css:
+// the app rail sits on the left, and at 640px or narrower it becomes a bottom bar.
+const TOOLBAR_H: f64 = 58.0;
+const RAIL_W: f64 = 64.0;
+const BAR_H: f64 = 56.0;
+const NARROW_MAX: f64 = 640.0;
+
+/// `(left, top, bottom)` the shell reserves in a window `width` logical pixels wide.
+fn chrome_insets(width: f64) -> (f64, f64, f64) {
+    if width <= NARROW_MAX {
+        (0.0, TOOLBAR_H, BAR_H)
+    } else {
+        (RAIL_W, TOOLBAR_H, 0.0)
+    }
+}
+
+fn main_insets(app: &tauri::AppHandle) -> (f64, f64, f64) {
+    let width = app
+        .get_window("main")
+        .and_then(|window| {
+            let scale = window.scale_factor().ok()?;
+            let size = window.inner_size().ok()?;
+            Some(f64::from(size.width) / scale)
+        })
+        .unwrap_or(f64::MAX);
+    chrome_insets(width)
 }
 
 #[derive(Default)]
@@ -560,6 +629,7 @@ fn create_shortcut(
     icon: Option<String>,
     theme_color: Option<String>,
     standalone: Option<bool>,
+    show_address_bar: Option<bool>,
     isolated: Option<bool>,
 ) -> Result<dockpanda_core::Shortcut, String> {
     ensure_trusted_shell(&window)?;
@@ -575,12 +645,159 @@ fn create_shortcut(
             icon,
             theme_color,
             standalone: standalone.unwrap_or(false),
+            show_address_bar: show_address_bar.unwrap_or(false),
             isolated: isolated.unwrap_or(false),
         })
         .map_err(|e| e.to_string())?
         .clone();
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(shortcut)
+}
+
+/// Moves an app to another profile and/or shows or hides its address bar (the
+/// shell's profile popover and menu). Open the shortcut again to apply a new
+/// profile to its panel.
+#[tauri::command]
+fn update_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+    profile: Option<String>,
+    show_address_bar: Option<bool>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    crate::update_shortcut_view(&app, &id, profile.as_deref(), show_address_bar)
+}
+
+/// Version, platform and links (the shell's About panel).
+#[tauri::command]
+fn app_info(window: tauri::Webview) -> Result<crate::AppInfo, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(crate::app_info())
+}
+
+/// Writes an OS shortcut that launches DockPanda straight into a saved app
+/// through `dockpanda://open?shortcut=<id>`. Returns a sentence for the shell
+/// to show.
+#[tauri::command]
+fn create_desktop_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let shortcut = state
+        .shortcuts
+        .get(&id)
+        .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+    let stem = dockpanda_core::os_shortcut::file_stem(&shortcut.name);
+    let link = dockpanda_core::os_shortcut::shortcut_link(id);
+    write_os_shortcut(&app, shortcut, &stem, &link)
+}
+
+/// The program an OS shortcut should start: the AppImage itself when running
+/// from one (its mount point disappears on exit), else this executable.
+fn launcher_path() -> Result<std::path::PathBuf, String> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        return Ok(appimage.into());
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn write_os_shortcut(
+    app: &tauri::AppHandle,
+    _shortcut: &dockpanda_core::Shortcut,
+    stem: &str,
+    link: &str,
+) -> Result<String, String> {
+    let desktop = app.path().desktop_dir().map_err(|e| e.to_string())?;
+    let exe = launcher_path()?;
+    let text = dockpanda_core::os_shortcut::windows_url_file(link, &exe.to_string_lossy());
+    std::fs::write(desktop.join(format!("{stem}.url")), text).map_err(|e| e.to_string())?;
+    Ok(format!("Shortcut “{stem}” added to your desktop."))
+}
+
+#[cfg(target_os = "macos")]
+fn write_os_shortcut(
+    app: &tauri::AppHandle,
+    _shortcut: &dockpanda_core::Shortcut,
+    stem: &str,
+    link: &str,
+) -> Result<String, String> {
+    let desktop = app.path().desktop_dir().map_err(|e| e.to_string())?;
+    let text = dockpanda_core::os_shortcut::macos_webloc(link);
+    std::fs::write(desktop.join(format!("{stem}.webloc")), text).map_err(|e| e.to_string())?;
+    Ok(format!("Shortcut “{stem}” added to your desktop."))
+}
+
+#[cfg(target_os = "linux")]
+fn write_os_shortcut(
+    app: &tauri::AppHandle,
+    shortcut: &dockpanda_core::Shortcut,
+    stem: &str,
+    link: &str,
+) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    // The app's own icon when it is a png or svg data URL, else DockPanda's.
+    let icon = shortcut
+        .icon
+        .as_deref()
+        .and_then(dockpanda_core::os_shortcut::icon_file_bytes)
+        .and_then(|(extension, bytes)| {
+            let dir = root.join("icons");
+            std::fs::create_dir_all(&dir).ok()?;
+            let path = dir.join(format!("{}.{extension}", shortcut.id));
+            std::fs::write(&path, bytes).ok()?;
+            Some(path.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "dockpanda".to_owned());
+    let exe = launcher_path()?;
+    let entry = dockpanda_core::os_shortcut::linux_desktop_entry(
+        &shortcut.name,
+        &exe.to_string_lossy(),
+        link,
+        &icon,
+    );
+    let write = |path: std::path::PathBuf| -> Result<(), String> {
+        std::fs::write(&path, &entry).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())
+    };
+    let applications = app
+        .path()
+        .data_dir()
+        .map_err(|e| e.to_string())?
+        .join("applications");
+    std::fs::create_dir_all(&applications).map_err(|e| e.to_string())?;
+    write(applications.join(format!("dockpanda-{}.desktop", shortcut.id)))?;
+    let on_desktop = match app.path().desktop_dir() {
+        Ok(desktop) if desktop.is_dir() => {
+            write(desktop.join(format!("{stem}.desktop")))?;
+            true
+        }
+        _ => false,
+    };
+    Ok(format!(
+        "Shortcut “{stem}” added to your applications menu{}.",
+        if on_desktop { " and desktop" } else { "" }
+    ))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+fn write_os_shortcut(
+    _app: &tauri::AppHandle,
+    _shortcut: &dockpanda_core::Shortcut,
+    _stem: &str,
+    _link: &str,
+) -> Result<String, String> {
+    Err("Desktop shortcuts are not supported on this system".into())
 }
 
 /// Reads a site's manifest, title and icon (the shell's Add server dialog).
@@ -613,15 +830,17 @@ fn pending_update(
     Ok(crate::updater::pending(&app))
 }
 
-/// Downloads the update, verifies its SHA-256 and hands it to the OS. Only
+/// Downloads the update, verifies its SHA-256 and hands it to the OS. With
+/// `reinstall` it fetches the running version again instead (repair). Only
 /// the user's click in the shell reaches this.
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
     window: tauri::Webview,
+    reinstall: Option<bool>,
 ) -> Result<crate::updater::InstallOutcome, String> {
     ensure_trusted_shell(&window)?;
-    crate::updater::install(app).await
+    crate::updater::install(app, reinstall.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -952,7 +1171,7 @@ fn apply_panel_layout(
         let mut failures = Vec::new();
         for item in items {
             if let Some(webview) = app.get_webview(&item.id) {
-                let bounds = layout_bounds(item);
+                let bounds = layout_bounds(app, item);
                 if let Err(error) = webview.set_bounds(bounds) {
                     failures.push(error.to_string());
                 }
@@ -983,7 +1202,7 @@ fn apply_panel_layout(
             apply_error = Some("Page panel is unavailable".to_owned());
             break;
         };
-        if let Err(error) = webview.set_bounds(layout_bounds(item)) {
+        if let Err(error) = webview.set_bounds(layout_bounds(app, item)) {
             apply_error = Some(error.to_string());
             break;
         }
@@ -1070,9 +1289,10 @@ fn apply_panel_layout(
     Ok(layout)
 }
 
-fn layout_bounds(item: &dockpanda_api::PanelLayoutItem) -> tauri::Rect {
+fn layout_bounds(app: &tauri::AppHandle, item: &dockpanda_api::PanelLayoutItem) -> tauri::Rect {
+    let (inset_left, inset_top, _) = main_insets(app);
     tauri::Rect {
-        position: tauri::LogicalPosition::new(item.x, item.y + 58.0).into(),
+        position: tauri::LogicalPosition::new(item.x + inset_left, item.y + inset_top).into(),
         size: tauri::LogicalSize::new(item.width, item.height).into(),
     }
 }
@@ -1118,11 +1338,13 @@ fn apply_panel_action(
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
             let scale = window.scale_factor().map_err(|e| e.to_string())?;
             let size = window.inner_size().map_err(|e| e.to_string())?;
-            let width = f64::from(size.width) / scale;
-            let height = (f64::from(size.height) / scale - 58.0).max(1.0);
+            let (inset_left, inset_top, inset_bottom) =
+                chrome_insets(f64::from(size.width) / scale);
+            let width = (f64::from(size.width) / scale - inset_left).max(1.0);
+            let height = (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
             webview
                 .set_bounds(tauri::Rect {
-                    position: tauri::LogicalPosition::new(0.0, 58.0).into(),
+                    position: tauri::LogicalPosition::new(inset_left, inset_top).into(),
                     size: tauri::LogicalSize::new(width, height).into(),
                 })
                 .map_err(|e| e.to_string())?;
@@ -1259,21 +1481,50 @@ fn ensure_trusted_shell(window: &tauri::Webview) -> Result<(), String> {
 }
 
 /// Opens a `dockpanda://open` link as a panel, like the API would, and brings
-/// the launcher to the front.
+/// the launcher to the front. `shortcut=<id>` links focus that saved app (its
+/// existing panel when it has one) and tell the shell which app it is.
 pub(crate) fn open_link(
     app: &tauri::AppHandle,
     link: &dockpanda_core::OpenLink,
 ) -> Result<String, String> {
+    use tauri::Emitter;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let state = dockpanda_core::Store::new(root.join("state.json"))
         .load()
         .map_err(|e| e.to_string())?;
-    let profile = state
-        .resolve_profile(link.profile.as_deref())
-        .map_err(|e| e.to_string())?
-        .clone();
     let opener = app.state::<std::sync::Arc<AppWindowOpener>>();
-    let id = opener.open(link.url.as_str(), profile.id, &profile.name)?;
+    let id = match link {
+        dockpanda_core::OpenLink::Web { url, profile } => {
+            let profile = state
+                .resolve_profile(profile.as_deref())
+                .map_err(|e| e.to_string())?
+                .clone();
+            opener.open(url.as_str(), profile.id, &profile.name)?
+        }
+        dockpanda_core::OpenLink::Shortcut { id } => {
+            let shortcut = state
+                .shortcuts
+                .get(id)
+                .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+            let profile = state
+                .profiles
+                .get(&shortcut.profile_id)
+                .ok_or_else(|| dockpanda_core::DomainError::ProfileNotFound.to_string())?;
+            let label = opener.open_shortcut(
+                *id,
+                &shortcut.url,
+                profile.id,
+                &profile.name,
+                shortcut.dashboard,
+            )?;
+            let _ = app.emit_to(
+                "main",
+                "shortcut-opened",
+                serde_json::json!({ "id": id.to_string() }),
+            );
+            label
+        }
+    };
     if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();

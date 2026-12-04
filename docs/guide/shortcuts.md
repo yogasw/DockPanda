@@ -14,15 +14,58 @@ A shortcut is a saved server or app: a name, a URL, a profile, and display prefe
 | `iconId` | Optional custom icon reference chosen by the user. |
 | `icon` | Optional site icon as a `data:` URL, shown on the start page. |
 | `themeColor` | Optional `#rgb` or `#rrggbb` color of the site. |
-| `standalone` | Open as an [installed app](./install-a-site-as-an-app), without the address bar. |
+| `standalone` | Marks an [installed app](./install-a-site-as-an-app). |
+| `showAddressBar` | Show the address bar for this app in the built-in launcher. Default `false`: an app opens without one. |
+
+## The launcher is built around apps
+
+The built-in launcher keeps your apps in a slim **rail** on the left (a bottom bar in narrow windows). Each app shows its real icon, a bar marks the app you are in, and **Home** at the top of the rail is the start page: a grid of your apps and an "Open a website" field.
+
+Clicking an app focuses it. Its page is never opened twice: the same panel comes back to the front.
+
+The header shows the app you are in, its **profile**, back and reload, and the **⋮ menu**. An app has no address bar by default. The address field appears only when you browse to a website, or when **Show address bar** is on for that app.
+
+### Profile of an app
+
+The profile chip next to the app's name opens a list of profiles with **New profile…** at the bottom. Choosing one saves it on the app and opens the app again in that profile, so history and sign-ins stay apart. Apps can also get a profile of their own from code (`isolated: true`, below).
+
+### The ⋮ menu
+
+The menu opens over the app without leaving it:
+
+| Item | What it does |
+|---|---|
+| Home | Shows the start page. The app keeps running. |
+| Add server | Opens the Add server dialog. |
+| Profiles | Lists profiles and creates a new one. |
+| Show address bar | Per app, remembered. Only shown inside an app. |
+| Create desktop shortcut | Only shown inside an app, on desktop. See [Desktop shortcuts](#desktop-shortcuts). |
+| Local API, Updates, Fullscreen | Settings. |
+| About | Version, platform, updates, reinstall and links. See [Updates](./updates). |
+
+While the menu, the profile list or a dialog is open, the page is hidden so the popover is not covered by it, and it comes back when you close it. The keyboard works too: arrow keys move, Esc closes.
 
 ## Add a server
 
-The built-in launcher reads the site when you leave the address field or press Enter, and offers its icon, name and an "Open as app" choice. See [Install a site as an app](./install-a-site-as-an-app).
+The built-in launcher reads the site when you leave the address field or press Enter, and offers its icon and name. See [Install a site as an app](./install-a-site-as-an-app).
 
 1. Enter the URL and a name.
-2. Save the shortcut. It uses the active profile unless you pick another.
-3. Open it. Opening an already-open shortcut focuses its panel rather than creating a second one.
+2. Pick a profile, or turn on **Separate profile**.
+3. **Create desktop shortcut** is on by default. **Show address bar** is off by default.
+4. Save the shortcut. Open it. Opening an already-open shortcut focuses its panel rather than creating a second one.
+
+## Desktop shortcuts
+
+**Create desktop shortcut** writes an OS shortcut that starts DockPanda straight into the app, using `dockpanda://open?shortcut=<id>` (see [Deep links](./deep-links)). Because the link carries the app's id, renaming the app or changing its address never breaks the shortcut.
+
+| System | What is written |
+|---|---|
+| Windows | A `.url` Internet Shortcut on the Desktop that uses the DockPanda icon. |
+| Linux | A `.desktop` file in `~/.local/share/applications`, and a copy on `~/Desktop` when that folder exists. It uses the app's icon when it is a png or svg, else DockPanda's. Some desktops ask you to allow launching a file from the Desktop the first time. |
+| macOS | A `.webloc` file on the Desktop. |
+| Android and iOS | Not available. |
+
+From code, use the deep link directly; there is no API call that writes OS files.
 
 From code:
 

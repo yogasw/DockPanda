@@ -104,6 +104,23 @@ pub fn latest_release_url(repo: &str) -> Result<String, UpdateError> {
     ))
 }
 
+/// Address of one release's JSON by tag name (used to reinstall the running
+/// version). The tag may only hold letters, digits and `. - _ +`.
+pub fn release_by_tag_url(repo: &str, tag: &str) -> Result<String, UpdateError> {
+    if tag.is_empty()
+        || tag.len() > 64
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+    {
+        return Err(UpdateError::InvalidRepo);
+    }
+    Ok(format!(
+        "https://api.github.com/repos/{}/releases/tags/{tag}",
+        validate_repo(repo)?
+    ))
+}
+
 /// Whether the automatic check is due: never run, or at least a day ago (or the
 /// clock went backwards, which counts as due so a wrong clock cannot stop it).
 pub fn check_due(last_checked: Option<u64>, now: u64) -> bool {
@@ -641,5 +658,17 @@ mod tests {
             "\"macos\""
         );
         assert!(Platform::current(false).is_some() || cfg!(target_os = "ios"));
+    }
+
+    #[test]
+    fn release_by_tag_addresses_are_built_safely() {
+        assert_eq!(
+            release_by_tag_url("acme/app", "v1.2.3").unwrap(),
+            "https://api.github.com/repos/acme/app/releases/tags/v1.2.3"
+        );
+        for bad in ["", "v1/../x", "a b", "v1?x=1", "é"] {
+            assert!(release_by_tag_url("acme/app", bad).is_err(), "{bad:?}");
+        }
+        assert!(release_by_tag_url("acme", "v1").is_err());
     }
 }

@@ -117,7 +117,8 @@ paths:
         To save a site as an installed app also send icon (base64 data: URL of a png, svg, webp or ico, at most
         256 KB), themeColor (#rgb or #rrggbb) and standalone (open without the address bar where the host
         supports it). isolated true creates a profile named app-<name> (-2, -3 on a clash) and uses it; it
-        cannot be combined with profile. The response includes icon, themeColor and standalone.
+        cannot be combined with profile. showAddressBar (default false) shows the address bar for the app in the built-in
+        shell. The response includes icon, themeColor, standalone and showAddressBar.
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:
@@ -129,7 +130,8 @@ paths:
       summary: Update an existing shortcut
       description: >-
         Accepts the same fields as creation. icon and themeColor accept null to clear them; isolated true moves
-        the shortcut to a new profile of its own.
+        the shortcut to a new profile of its own, and profile moves it to an existing one (open the shortcut again
+        to apply the change to its panel).
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:

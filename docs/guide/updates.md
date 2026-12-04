@@ -4,8 +4,10 @@ DockPanda can update itself on Windows, macOS, Linux and Android without any ext
 
 ## What you see
 
-- A red dot on the menu button and on the **Update to x.y.z** menu item when a newer release exists. The menu item reads **Check for updates** otherwise.
-- The Update dialog shows `current → latest`, the download size and the release notes (plain text, shortened), then **Update now** with a progress bar. Errors are shown as plain sentences, with **Try again**.
+- A red dot on the menu button and on the **Update to x.y.z** menu item when a newer release exists. The menu item reads **Check for updates** otherwise, and opens the **About** panel.
+- The **About** panel (menu → About, or the Updates item) shows the version, the platform, **Check for updates**, release notes, documentation and source links, and **Reinstall this version**.
+- When a newer release exists it shows `current → latest`, the download size and the release notes (plain text, shortened), then **Update now** with a progress bar. Errors are shown as plain sentences, with **Try again**.
+- **Reinstall this version** repairs a broken install: it downloads the release of the version you are running (looked up by its tag), verifies it against the same checksum file as an update, and runs the installer. It asks twice because DockPanda closes. It is not offered on Android and iOS.
 - The app checks once a day, a few seconds after it starts, and remembers when it last did. It is quiet when you are offline.
 
 ## What happens on each platform
@@ -18,7 +20,7 @@ DockPanda can update itself on Windows, macOS, Linux and Android without any ext
 | Linux, `.deb` | `*_amd64.deb` | Opens the package with the system installer (`xdg-open`). |
 | Android | `*.apk` | Opens the release page in the app. See the note below. |
 
-On Android the app cannot start the system package installer yet, because that needs a plugin the app does not bundle. The Update dialog opens the release page instead, and you install the APK from there. iOS has no sideloading, so the updater is off.
+On Android the app cannot start the system package installer yet, because that needs a plugin the app does not bundle. The About panel opens the release page instead, and you install the APK from there. iOS has no sideloading, so the updater is off.
 
 ## How it is kept safe
 

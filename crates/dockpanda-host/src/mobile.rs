@@ -40,7 +40,17 @@ pub(crate) fn open_link(
     app: &tauri::AppHandle,
     link: &dockpanda_core::OpenLink,
 ) -> Result<String, String> {
-    navigate(app, link.url.as_str())
+    match link {
+        dockpanda_core::OpenLink::Web { url, .. } => navigate(app, url.as_str()),
+        dockpanda_core::OpenLink::Shortcut { id } => {
+            let state = store(app)?.load().map_err(|e| e.to_string())?;
+            let shortcut = state
+                .shortcuts
+                .get(id)
+                .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+            navigate(app, &shortcut.url)
+        }
+    }
 }
 
 struct MobileOpener {
@@ -122,6 +132,7 @@ fn create_shortcut(
     icon: Option<String>,
     theme_color: Option<String>,
     standalone: Option<bool>,
+    show_address_bar: Option<bool>,
     isolated: Option<bool>,
 ) -> Result<Shortcut, String> {
     ensure_trusted_shell(&window)?;
@@ -136,12 +147,42 @@ fn create_shortcut(
             icon,
             theme_color,
             standalone: standalone.unwrap_or(false),
+            show_address_bar: show_address_bar.unwrap_or(false),
             isolated: isolated.unwrap_or(false),
         })
         .map_err(|e| e.to_string())?
         .clone();
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(shortcut)
+}
+
+/// Moves an app to another profile and/or shows or hides its address bar.
+#[tauri::command]
+fn update_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+    profile: Option<String>,
+    show_address_bar: Option<bool>,
+) -> Result<Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    crate::update_shortcut_view(&app, &id, profile.as_deref(), show_address_bar)
+}
+
+/// Version, platform and links (the shell's About panel).
+#[tauri::command]
+fn app_info(window: tauri::Webview) -> Result<crate::AppInfo, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(crate::app_info())
+}
+
+/// OS shortcuts are a desktop feature.
+#[tauri::command]
+fn create_desktop_shortcut(window: tauri::Webview, id: String) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    // Named `id` because Tauri maps argument names to the keys invoke() sends.
+    let _ = id;
+    Err("Desktop shortcuts are not available on mobile".into())
 }
 
 /// Reads a site's manifest, title and icon (the shell's Add server dialog).
@@ -174,15 +215,17 @@ fn pending_update(
     Ok(crate::updater::pending(&app))
 }
 
-/// Downloads the update, verifies its SHA-256 and hands it to the OS. Only
+/// Downloads the update, verifies its SHA-256 and hands it to the OS. With
+/// `reinstall` it fetches the running version again instead (repair). Only
 /// the user's click in the shell reaches this.
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
     window: tauri::Webview,
+    reinstall: Option<bool>,
 ) -> Result<crate::updater::InstallOutcome, String> {
     ensure_trusted_shell(&window)?;
-    crate::updater::install(app).await
+    crate::updater::install(app, reinstall.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -335,6 +378,9 @@ pub fn run() {
             create_profile,
             list_shortcuts,
             create_shortcut,
+            update_shortcut,
+            create_desktop_shortcut,
+            app_info,
             inspect_app,
             check_update,
             pending_update,

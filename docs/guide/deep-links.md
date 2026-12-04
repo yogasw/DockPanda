@@ -9,8 +9,9 @@ dockpanda://open?url=https%3A%2F%2Fexample.com%2Fchat&profile=work
 | Part | Rule |
 |---|---|
 | Action | Only `open` is supported. Any other action is rejected. |
-| `url` | **Required.** Absolute `http://` or `https://` URL, percent-encoded. |
+| `url` | **Required** unless `shortcut` is given. Absolute `http://` or `https://` URL, percent-encoded. |
 | `profile` | Optional profile display name. When it is left out the `default` profile is used. |
+| `shortcut` | The id of a saved [shortcut](./shortcuts). Opens or focuses that app in its own profile and ignores `url` and `profile`. Desktop shortcuts use this form: `dockpanda://open?shortcut=<uuid>`. An id that is not a UUID is refused. |
 
 The forms `dockpanda:open?…` and `dockpanda:///open?…` are accepted too, because operating systems differ in how they pass custom-scheme links.
 

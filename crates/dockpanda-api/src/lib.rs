@@ -644,6 +644,8 @@ struct CreateShortcut {
     theme_color: Option<String>,
     #[serde(default)]
     standalone: bool,
+    #[serde(default)]
+    show_address_bar: bool,
     /// Creates a profile of its own (`app-<name>`) and uses it.
     #[serde(default)]
     isolated: bool,
@@ -769,6 +771,7 @@ async fn create_shortcut(
     record.icon = input.icon;
     record.theme_color = theme_color;
     record.standalone = input.standalone;
+    record.show_address_bar = input.show_address_bar;
     if let Err(e) = store.save(&data) {
         return store_error(e);
     }
@@ -793,6 +796,7 @@ struct UpdateShortcut {
     #[serde(default, deserialize_with = "double_option")]
     theme_color: Option<Option<String>>,
     standalone: Option<bool>,
+    show_address_bar: Option<bool>,
     /// `true` moves the shortcut to a new profile of its own.
     isolated: Option<bool>,
 }
@@ -916,6 +920,9 @@ async fn update_shortcut(
     }
     if let Some(value) = changes.standalone {
         shortcut.standalone = value;
+    }
+    if let Some(value) = changes.show_address_bar {
+        shortcut.show_address_bar = value;
     }
     if let Some(icon) = changes.icon {
         shortcut.icon = icon;
@@ -1802,7 +1809,7 @@ mod tests {
         let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
         let auth = ("authorization", "Bearer secret");
         let body = format!(
-            r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"isolated":true}}"##
+            r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"showAddressBar":true,"isolated":true}}"##
         );
         let created = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
         assert_eq!(created.status(), StatusCode::CREATED);
@@ -1810,6 +1817,7 @@ mod tests {
         assert_eq!(json["icon"], TINY_PNG);
         assert_eq!(json["themeColor"], "#abc");
         assert_eq!(json["standalone"], true);
+        assert_eq!(json["showAddressBar"], true);
         let again = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
         let second = json_body(again).await;
         assert_ne!(json["profileId"], second["profileId"]);
@@ -1829,13 +1837,14 @@ mod tests {
             "PATCH",
             &path,
             &[auth],
-            r##"{"icon":null,"themeColor":"#112233","standalone":false}"##,
+            r##"{"icon":null,"themeColor":"#112233","standalone":false,"showAddressBar":false}"##,
         )
         .await;
         let cleared = json_body(cleared).await;
         assert!(cleared["icon"].is_null());
         assert_eq!(cleared["themeColor"], "#112233");
         assert_eq!(cleared["standalone"], false);
+        assert_eq!(cleared["showAddressBar"], false);
         let kept =
             json_body(call(&router, "PATCH", &path, &[auth], r#"{"name":"Mail"}"#).await).await;
         assert_eq!(kept["themeColor"], "#112233", "absent keys are left alone");
