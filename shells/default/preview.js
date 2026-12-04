@@ -39,11 +39,11 @@ async function previewInstall(reinstall) {
 
 export function previewStore() {
   try { const saved = JSON.parse(localStorage.getItem("dockpanda-preview")); if (saved) return saved; } catch { /* fall through */ }
-  const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], origins: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
+  const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], grants: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
   if (location.hash.includes("seed")) {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null }));
-    seed.origins = ["https://wick.example.com"];
+    seed.grants = [{ origin: "https://wick.example.com", name: "Wick", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 3, lastUsedAt: Math.floor(Date.now() / 1000) - 600, hasToken: true }, { origin: "https://board.example.com", name: "Team board", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 9, lastUsedAt: null, hasToken: false }, { origin: "local:backup-script", name: "Backup script", local: true, createdAt: Math.floor(Date.now() / 1000) - 7200, lastUsedAt: Math.floor(Date.now() / 1000) - 86400 * 2, hasToken: true }];
     seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
     seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
     seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
@@ -56,12 +56,6 @@ const previewListeners = new Map();
 function previewSave() { try { localStorage.setItem("dockpanda-preview", JSON.stringify(previewData)); } catch { /* storage may be blocked */ } }
 export function previewListen(name, handler) { previewListeners.set(name, handler); return Promise.resolve(() => previewListeners.delete(name)); }
 function previewEmit(name, payload) { const handler = previewListeners.get(name); if (handler) handler({ payload }); }
-function previewNormalizeOrigin(raw) {
-  let parsed;
-  try { parsed = new URL(raw); } catch { throw new Error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com"); }
-  if (!["http:", "https:"].includes(parsed.protocol) || parsed.pathname !== "/" || parsed.search || parsed.hash || parsed.username) throw new Error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com");
-  return parsed.origin;
-}
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
   (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
@@ -106,17 +100,32 @@ export async function previewInvoke(command, args = {}) {
     case "open_web_window": return previewOpen(args.url);
     case "get_api_info": return { endpoint: "http://127.0.0.1:19340", token: data.token };
     case "rotate_api_token": data.token = "dp_preview_" + Math.random().toString(16).slice(2).padEnd(32, "0"); previewSave(); return { endpoint: "http://127.0.0.1:19340", token: data.token };
-    case "list_allowed_origins": return data.origins;
-    case "set_allowed_origins": {
-      const list = [...new Set(args.origins.map(previewNormalizeOrigin))];
-      data.origins = list; previewSave(); return list;
+    case "pending_connect": return previewConnect();
+    case "resolve_connect": {
+      const prompt = previewConnect();
+      if (!prompt || prompt.requestId !== args.requestId) throw new Error("this request is no longer waiting");
+      previewConnectDone = true;
+      if (args.allow) { data.grants = [{ origin: prompt.origin, name: prompt.name, local: prompt.local, createdAt: Math.floor(Date.now() / 1000), lastUsedAt: null, hasToken: true }, ...data.grants.filter((g) => g.origin !== prompt.origin)]; previewSave(); }
+      return prompt;
     }
+    case "list_grants": return [...data.grants];
+    case "revoke_grant": { const before = data.grants.length; data.grants = data.grants.filter((g) => g.origin !== args.origin); previewSave(); return data.grants.length !== before; }
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
     case "install_update": return previewInstall(Boolean(args.reinstall));
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }
+}
+/** #connect shows a pairing card for a site, #connect-local for a local script, #connect-long for a long name. */
+let previewConnectDone = false;
+function previewConnect() {
+  if (previewConnectDone) return null;
+  const hash = location.hash;
+  if (hash.includes("connect-local")) return { requestId: "r1", origin: "local:backup-script", name: "Backup script", local: true };
+  if (hash.includes("connect-long")) return { requestId: "r1", origin: "https://a-very-long-subdomain-name.internal-tools.example.com", name: "Quarterly planning and capacity dashboard", local: false };
+  if (hash.includes("connect")) return { requestId: "r1", origin: "https://wick.example.com", name: "Wick", local: false };
+  return null;
 }
 function previewOpen(url) {
   if (/fail|broken/i.test(url)) throw new Error("The server did not respond. Check the address and your connection.");

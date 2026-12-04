@@ -42,6 +42,7 @@ Last reviewed: 4 December 2026.
 | Panel layout with revisions and overlap rejection | <span class="st st-done">Done</span> | M2 | Windows CI, two-panel layout |
 | SSE event stream with replay | <span class="st st-done">Done</span> | M2 | [Events](../reference/events) |
 | Pair a website: CORS allowlist and Private Network Access | <span class="st st-done">Done</span> | M2 | Released in [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); API tests for preflight, refusal and allowed origins |
+| Connect a site or app: Allow / Deny, per-origin grants, CORS and Private Network Access | <span class="st st-progress">In progress</span> | M2 | [Connect a site or app](../guide/connect-a-site) |
 | Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-progress">In progress</span> | M2 | SDK and API tests exist; shared fixtures pending |
 | Remaining events: fullscreen, badge, notification, capabilities changed | <span class="st st-open">Open</span> | M2 | Defined in the plan, not emitted yet |
 | `dockpanda://open?url=` deep link, validated in core, no token needed | <span class="st st-done">Done</span> | M2 | Registered by the installers since [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); core tests; `shortcut=` links in the app shell |
