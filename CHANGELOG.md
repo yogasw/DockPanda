@@ -6,3 +6,4 @@
 - New windows (`window.open`, `target="_blank"`) stay inside DockPanda: an event for a connected dashboard, otherwise a new panel.
 - Dashboard bridge: shortcuts with `dashboard: true` get `window.__DOCKPANDA__` on a paired origin; `DockPandaClient.fromWindow()` reads it.
 - SDK: `panels.open`, `panels.navigate`, `panels.back/forward/reload/stop`, typed browser events; the default `fetch` no longer breaks in browsers.
+- Linux release checksums list only the shipped .deb and .AppImage, not AppImage build tools.
