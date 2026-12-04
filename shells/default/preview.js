@@ -21,6 +21,22 @@ function previewInspect(raw) {
   return { url: url.href, name: `${letter}${host.split(".")[0].slice(1)} Mail`, shortName: `${letter}${host.split(".")[0].slice(1)}`, startUrl: new URL("/inbox", url).href, scope: new URL("/", url).href, display: browserTab ? "browser" : "standalone", themeColor: "#e8710a", backgroundColor: "#ffffff", icon: previewIcon(letter, "#e8710a"), hasManifest: true };
 }
 
+
+/** Mock of the updater: #update-seen shows the badge at start, #update-fail makes the install fail, #update-none reports up to date. */
+const previewUpdateInfo = () => location.hash.includes("update-none")
+  ? { current: "0.2.0", latest: "0.2.0", available: false, notes: "", assetName: null, size: null, releaseUrl: null }
+  : { current: "0.2.0", latest: "0.3.0", available: true, notes: "v0.3.0\n\n- Install a site as an app\n- In-app updates on every platform\n- Faster start on large profiles", assetName: "DockPanda_0.3.0_amd64.deb", size: 48 * 1048576, releaseUrl: "https://github.com/acme/launcher/releases/tag/v0.3.0" };
+async function previewInstall() {
+  const total = 48 * 1048576;
+  for (let received = 0; received < total; received += total / 8) {
+    previewEmit("update-progress", { received: Math.min(received, total), total });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (location.hash.includes("update-fail")) throw new Error("the downloaded file does not match its checksum");
+  previewEmit("update-progress", { received: total, total });
+  return { action: "installerOpened", path: "/home/user/.cache/dockpanda/update/DockPanda_0.3.0_amd64.deb" };
+}
+
 export function previewStore() {
   try { const saved = JSON.parse(localStorage.getItem("dockpanda-preview")); if (saved) return saved; } catch { /* fall through */ }
   const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], origins: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
@@ -80,6 +96,9 @@ export async function previewInvoke(command, args = {}) {
       const list = [...new Set(args.origins.map(previewNormalizeOrigin))];
       data.origins = list; previewSave(); return list;
     }
+    case "check_update": return previewUpdateInfo();
+    case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
+    case "install_update": return previewInstall();
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }
