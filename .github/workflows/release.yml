@@ -70,7 +70,8 @@ jobs:
                 [[ "$(cat "$folder/tree")" == "$tree" && "$(cat "$folder/version")" == "$version" ]]; then
                 artifact_names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --paginate \
                   --jq '.artifacts[] | select(.expired == false) | .name')
-                required_names=$(printf '%s\n' dockpanda-linux dockpanda-macos dockpanda-sdk dockpanda-windows)
+                wanted=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets 2>/dev/null | grep -Ex 'windows|linux|macos|android' || printf 'windows\nlinux\nmacos\nandroid\n')
+                required_names=$( (sed 's/^/dockpanda-/' <<< "$wanted"; echo dockpanda-sdk) | sort -u)
                 missing=$(comm -23 <(sort <<< "$required_names") <(sort <<< "$artifact_names"))
                 if [[ -n "$missing" ]]; then
                   continue

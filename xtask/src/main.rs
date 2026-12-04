@@ -9,6 +9,14 @@ use std::{
 struct Config {
     app: App,
     shell: Shell,
+    #[serde(default)]
+    update: Update,
+}
+#[derive(Deserialize, Default)]
+struct Update {
+    /// `owner/name` of the GitHub repository whose releases the in-app
+    /// updater reads. Absent: DockPanda's own.
+    repo: Option<String>,
 }
 #[derive(Deserialize)]
 struct App {
@@ -79,6 +87,9 @@ fn run() -> Result<(), String> {
             if release {
                 cargo.arg("--release");
             }
+            if let Some(repo) = &config.update.repo {
+                cargo.env("DOCKPANDA_UPDATE_REPO", repo);
+            }
             cargo.current_dir(root.join("crates/dockpanda-host"));
             let status = cargo.status().map_err(|e| format!("could not start cargo tauri: {e}; install tauri-cli with `cargo install tauri-cli --locked`"))?;
             if !status.success() {
@@ -112,6 +123,10 @@ fn validate_config(config: &Config) -> Result<(), String> {
     }
     if config.app.name.trim().is_empty() {
         return Err("app.name must not be empty".into());
+    }
+    if let Some(repo) = &config.update.repo {
+        dockpanda_core::update::validate_repo(repo)
+            .map_err(|_| "update.repo must look like owner/name".to_owned())?;
     }
     let index = config.shell.assets_dir.join("index.html");
     if !index.is_file() {
@@ -262,7 +277,30 @@ mod tests {
                 assets_dir: repo_root().join("shells/default"),
                 start_url: None,
             },
+            update: Update::default(),
         };
         assert!(validate_config(&config).is_err());
+    }
+
+    #[test]
+    fn update_repo_is_optional_and_must_be_owner_slash_name() {
+        let toml = |repo: &str| {
+            format!(
+                "[app]\nid = \"com.example.app\"\nname = \"X\"\n[shell]\nassets_dir = \"shells/default\"\n{repo}"
+            )
+        };
+        let check = |text: String| -> Result<(), String> {
+            let mut config: Config = toml::from_str(&text).unwrap();
+            config.shell.assets_dir = repo_root().join(&config.shell.assets_dir);
+            validate_config(&config)
+        };
+        assert!(check(toml("")).is_ok());
+        assert!(check(toml("[update]\nrepo = \"acme/launcher\"")).is_ok());
+        for bad in ["acme", "acme/", "https://github.com/acme/x", "a/b/c"] {
+            assert!(
+                check(toml(&format!("[update]\nrepo = \"{bad}\""))).is_err(),
+                "{bad}"
+            );
+        }
     }
 }

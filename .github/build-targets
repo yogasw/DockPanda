@@ -1,0 +1,8 @@
+# Platforms CI builds and a release publishes, one per line.
+# Delete a line (or put # in front) to skip that platform.
+# Known: windows, linux, macos, android, ios
+windows
+linux
+macos
+android
+ios

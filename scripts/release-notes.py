@@ -14,10 +14,23 @@ def command(*args: str) -> str:
     return subprocess.check_output(args, text=True).strip()
 
 
+# Default when DOCKPANDA_GEMINI_MODEL is unset: Google's rolling aliases for
+# the newest Flash and Flash-Lite, so the notes never pin a retired model.
+# The lite alias is the fallback when the first one is not available on the
+# key's tier (free keys hit quota sooner on the bigger model).
+DEFAULT_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
+
+
+def models() -> list[str]:
+    chosen = os.environ.get("DOCKPANDA_GEMINI_MODEL", "").strip()
+    names = [chosen] if chosen else []
+    names += [m for m in DEFAULT_MODELS if m not in names]
+    return [m for m in names if re.fullmatch(r"gemini-[A-Za-z0-9.-]+", m)]
+
+
 def summarize(title: str, description: str = "") -> str:
     key = os.environ.get("GEMINI_API_KEY")
-    model = os.environ.get("DOCKPANDA_GEMINI_MODEL", "")
-    if not key or not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model):
+    if not key:
         return title
 
     source = json.dumps({"title": title, "description": description[:2400]}, ensure_ascii=False)
@@ -30,19 +43,21 @@ def summarize(title: str, description: str = "") -> str:
         "contents": [{"parts": [{"text": source}]}],
         "generationConfig": {"temperature": 0, "maxOutputTokens": 200},
     }
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    call = request.Request(endpoint, data=json.dumps(payload).encode(), headers={
-        "Content-Type": "application/json",
-        "x-goog-api-key": key,
-    })
-    try:
-        with request.urlopen(call, timeout=8) as response:
-            reply = json.load(response)
-        summary = reply["candidates"][0]["content"]["parts"][0]["text"].strip()
-        if 8 <= len(summary) <= 220 and not re.search(r"[\r\n<>`\[\]]|https?://", summary):
-            return summary
-    except (error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
-        pass
+    for model in models():
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        call = request.Request(endpoint, data=json.dumps(payload).encode(), headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+        })
+        try:
+            with request.urlopen(call, timeout=8) as response:
+                reply = json.load(response)
+            summary = reply["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if 8 <= len(summary) <= 220 and not re.search(r"[\r\n<>`\[\]]|https?://", summary):
+                return summary
+            return title
+        except (error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
+            continue
     return title
 
 
