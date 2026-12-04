@@ -59,6 +59,22 @@ pub struct Shortcut {
     pub standalone: bool,
 }
 
+/// Everything the launcher can set when it saves a site, in one place so the
+/// built-in shell and the HTTP API validate the same way.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewShortcut {
+    pub name: String,
+    pub url: String,
+    pub profile: Option<String>,
+    pub fullscreen: bool,
+    pub icon: Option<String>,
+    pub theme_color: Option<String>,
+    pub standalone: bool,
+    /// Creates a profile of its own (`app-<slug>`) and uses it; cannot be
+    /// combined with `profile`.
+    pub isolated: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowRequest {
     pub url: String,
@@ -122,6 +138,8 @@ pub enum DomainError {
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
     InvalidThemeColor,
+    #[error("isolated and profile cannot be used together")]
+    ProfileConflict,
 }
 
 /// Checks a shortcut icon: a base64 `data:` URL with an allowed image type and
@@ -281,6 +299,38 @@ impl PersistedState {
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
+    }
+
+    /// Saves a site with its app fields. Nothing is changed when any field is
+    /// invalid, so a failed call leaves no stray profile behind.
+    pub fn create_app_shortcut(&mut self, new: NewShortcut) -> Result<&Shortcut, DomainError> {
+        if let Some(icon) = &new.icon {
+            validate_icon(icon)?;
+        }
+        let theme_color = new
+            .theme_color
+            .as_deref()
+            .map(validate_theme_color)
+            .transpose()?;
+        if new.isolated && new.profile.is_some() {
+            return Err(DomainError::ProfileConflict);
+        }
+        let mut next = self.clone();
+        let profile = if new.isolated {
+            Some(next.create_app_profile(&new.name)?.name.clone())
+        } else {
+            new.profile.clone()
+        };
+        let id = next
+            .create_shortcut(&new.name, &new.url, profile.as_deref())?
+            .id;
+        let record = next.shortcuts.get_mut(&id).expect("created shortcut");
+        record.fullscreen = new.fullscreen;
+        record.icon = new.icon;
+        record.theme_color = theme_color;
+        record.standalone = new.standalone;
+        *self = next;
+        Ok(self.shortcuts.get(&id).expect("created shortcut"))
     }
 
     /// Replaces the paired websites. Entries are normalized and deduplicated.
@@ -512,6 +562,74 @@ mod tests {
             "app-café-ünï"
         );
         assert_eq!(state.profiles.len(), 6);
+    }
+
+    #[test]
+    fn app_shortcuts_validate_everything_before_changing_state() {
+        let mut state = PersistedState::default();
+        let ok = state
+            .create_app_shortcut(NewShortcut {
+                name: "Acme Mail".into(),
+                url: "https://mail.example.com".into(),
+                icon: Some("data:image/png;base64,iVBORw0KGgo=".into()),
+                theme_color: Some("#ABC".into()),
+                standalone: true,
+                isolated: true,
+                ..NewShortcut::default()
+            })
+            .unwrap()
+            .clone();
+        assert!(ok.standalone && ok.icon.is_some());
+        assert_eq!(ok.theme_color.as_deref(), Some("#abc"));
+        assert_eq!(state.profiles[&ok.profile_id].name, "app-acme-mail");
+        let profiles = state.profiles.len();
+        let bad = |new: NewShortcut, state: &mut PersistedState| {
+            let before = state.clone();
+            assert!(state.create_app_shortcut(new).is_err());
+            assert_eq!(*state, before, "a failed call changes nothing");
+        };
+        let base = NewShortcut {
+            name: "X".into(),
+            url: "https://x.example.com".into(),
+            isolated: true,
+            ..NewShortcut::default()
+        };
+        bad(
+            NewShortcut {
+                icon: Some("http://e.com/a.png".into()),
+                ..base.clone()
+            },
+            &mut state,
+        );
+        bad(
+            NewShortcut {
+                theme_color: Some("red".into()),
+                ..base.clone()
+            },
+            &mut state,
+        );
+        bad(
+            NewShortcut {
+                url: "ftp://x".into(),
+                ..base.clone()
+            },
+            &mut state,
+        );
+        bad(
+            NewShortcut {
+                profile: Some("default".into()),
+                ..base.clone()
+            },
+            &mut state,
+        );
+        bad(
+            NewShortcut {
+                name: " ".into(),
+                ..base
+            },
+            &mut state,
+        );
+        assert_eq!(state.profiles.len(), profiles);
     }
 
     #[test]
