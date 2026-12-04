@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- chore: English-only repository text and auto-merged changelog ([#28](https://github.com/yogasw/DockPanda/pull/28))
-- To prevent HTTP 429 errors on runners, a CI-only Gradle init script was added to prioritize Google's Maven Central mirror for all builds. ([#26](https://github.com/yogasw/DockPanda/pull/26))
-- The update introduces a live landing page mock, a new agent skill with an llms.txt file, and the ability to install the SDK directly from the GitHub Release tarball without using npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- App-first shell: app rail, per-app profile, menu, hidden address bar, desktop shortcuts, About with updates ([#29](https://github.com/yogasw/DockPanda/pull/29))
+- The repository text has been standardized to English, changelog entries have been translated to English, and the changelog bot is now configured to automatically merge its own pull requests for the changelog. ([#28](https://github.com/yogasw/DockPanda/pull/28))
+- A Gradle init script was added to CI builds to prioritize Google's Maven Central mirror and prevent HTTP 429 rate limit errors from the main repository. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The update introduces a live landing page mock, a new agent skill with an llms.txt file, and the ability to install the SDK directly from the GitHub release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
 
 ## v0.3.0 (2026-12-04)
 
