@@ -321,12 +321,7 @@ $("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDi
 $("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
 $("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
 $("#menu-desktop").addEventListener("click", () => { closePopovers(false); if (state.app) void createDesktopShortcut(state.app); });
-$("#menu-about").addEventListener("click", async () => {
-  closeMenu();
-  const version = await safe("app_version");
-  $("#about-version").textContent = version ? `Version ${version}` : "A desktop launcher for your web apps, with a profile for each.";
-  await openDialog($("#about-dialog"), menuButton, $("#about-close"));
-});
+$("#menu-about").addEventListener("click", () => { closeMenu(); void openAboutDialog(false); });
 $("#about-close").addEventListener("click", () => $("#about-dialog").close());
 
 /* ---------- profiles ---------- */
@@ -702,14 +697,19 @@ $("#origin-form").addEventListener("submit", async (event) => {
   if (await saveOrigins([...state.origins, origin], "Website paired.")) input.value = "";
 });
 
-/* ---------- updates ---------- */
+/* ---------- About and updates ---------- */
 
-const updateDialog = $("#update-dialog");
+const aboutDialog = $("#about-dialog");
 const updateStatus = $("#update-status");
 const installButton = $("#update-install");
+const checkButton = $("#update-check");
+const reinstallButton = $("#update-reinstall");
 const formatSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const osNames = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS" };
 let updateInfo = null;
 let installing = false;
+let appInfo = null;
+let reinstallTimer;
 
 function showUpdateDot(info) {
   updateInfo = info && info.available ? info : null;
@@ -717,6 +717,7 @@ function showUpdateDot(info) {
   $("#menu-button-dot").hidden = !on;
   $("#menu-update-dot").hidden = !on;
   $("#menu-update-label").textContent = on ? `Update to ${updateInfo.latest}` : "Check for updates";
+  if (on && aboutDialog.open && !installing) renderUpdate(updateInfo, `DockPanda ${updateInfo.latest} is ready. Your servers and profiles stay as they are.`);
 }
 function renderUpdate(info, message) {
   const available = Boolean(info && info.available);
@@ -735,12 +736,30 @@ function renderUpdate(info, message) {
   installButton.textContent = "Update now";
   $("#update-progress").hidden = true;
 }
-async function openUpdateDialog() {
-  closeMenu();
+function resetReinstall() {
+  clearTimeout(reinstallTimer);
+  reinstallButton.textContent = "Reinstall this version";
+  reinstallButton.dataset.armed = "false";
+}
+async function openAboutDialog(check) {
   installing = false;
+  resetReinstall();
+  setStatus(updateStatus, "");
+  appInfo = (await safe("app_info")) || appInfo;
+  $("#about-version").textContent = appInfo ? `Version ${appInfo.version}` : "A desktop launcher for your web apps";
+  $("#about-platform").textContent = appInfo ? `${osNames[appInfo.os] || appInfo.os} · ${appInfo.arch}` : "";
+  const mobile = appInfo && ["android", "ios"].includes(appInfo.os);
+  reinstallButton.hidden = Boolean(mobile);
+  if (updateInfo) renderUpdate(updateInfo, `DockPanda ${updateInfo.latest} is ready. Your servers and profiles stay as they are.`);
+  else renderUpdate(null, "Check for updates to see if a newer version is out.");
+  await openDialog(aboutDialog, menuButton, check ? checkButton : $("#about-close"));
+  if (check) void checkForUpdates();
+}
+async function checkForUpdates() {
+  if (installing) return;
+  checkButton.disabled = true;
   setStatus(updateStatus, "");
   renderUpdate(null, "Checking for updates…");
-  await openDialog(updateDialog, menuButton, $("#update-close"));
   try {
     const info = await invoke("check_update");
     showUpdateDot(info);
@@ -750,18 +769,21 @@ async function openUpdateDialog() {
     renderUpdate(null, "Could not check for updates.");
     setStatus(updateStatus, messageOf(error), true);
   }
+  checkButton.disabled = false;
 }
-async function installUpdate() {
-  if (installing || !updateInfo) return;
+/** Downloads the verified installer. `reinstall` fetches the running version again instead of a newer one. */
+async function installUpdate(reinstall = false) {
+  if (installing || (!reinstall && !updateInfo)) return;
   installing = true;
-  installButton.disabled = true;
-  installButton.textContent = "Updating…";
+  resetReinstall();
+  for (const button of [installButton, checkButton, reinstallButton]) button.disabled = true;
+  if (!reinstall) installButton.textContent = "Updating…";
   $("#update-bar").removeAttribute("value");
   $("#update-progress-text").textContent = "Starting download…";
   $("#update-progress").hidden = false;
   setStatus(updateStatus, "");
   try {
-    const outcome = await invoke("install_update");
+    const outcome = await invoke("install_update", { reinstall });
     if (outcome.action === "restarting") {
       $("#update-message").textContent = "Installing. DockPanda will close and start again.";
     } else if (outcome.action === "installerOpened") {
@@ -770,22 +792,47 @@ async function installUpdate() {
     } else if (outcome.action === "openPage") {
       $("#update-message").textContent = "Opening the download page. Install the APK from there.";
       installButton.hidden = true;
-      updateDialog.close();
-      await invoke("open_web_window", { url: outcome.url, profile: state.browseProfile });
+      aboutDialog.close();
+      await openAddress(outcome.url, address);
     }
     $("#update-progress").hidden = true;
   } catch (error) {
-    installButton.disabled = false;
-    installButton.textContent = "Try again";
+    installButton.textContent = reinstall ? "Update now" : "Try again";
     $("#update-progress").hidden = true;
     setStatus(updateStatus, messageOf(error), true);
   }
+  for (const button of [installButton, checkButton, reinstallButton]) button.disabled = false;
   installing = false;
 }
-$("#menu-update").addEventListener("click", () => void openUpdateDialog());
-installButton.addEventListener("click", () => void installUpdate());
-$("#update-close").addEventListener("click", () => updateDialog.close());
-$("#update-later").addEventListener("click", () => updateDialog.close());
+$("#menu-update").addEventListener("click", () => { closeMenu(); void openAboutDialog(true); });
+checkButton.addEventListener("click", () => void checkForUpdates());
+installButton.addEventListener("click", () => void installUpdate(false));
+// Reinstalling closes DockPanda, so it asks once more.
+reinstallButton.addEventListener("click", () => {
+  if (reinstallButton.dataset.armed !== "true") {
+    reinstallButton.dataset.armed = "true";
+    reinstallButton.textContent = "Click again to reinstall";
+    reinstallTimer = setTimeout(resetReinstall, 4000);
+    return;
+  }
+  void installUpdate(true);
+});
+for (const button of aboutDialog.querySelectorAll("[data-link]")) {
+  button.addEventListener("click", () => {
+    if (!appInfo) return;
+    const repo = appInfo.repoUrl;
+    const [, owner, name] = repo.match(/github\.com\/([^/]+)\/([^/]+)/) || [];
+    const targets = {
+      notes: `${repo}/releases/tag/v${appInfo.version}`,
+      docs: owner ? `https://${owner}.github.io/${name}/` : repo,
+      source: repo,
+    };
+    // Opens in a DockPanda page, never in this shell's own window.
+    aboutDialog.close();
+    void openAddress(targets[button.dataset.link], address);
+  });
+}
+aboutDialog.addEventListener("close", resetReinstall);
 listen("update-progress", ({ payload }) => {
   const { received, total } = payload;
   const bar = $("#update-bar");

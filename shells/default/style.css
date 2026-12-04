@@ -498,3 +498,15 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 
 .toast.ok { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
 @media (max-width: 640px) { body.show-address .identity-name { display: none; } }
+
+/* ---------- About and updates ---------- */
+.about .about-version { font-weight: 650; font-size: var(--text-base); }
+.about-update { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); text-align: left; }
+.about-update .update-versions { justify-content: center; }
+.about-update .form-status { min-height: 0; }
+.about-update .form-status:empty { display: none; }
+.about-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-1); }
+.about-links { display: flex; justify-content: center; gap: var(--space-4); flex-wrap: wrap; }
+.link-btn { padding: var(--space-1) 0; border: 0; background: transparent; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { filter: brightness(1.15); }
+@media (max-width: 640px) { .about-actions .btn { width: 100%; } }

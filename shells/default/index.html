@@ -183,14 +183,34 @@
     </form>
   </dialog>
 
-  <!-- About -->
+  <!-- About and updates -->
   <dialog id="about-dialog" aria-labelledby="about-title">
     <div class="dlg about">
       <div class="dlg-head"><span></span><button class="icon-btn" id="about-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div class="mark big" aria-hidden="true">D</div>
       <h2 id="about-title">DockPanda</h2>
-      <p class="muted" id="about-version">A desktop launcher for your web apps, with a profile for each.</p>
-      <p class="muted">Local profiles · loopback API · installable sites</p>
+      <p class="about-version" id="about-version">Version</p>
+      <p class="muted" id="about-platform"></p>
+      <div class="about-update" aria-live="polite">
+        <p class="update-versions" id="update-versions" hidden><span id="update-current"></span><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><strong id="update-latest"></strong><small id="update-size"></small></p>
+        <p class="muted" id="update-message"></p>
+        <div class="update-notes" id="update-notes" tabindex="0" role="region" aria-label="Release notes" hidden></div>
+        <div class="update-progress" id="update-progress" hidden>
+          <progress id="update-bar" max="100" aria-label="Download progress"></progress>
+          <small id="update-progress-text"></small>
+        </div>
+        <p class="form-status" id="update-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="about-actions">
+        <button class="btn" id="update-check" type="button">Check for updates</button>
+        <button class="btn btn-primary" id="update-install" type="button" hidden>Update now</button>
+        <button class="btn btn-quiet" id="update-reinstall" type="button" title="Download this version again, verify it and install it over the current one">Reinstall this version</button>
+      </div>
+      <p class="about-links">
+        <button class="link-btn" type="button" data-link="notes">Release notes</button>
+        <button class="link-btn" type="button" data-link="docs">Documentation</button>
+        <button class="link-btn" type="button" data-link="source">Source</button>
+      </p>
     </div>
   </dialog>
 
@@ -215,22 +235,6 @@
         <button class="btn btn-primary" type="submit">Add</button>
       </form>
       <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
-    </div>
-  </dialog>
-
-  <!-- Update -->
-  <dialog id="update-dialog" aria-labelledby="update-title">
-    <div class="dlg">
-      <div class="dlg-head"><h2 id="update-title">Update</h2><button class="icon-btn" id="update-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="update-versions" id="update-versions" hidden><span id="update-current"></span><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><strong id="update-latest"></strong><small id="update-size"></small></p>
-      <p class="muted" id="update-message">Checking for updates…</p>
-      <div class="update-notes" id="update-notes" tabindex="0" role="region" aria-label="Release notes" hidden></div>
-      <div class="update-progress" id="update-progress" hidden>
-        <progress id="update-bar" max="100" aria-label="Download progress"></progress>
-        <small id="update-progress-text"></small>
-      </div>
-      <p class="form-status" id="update-status" role="status" aria-live="polite"></p>
-      <div class="dlg-actions"><button class="btn" id="update-later" type="button">Close</button><button class="btn btn-primary" id="update-install" type="button" hidden>Update now</button></div>
     </div>
   </dialog>
 

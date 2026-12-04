@@ -26,13 +26,13 @@ function previewInspect(raw) {
 const previewUpdateInfo = () => location.hash.includes("update-none")
   ? { current: "0.2.0", latest: "0.2.0", available: false, notes: "", assetName: null, size: null, releaseUrl: null }
   : { current: "0.2.0", latest: "0.3.0", available: true, notes: "v0.3.0\n\n- Install a site as an app\n- In-app updates on every platform\n- Faster start on large profiles", assetName: "DockPanda_0.3.0_amd64.deb", size: 48 * 1048576, releaseUrl: "https://github.com/acme/launcher/releases/tag/v0.3.0" };
-async function previewInstall() {
+async function previewInstall(reinstall) {
   const total = 48 * 1048576;
   for (let received = 0; received < total; received += total / 8) {
     previewEmit("update-progress", { received: Math.min(received, total), total });
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  if (location.hash.includes("update-fail")) throw new Error("the downloaded file does not match its checksum");
+  if (location.hash.includes("update-fail") && !reinstall) throw new Error("the downloaded file does not match its checksum");
   previewEmit("update-progress", { received: total, total });
   return { action: "installerOpened", path: "/home/user/.cache/dockpanda/update/DockPanda_0.3.0_amd64.deb" };
 }
@@ -99,7 +99,7 @@ export async function previewInvoke(command, args = {}) {
       previewSave(); return { ...found };
     }
     case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }
-    case "app_version": return "0.3.0";
+    case "app_info": return { version: "0.3.0", os: location.hash.includes("os-mac") ? "macos" : "windows", arch: "x86_64", repoUrl: "https://github.com/acme/launcher" };
     case "inspect_app": return previewInspect(args.url);
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }
@@ -113,7 +113,7 @@ export async function previewInvoke(command, args = {}) {
     }
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
-    case "install_update": return previewInstall();
+    case "install_update": return previewInstall(Boolean(args.reinstall));
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }
