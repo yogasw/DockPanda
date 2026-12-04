@@ -1,0 +1,129 @@
+name: Build and publish DockPanda
+
+on:
+  pull_request:
+    branches: [release]
+  push:
+    branches: [release]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpanda-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      candidate: ${{ steps.check.outputs.candidate }}
+      tree: ${{ steps.check.outputs.tree }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SOURCE: ${{ github.event.pull_request.head.ref }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ $EVENT == pull_request ]]; then
+            [[ $SOURCE == master && $SOURCE_REPO == "$GITHUB_REPOSITORY" ]]
+          fi
+          version=$(cat VERSION)
+          [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          old=$(git show "${BASE:-$BEFORE}:VERSION" 2>/dev/null || true)
+          if [[ "$old" == "$version" ]]; then
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$old" ]]; then
+            [[ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -1)" == "$version" ]]
+          fi
+          tag="v$version"
+          if git rev-parse --verify "refs/tags/$tag^{commit}" >/dev/null 2>&1; then
+            if [[ $EVENT == pull_request || $(git rev-parse "refs/tags/$tag^{commit}") != $(git rev-parse HEAD) ]]; then
+              echo "Tag $tag already points to a different release." >&2
+              exit 1
+            fi
+          fi
+          tree=$(git rev-parse HEAD^{tree})
+          printf 'eligible=true\ntree=%s\nversion=%s\n' "$tree" "$version" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == push ]]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&per_page=100" --jq ' .workflow_runs[] | select(.path == ".github/workflows/release.yml") | .id')
+            while read -r run; do
+              [[ -n "$run" ]] || continue
+              folder=$(mktemp -d)
+              if gh run download "$run" --name candidate-metadata --dir "$folder" 2>/dev/null &&
+                [[ "$(cat "$folder/tree")" == "$tree" && "$(cat "$folder/version")" == "$version" ]]; then
+                artifact_names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --paginate \
+                  --jq '.artifacts[] | select(.expired == false) | .name')
+                required_names=$(printf '%s\n' dockpanda-linux dockpanda-macos dockpanda-sdk dockpanda-windows)
+                missing=$(comm -23 <(sort <<< "$required_names") <(sort <<< "$artifact_names"))
+                if [[ -n "$missing" ]]; then
+                  continue
+                fi
+                echo "candidate=$run" >> "$GITHUB_OUTPUT"
+                break
+              fi
+            done <<< "$runs"
+          fi
+
+  build:
+    if: needs.preflight.outputs.eligible == 'true' && needs.preflight.outputs.candidate == ''
+    needs: preflight
+    uses: ./.github/workflows/pr-check.yml
+    with:
+      candidate_ref: ${{ github.sha }}
+
+  candidate-metadata:
+    if: github.event_name == 'pull_request' && needs.preflight.outputs.eligible == 'true' && needs.build.result == 'success'
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record validated tree and version
+        env:
+          CANDIDATE_TREE: ${{ needs.preflight.outputs.tree }}
+          CANDIDATE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir metadata
+          printf '%s\n' "$CANDIDATE_TREE" > metadata/tree
+          printf '%s\n' "$CANDIDATE_VERSION" > metadata/version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: candidate-metadata
+          path: metadata/
+
+  publish:
+    if: always() && github.event_name == 'push' && needs.preflight.result == 'success' && needs.preflight.outputs.eligible == 'true' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.preflight.outputs.candidate != ''))
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and publish artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DOCKPANDA_GEMINI_MODEL: ${{ vars.DOCKPANDA_GEMINI_MODEL }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          RUN: ${{ needs.preflight.outputs.candidate || github.run_id }}
+        run: bash scripts/release-publish.sh

@@ -1,0 +1,30 @@
+[package]
+name = "dockpanda-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+name = "dockpanda_host_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "dockpanda"
+path = "src/main.rs"
+
+[dependencies]
+dockpanda-core = { path = "../dockpanda-core" }
+dockpanda-api = { path = "../dockpanda-api" }
+tauri = { version = "2.13.0", features = ["unstable"] }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tauri-plugin-deep-link = "2"
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

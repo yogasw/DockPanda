@@ -1,0 +1,90 @@
+//! DockPanda app. Desktop (Windows, macOS, Linux) runs the multi-panel
+//! workspace; Android and iOS run the same shell in single-page mode.
+//! Both start the loopback API and accept `dockpanda://open?url=…` links.
+
+#[cfg(desktop)]
+mod desktop;
+#[cfg(mobile)]
+mod mobile;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(desktop)]
+    desktop::run();
+    #[cfg(mobile)]
+    mobile::run();
+}
+
+/// Opens `dockpanda://open?url=…` links the OS hands over: the one that
+/// started the app and every later one (a second instance forwards its link
+/// to this one on Windows and Linux).
+pub(crate) fn listen_for_links(app: &tauri::AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    #[cfg(any(target_os = "linux", all(debug_assertions, target_os = "windows")))]
+    if let Err(error) = app.deep_link().register_all() {
+        eprintln!("DockPanda could not register its link scheme: {error}");
+    }
+    let handle = app.clone();
+    let run = move |raw: &str| match dockpanda_core::parse_open_link(raw) {
+        Ok(link) => {
+            if let Err(error) = open_link(&handle, &link) {
+                eprintln!("DockPanda could not open a link: {error}");
+            }
+        }
+        Err(error) => eprintln!("DockPanda ignored a link: {error}"),
+    };
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in urls {
+            run(url.as_str());
+        }
+    }
+    app.deep_link().on_open_url(move |event| {
+        for url in event.urls() {
+            run(url.as_str());
+        }
+    });
+}
+
+fn open_link(app: &tauri::AppHandle, link: &dockpanda_core::OpenLink) -> Result<String, String> {
+    #[cfg(desktop)]
+    return desktop::open_link(app, link);
+    #[cfg(mobile)]
+    return mobile::open_link(app, link);
+}
+
+pub(crate) fn new_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+pub(crate) fn load_or_create_token(root: &std::path::Path) -> std::io::Result<String> {
+    let path = root.join("api-token");
+    if path.exists() {
+        return std::fs::read_to_string(path).map(|value| value.trim().to_owned());
+    }
+    let token = new_token();
+    save_token(root, &token)?;
+    Ok(token)
+}
+
+pub(crate) fn save_token(root: &std::path::Path, token: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = root.join("api-token.tmp");
+    let path = root.join("api-token");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(token.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(tmp, path)
+}

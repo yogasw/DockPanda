@@ -1,0 +1,102 @@
+import { defineConfig } from 'vitepress'
+
+const repo = 'https://github.com/yogasw/DockPanda'
+
+export default defineConfig({
+  title: 'DockPanda',
+  description:
+    'A desktop browser launcher with local profiles, embedded web panels and a loopback API. The desktop launcher for wick.',
+  lang: 'en-US',
+  base: '/DockPanda/',
+  cleanUrls: true,
+  lastUpdated: false,
+  srcExclude: ['README.md'],
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/DockPanda/logo.svg' }],
+    ['meta', { name: 'theme-color', content: '#12a89d' }]
+  ],
+  themeConfig: {
+    logo: '/logo.svg',
+    siteTitle: 'DockPanda',
+    nav: [
+      { text: 'Guide', link: '/guide/introduction', activeMatch: '/guide/' },
+      { text: 'Reference', link: '/reference/api', activeMatch: '/reference/' },
+      { text: 'Project', link: '/project/tasks', activeMatch: '/project/' },
+      { text: 'Releases', link: `${repo}/releases` }
+    ],
+    sidebar: {
+      '/guide/': [
+        {
+          text: 'Getting started',
+          items: [
+            { text: 'Introduction', link: '/guide/introduction' },
+            { text: 'Install', link: '/guide/install' },
+            { text: 'Quick start', link: '/guide/quick-start' }
+          ]
+        },
+        {
+          text: 'Using DockPanda',
+          items: [
+            { text: 'Profiles', link: '/guide/profiles' },
+            { text: 'Shortcuts & dock', link: '/guide/shortcuts' },
+            { text: 'Panels & layout', link: '/guide/panels' },
+            { text: 'Extensions', link: '/guide/extensions' }
+          ]
+        },
+        {
+          text: 'Integrate',
+          items: [
+            { text: 'Use with wick', link: '/guide/wick' },
+            { text: 'Pair a website', link: '/guide/pair-a-website' },
+            { text: 'Deep links', link: '/guide/deep-links' },
+            { text: 'Android and iOS', link: '/guide/mobile' },
+            { text: 'Build your own launcher', link: '/guide/build-your-own' }
+          ]
+        }
+      ],
+      '/reference/': [
+        {
+          text: 'Reference',
+          items: [
+            { text: 'Local API', link: '/reference/api' },
+            { text: 'SDK', link: '/reference/sdk' },
+            { text: 'Events (SSE)', link: '/reference/events' },
+            { text: 'Capabilities', link: '/reference/capabilities' },
+            { text: 'launcher.toml', link: '/reference/launcher-toml' }
+          ]
+        },
+        {
+          text: 'Internals',
+          items: [{ text: 'Architecture', link: '/architecture' }]
+        }
+      ],
+      '/project/': [
+        {
+          text: 'Project',
+          items: [
+            { text: 'Tasks & roadmap', link: '/project/tasks' },
+            { text: 'Contributing', link: '/project/contributing' },
+            { text: 'Changelog', link: '/project/changelog' }
+          ]
+        }
+      ],
+      '/architecture': [
+        {
+          text: 'Internals',
+          items: [
+            { text: 'Architecture', link: '/architecture' },
+            { text: 'Local API', link: '/reference/api' }
+          ]
+        }
+      ]
+    },
+    socialLinks: [{ icon: 'github', link: repo }],
+    search: { provider: 'local' },
+    editLink: {
+      pattern: `${repo}/edit/develop/docs/:path`,
+      text: 'Edit this page on GitHub'
+    },
+    outline: { level: [2, 3] },
+    footer: undefined
+  }
+})

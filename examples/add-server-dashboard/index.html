@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__DOCKPANDA_CSRF__">
+  <title>Add a server · DockPanda</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">DockPanda developer example</p>
+      <h1>Add a server</h1>
+      <p>Save an HTTP or HTTPS app as a shortcut, open it in DockPanda, and control the workspace window.</p>
+      <p id="connection" role="status">Connecting to DockPanda…</p>
+    </header>
+
+    <section aria-labelledby="add-heading">
+      <h2 id="add-heading">Add server</h2>
+      <form id="server-form">
+        <label>Server name<input name="name" required maxlength="64" placeholder="Team dashboard"></label>
+        <label>Server URL<input name="url" type="url" required placeholder="https://example.com"></label>
+        <button type="submit">Save and open</button>
+      </form>
+      <p id="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="shortcuts-heading">
+      <div class="section-heading"><h2 id="shortcuts-heading">Saved servers</h2><button id="refresh" class="secondary" type="button">Refresh</button></div>
+      <ul id="shortcuts"><li class="empty">No saved servers yet.</li></ul>
+    </section>
+
+    <section aria-labelledby="workspace-heading">
+      <h2 id="workspace-heading">Workspace</h2>
+      <div class="workspace-actions">
+        <button id="fullscreen-on" type="button">Enter fullscreen</button>
+        <button id="fullscreen-off" class="secondary" type="button">Exit fullscreen</button>
+      </div>
+      <p class="hint">This control changes the DockPanda desktop window through its local API.</p>
+    </section>
+  </main>
+</body>
+</html>
