@@ -288,7 +288,14 @@ jobs:
           printf '{"private":true,"scripts":{"tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"%s"}}\n' "$TAURI_CLI_VERSION" > package.json
           npm install --no-audit --no-fund
           npm run tauri -- android init --ci
-          npm run tauri -- android build --ci --debug --apk --target aarch64
+          # Maven Central rate-limits shared runners now and then (HTTP 429);
+          # try again with a pause instead of failing the whole check.
+          for attempt in 1 2 3 4; do
+            if npm run tauri -- android build --ci --debug --apk --target aarch64; then break; fi
+            if [[ $attempt == 4 ]]; then exit 1; fi
+            echo "::warning::Android build attempt $attempt failed, retrying in $((attempt * 45))s"
+            sleep $((attempt * 45))
+          done
           # One installable APK (debug-signed until a release keystore is
           # configured), named like the desktop packages.
           apk=$(find gen/android -name '*.apk' -path '*universal*' -print -quit)
