@@ -37,7 +37,7 @@ jobs:
           docs_only=false
           if [[ -z "$CANDIDATE_REF" && -n "$BASE_SHA" ]]; then
             changed=$(git diff --name-only "$BASE_SHA" HEAD)
-            if [[ -n "$changed" ]] && ! grep -qEv '^(docs/[^/]+(/[^/]+)*\.md|README\.md|CONTRIBUTING\.md|AGENTS\.md|CHANGELOG\.md)$' <<< "$changed"; then
+            if [[ -n "$changed" ]] && ! grep -qEv '^(docs/.+|README\.md|CONTRIBUTING\.md|AGENTS\.md|CHANGELOG\.md)$' <<< "$changed"; then
               docs_only=true
             fi
           fi

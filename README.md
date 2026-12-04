@@ -2,6 +2,8 @@
 
 DockPanda is a desktop browser launcher with local profiles and a loopback API for opening web pages. The built-in shell opens directly to the address bar.
 
+**Documentation:** <https://yogasw.github.io/DockPanda/> (source in [docs](docs)).
+
 ## Try a Windows candidate
 
 Open the build workflow for the PR you want to test and download the Windows artifact. Extract it, verify the installer against SHA256SUMS, and run the installer. Use the version and commit shown on the workflow run when reporting results.
