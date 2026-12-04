@@ -11,6 +11,9 @@ icon = "assets/icon.png"      # optional
 [shell]
 assets_dir = "shells/default"  # must contain index.html
 start_url = ""                 # optional, http(s) only
+
+[update]
+repo = "owner/name"            # optional, GitHub repository the in-app updater reads
 ```
 
 ## `[app]`
@@ -28,6 +31,12 @@ start_url = ""                 # optional, http(s) only
 | `assets_dir` | yes | Folder containing `index.html`. Relative paths resolve from the repository root where you run `xtask`. |
 | `start_url` | no | If set and not empty, must start with `http://` or `https://`. When present the launcher starts there instead of the local shell page. |
 
+## `[update]`
+
+| Key | Required | Rule |
+|---|---|---|
+| `repo` | no | `owner/name` of the GitHub repository whose releases the in-app updater checks. Defaults to DockPanda's own. See [Updates](../guide/updates#point-a-fork-at-your-own-releases). |
+
 ## Validation
 
 `cargo xtask dev|build --config <file>` fails with a clear message when:
@@ -35,7 +44,8 @@ start_url = ""                 # optional, http(s) only
 - `app.id` is not a reverse-domain identifier,
 - `app.name` is empty,
 - `shell.assets_dir` does not contain `index.html`,
-- `shell.start_url` is not HTTP or HTTPS.
+- `shell.start_url` is not HTTP or HTTPS,
+- `update.repo` is not `owner/name`.
 
 ## Examples
 

@@ -111,6 +111,7 @@ fn list_shortcuts(app: tauri::AppHandle, window: tauri::Webview) -> Result<Vec<S
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn create_shortcut(
     app: tauri::AppHandle,
     window: tauri::Webview,
@@ -118,19 +119,70 @@ fn create_shortcut(
     url: String,
     profile: Option<String>,
     fullscreen: Option<bool>,
+    icon: Option<String>,
+    theme_color: Option<String>,
+    standalone: Option<bool>,
+    isolated: Option<bool>,
 ) -> Result<Shortcut, String> {
     ensure_trusted_shell(&window)?;
     let store = store(&app)?;
     let mut state = store.load().map_err(|e| e.to_string())?;
-    let id = state
-        .create_shortcut(&name, &url, profile.as_deref())
+    let shortcut = state
+        .create_app_shortcut(dockpanda_core::NewShortcut {
+            name,
+            url,
+            profile,
+            fullscreen: fullscreen.unwrap_or(false),
+            icon,
+            theme_color,
+            standalone: standalone.unwrap_or(false),
+            isolated: isolated.unwrap_or(false),
+        })
         .map_err(|e| e.to_string())?
-        .id;
-    let record = state.shortcuts.get_mut(&id).expect("created shortcut");
-    record.fullscreen = fullscreen.unwrap_or(false);
-    let shortcut = record.clone();
+        .clone();
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(shortcut)
+}
+
+/// Reads a site's manifest, title and icon (the shell's Add server dialog).
+#[tauri::command]
+async fn inspect_app(
+    window: tauri::Webview,
+    url: String,
+) -> Result<dockpanda_api::AppInspection, String> {
+    ensure_trusted_shell(&window)?;
+    crate::inspect_site(url).await
+}
+
+/// The newest release compared with the running version (the shell's Update dialog).
+#[tauri::command]
+async fn check_update(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<dockpanda_core::update::UpdateInfo, String> {
+    ensure_trusted_shell(&window)?;
+    crate::updater::check(app).await
+}
+
+/// The update the startup check found, if any.
+#[tauri::command]
+fn pending_update(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<Option<dockpanda_core::update::UpdateInfo>, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(crate::updater::pending(&app))
+}
+
+/// Downloads the update, verifies its SHA-256 and hands it to the OS. Only
+/// the user's click in the shell reaches this.
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<crate::updater::InstallOutcome, String> {
+    ensure_trusted_shell(&window)?;
+    crate::updater::install(app).await
 }
 
 #[tauri::command]
@@ -266,6 +318,8 @@ pub fn run() {
                     eprintln!("DockPanda local API failed to start: {error}");
                 }
             });
+            app.manage(crate::updater::UpdateState::default());
+            crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
             Ok(())
         })
@@ -281,6 +335,10 @@ pub fn run() {
             create_profile,
             list_shortcuts,
             create_shortcut,
+            inspect_app,
+            check_update,
+            pending_update,
+            install_update,
             delete_shortcut,
             open_shortcut,
             get_api_info,

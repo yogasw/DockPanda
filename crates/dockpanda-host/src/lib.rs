@@ -6,6 +6,7 @@
 mod desktop;
 #[cfg(mobile)]
 mod mobile;
+mod updater;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -50,6 +51,16 @@ fn open_link(app: &tauri::AppHandle, link: &dockpanda_core::OpenLink) -> Result<
     return desktop::open_link(app, link);
     #[cfg(mobile)]
     return mobile::open_link(app, link);
+}
+
+/// Reads a site's manifest, title and icon for the shell's Add server dialog.
+/// The fetch blocks, so it runs on the blocking pool. Same function as the
+/// loopback API's `POST /v1/apps/inspect`.
+pub(crate) async fn inspect_site(url: String) -> Result<dockpanda_api::AppInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || dockpanda_api::inspect_app(&url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn new_token() -> String {

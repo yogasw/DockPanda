@@ -31,6 +31,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/guide/introduction' },
             { text: 'Install', link: '/guide/install' },
+            { text: 'Updates', link: '/guide/updates' },
             { text: 'Quick start', link: '/guide/quick-start' }
           ]
         },
@@ -39,6 +40,7 @@ export default defineConfig({
           items: [
             { text: 'Profiles', link: '/guide/profiles' },
             { text: 'Shortcuts & dock', link: '/guide/shortcuts' },
+            { text: 'Install a site as an app', link: '/guide/install-a-site-as-an-app' },
             { text: 'Panels & layout', link: '/guide/panels' },
             { text: 'Extensions', link: '/guide/extensions' }
           ]

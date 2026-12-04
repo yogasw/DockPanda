@@ -61,7 +61,7 @@ const dockpanda = DockPandaClient.fromWindow();
 | `capabilities.get()` | `GET /capabilities` | `{ apiVersion: 1, features }` |
 | `shortcuts.list()` | `GET /shortcuts` | `Shortcut[]` |
 | `shortcuts.create(input)` | `POST /shortcuts` | `Shortcut` |
-| `shortcuts.update(id, changes)` | `PATCH /shortcuts/{id}` | `Shortcut` |
+| `shortcuts.update(id, changes)` (`icon` and `themeColor` accept `null`) | `PATCH /shortcuts/{id}` | `Shortcut` |
 | `shortcuts.remove(id)` | `DELETE /shortcuts/{id}` | `void` |
 | `shortcuts.open(id, { url? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` |
 | `openPanel({ target, profile?, slotId? })` | `POST /panels` | `Panel` |
@@ -74,6 +74,7 @@ const dockpanda = DockPandaClient.fromWindow();
 | `window.setFullscreen(enabled)` | `PUT /window/fullscreen` | `{ enabled }` |
 | `origins.list()` <Badge type="tip" text="new" /> | `GET /origins` | `{ origins: string[] }` |
 | `origins.set(origins)` <Badge type="tip" text="new" /> | `PUT /origins` | `{ origins: string[] }` |
+| `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
 | `events.subscribe({ signal?, lastEventId? })` | `GET /events` | `AsyncIterable<DockPandaEvent>` |
 | `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Unsupported today (`422`) |
 | `notifications.*`, `audio.*` | per-panel routes | Unsupported today (`422`) |

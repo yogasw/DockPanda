@@ -35,7 +35,7 @@ jobs:
           if git show origin/master:VERSION 2>/dev/null | grep -Fxq "$version"; then
             exit 0
           fi
-          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN for release PR creation}"
+          if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so the bot skips release PR creation. Open the PR by hand or add the secret."; exit 0; fi
           develop_head=$(git rev-parse HEAD)
           branch="promote/v$version"
           existing=$(gh pr list --base master --head "$branch" --state open --json url --jq '.[0].url // empty')

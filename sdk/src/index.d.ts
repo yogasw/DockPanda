@@ -3,8 +3,51 @@ export interface OpenedWindow { windowId: string; profile: string }
 export interface Profile { id: string; name: string }
 export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
-export interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string; dashboard?: boolean }
-export interface Shortcut { id: string; name: string; url: string; profileId: string; fullscreen: boolean; iconId: string | null; dashboard: boolean }
+export interface ShortcutInput {
+  name: string;
+  url: string;
+  profile?: string;
+  fullscreen?: boolean;
+  iconId?: string;
+  dashboard?: boolean;
+  /** Site icon as a base64 `data:` URL (png, svg, webp or ico, at most 256 KB). */
+  icon?: string;
+  /** `#rgb` or `#rrggbb`. */
+  themeColor?: string;
+  /** Open as an installed app: no address bar where the host supports it. */
+  standalone?: boolean;
+  /** Create a profile of its own (`app-<name>`) for this shortcut. Cannot be combined with `profile`. */
+  isolated?: boolean;
+}
+/** On update, `icon` and `themeColor` also accept `null` to clear them, and `isolated: true` moves the shortcut to a new profile. */
+export type ShortcutUpdate = Omit<Partial<ShortcutInput>, "icon" | "themeColor"> & { icon?: string | null; themeColor?: string | null };
+export interface Shortcut {
+  id: string;
+  name: string;
+  url: string;
+  profileId: string;
+  fullscreen: boolean;
+  iconId: string | null;
+  dashboard: boolean;
+  icon: string | null;
+  themeColor: string | null;
+  standalone: boolean;
+}
+/** What `apps.inspect` found at a site. Without a manifest, `name` is the page title and `hasManifest` is false. */
+export interface AppInspection {
+  /** The page URL after redirects. */
+  url: string;
+  name: string;
+  shortName: string | null;
+  startUrl: string;
+  scope: string | null;
+  display: string | null;
+  themeColor: string | null;
+  backgroundColor: string | null;
+  /** Best icon as a `data:` URL, or null when none could be loaded. */
+  icon: string | null;
+  hasManifest: boolean;
+}
 export type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };
@@ -60,13 +103,17 @@ export declare class DockPandaClient {
   shortcuts: {
     list(): Promise<Shortcut[]>;
     create(shortcut: ShortcutInput): Promise<Shortcut>;
-    update(id: string, shortcut: Partial<ShortcutInput>): Promise<Shortcut>;
+    update(id: string, shortcut: ShortcutUpdate): Promise<Shortcut>;
     remove(id: string): Promise<void>;
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
   };
   /** Websites allowed to call the API from a browser page (CORS). */
   origins: { list(): Promise<{ origins: string[] }>; set(origins: string[]): Promise<{ origins: string[] }> };
-  apps: { list(): Promise<NativeApp[]> };
+  apps: {
+    list(): Promise<NativeApp[]>;
+    /** Reads a site's Web App Manifest, title and icon (fetched by DockPanda, not the page). Rejects with `invalid_url` or `fetch_failed`. */
+    inspect(url: string): Promise<AppInspection>;
+  };
   windows: { listNative(appId: string): Promise<NativeWindow[]> };
   panels: {
     list(): Promise<Panel[]>;

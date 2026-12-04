@@ -1,7 +1,12 @@
 //! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
 
 mod events;
+mod inspect;
 mod panels;
+pub mod update;
+pub use inspect::{
+    inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
+};
 pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem, PanelPlacement};
 
 use axum::{
@@ -17,7 +22,8 @@ use axum::{
     Json, Router,
 };
 use dockpanda_core::{
-    validate_web_url, DomainError, OpenedWindow, PersistedState, Store, StoreError, WindowRequest,
+    validate_icon, validate_theme_color, validate_web_url, DomainError, OpenedWindow,
+    PersistedState, Store, StoreError, WindowRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -200,6 +206,7 @@ impl ApiServer {
                 "/v1/window/fullscreen",
                 axum::routing::put(panels::set_fullscreen),
             )
+            .route("/v1/apps/inspect", post(inspect_site))
             .route("/v1/apps", get(panels::unsupported_operation))
             .route("/v1/apps/{id}/windows", get(panels::unsupported_operation))
             .route(
@@ -379,7 +386,7 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         );
     }
     let mut features = std::collections::BTreeMap::new();
-    for name in ["profiles", "windows", "shortcuts", "events"] {
+    for name in ["profiles", "windows", "shortcuts", "events", "appInspect"] {
         features.insert(
             name,
             Capability {
@@ -633,6 +640,45 @@ struct CreateShortcut {
     icon_id: Option<String>,
     #[serde(default)]
     dashboard: bool,
+    icon: Option<String>,
+    theme_color: Option<String>,
+    #[serde(default)]
+    standalone: bool,
+    /// Creates a profile of its own (`app-<name>`) and uses it.
+    #[serde(default)]
+    isolated: bool,
+}
+
+/// Validates the optional app fields of a shortcut request; the theme color
+/// comes back normalized.
+fn check_app_fields(
+    icon: Option<&str>,
+    theme_color: Option<&str>,
+) -> Result<Option<String>, Response> {
+    if let Some(icon) = icon {
+        if let Err(e) = validate_icon(icon) {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "invalid_shortcut",
+                e.to_string(),
+            ));
+        }
+    }
+    theme_color
+        .map(|color| {
+            validate_theme_color(color)
+                .map_err(|e| error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()))
+        })
+        .transpose()
+}
+
+/// Lets `{"icon": null}` clear a field while an absent key leaves it alone.
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 async fn create_shortcut(
@@ -666,6 +712,17 @@ async fn create_shortcut(
             "iconId is invalid",
         );
     }
+    let theme_color = match check_app_fields(input.icon.as_deref(), input.theme_color.as_deref()) {
+        Ok(color) => color,
+        Err(response) => return response,
+    };
+    if input.isolated && input.profile.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "isolated and profile cannot be used together",
+        );
+    }
     let store = match state.store.lock() {
         Ok(store) => store,
         Err(_) => {
@@ -680,7 +737,14 @@ async fn create_shortcut(
         Ok(data) => data,
         Err(e) => return store_error(e),
     };
-    let shortcut = match data.create_shortcut(&input.name, &input.url, input.profile.as_deref()) {
+    let mut profile = input.profile.clone();
+    if input.isolated {
+        match data.create_app_profile(&input.name) {
+            Ok(created) => profile = Some(created.name.clone()),
+            Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+        }
+    }
+    let shortcut = match data.create_shortcut(&input.name, &input.url, profile.as_deref()) {
         Ok(shortcut) => shortcut.id,
         Err(DomainError::ProfileNotFound) => {
             return error(
@@ -702,6 +766,9 @@ async fn create_shortcut(
     record.fullscreen = input.fullscreen;
     record.icon_id = input.icon_id;
     record.dashboard = input.dashboard;
+    record.icon = input.icon;
+    record.theme_color = theme_color;
+    record.standalone = input.standalone;
     if let Err(e) = store.save(&data) {
         return store_error(e);
     }
@@ -721,6 +788,13 @@ struct UpdateShortcut {
     fullscreen: Option<bool>,
     icon_id: Option<Option<String>>,
     dashboard: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    theme_color: Option<Option<String>>,
+    standalone: Option<bool>,
+    /// `true` moves the shortcut to a new profile of its own.
+    isolated: Option<bool>,
 }
 
 async fn update_shortcut(
@@ -746,6 +820,21 @@ async fn update_shortcut(
             )
         }
     };
+    let theme_color = match check_app_fields(
+        changes.icon.as_ref().and_then(|i| i.as_deref()),
+        changes.theme_color.as_ref().and_then(|c| c.as_deref()),
+    ) {
+        Ok(color) => color,
+        Err(response) => return response,
+    };
+    let isolated = changes.isolated == Some(true);
+    if isolated && changes.profile.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "isolated and profile cannot be used together",
+        );
+    }
     let store = match state.store.lock() {
         Ok(store) => store,
         Err(_) => {
@@ -760,7 +849,7 @@ async fn update_shortcut(
         Ok(data) => data,
         Err(e) => return store_error(e),
     };
-    let profile_id = match changes.profile.as_deref() {
+    let mut profile_id = match changes.profile.as_deref() {
         Some(name) => match data.profile_by_name(name) {
             Some(profile) => Some(profile.id),
             None => {
@@ -773,6 +862,19 @@ async fn update_shortcut(
         },
         None => None,
     };
+    if isolated {
+        let Some(name) = data.shortcuts.get(&id).map(|s| s.name.clone()) else {
+            return error(
+                StatusCode::NOT_FOUND,
+                "shortcut_not_found",
+                "The shortcut does not exist",
+            );
+        };
+        match data.create_app_profile(&name) {
+            Ok(created) => profile_id = Some(created.id),
+            Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+        }
+    }
     let Some(shortcut) = data.shortcuts.get_mut(&id) else {
         return error(
             StatusCode::NOT_FOUND,
@@ -812,6 +914,15 @@ async fn update_shortcut(
     if let Some(value) = changes.dashboard {
         shortcut.dashboard = value;
     }
+    if let Some(value) = changes.standalone {
+        shortcut.standalone = value;
+    }
+    if let Some(icon) = changes.icon {
+        shortcut.icon = icon;
+    }
+    if changes.theme_color.is_some() {
+        shortcut.theme_color = theme_color;
+    }
     match changes.icon_id {
         Some(Some(icon)) => {
             if icon.trim().is_empty() || icon.len() > 256 || icon.chars().any(char::is_control) {
@@ -834,6 +945,47 @@ async fn update_shortcut(
         Json(data.shortcuts.get(&id).expect("shortcut exists")),
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct InspectRequest {
+    url: String,
+}
+
+/// `POST /v1/apps/inspect`: reads a site's manifest, title and icon so a client
+/// can offer to install it as an app. The fetch is blocking, so it runs on the
+/// blocking pool.
+async fn inspect_site(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let Ok(input) = serde_json::from_slice::<InspectRequest>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Request body must include a url",
+        );
+    };
+    match tokio::task::spawn_blocking(move || inspect_app(&input.url)).await {
+        Ok(Ok(found)) => (StatusCode::OK, Json(found)).into_response(),
+        Ok(Err(InspectError::InvalidUrl)) => error(
+            StatusCode::BAD_REQUEST,
+            "invalid_url",
+            "URL must use HTTP or HTTPS",
+        ),
+        Ok(Err(InspectError::Fetch(message))) => {
+            error(StatusCode::BAD_GATEWAY, "fetch_failed", message)
+        }
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "inspect_failed",
+            "The inspection task stopped unexpectedly",
+        ),
+    }
 }
 
 async fn delete_shortcut(
@@ -1075,12 +1227,7 @@ mod tests {
         }
     }
 
-    async fn send_method(
-        method: &str,
-        path: &str,
-        auth: Option<&str>,
-        body: &'static str,
-    ) -> Response {
+    async fn send_method(method: &str, path: &str, auth: Option<&str>, body: &str) -> Response {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
@@ -1092,7 +1239,7 @@ mod tests {
         if let Some(value) = auth {
             builder = builder.header(AUTHORIZATION, value);
         }
-        let mut request = builder.body(Body::from(body)).unwrap();
+        let mut request = builder.body(Body::from(body.to_owned())).unwrap();
         request
             .extensions_mut()
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
@@ -1126,13 +1273,13 @@ mod tests {
         method: &str,
         path: &str,
         headers: &[(&str, &str)],
-        body: &'static str,
+        body: &str,
     ) -> Response {
         let mut builder = Request::builder().method(method).uri(path);
         for (k, v) in headers {
             builder = builder.header(*k, *v);
         }
-        let mut request = builder.body(Body::from(body)).unwrap();
+        let mut request = builder.body(Body::from(body.to_owned())).unwrap();
         request
             .extensions_mut()
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
@@ -1638,6 +1785,202 @@ mod tests {
         let bytes = to_bytes(plain.into_body(), 16 * 1024).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["dashboard"], false);
+    }
+
+    async fn json_body(response: Response) -> serde_json::Value {
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    const TINY_PNG: &str = "data:image/png;base64,iVBORw0KGgo=";
+
+    #[tokio::test]
+    async fn shortcuts_store_app_fields_and_reject_bad_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+        let body = format!(
+            r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"isolated":true}}"##
+        );
+        let created = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let json = json_body(created).await;
+        assert_eq!(json["icon"], TINY_PNG);
+        assert_eq!(json["themeColor"], "#abc");
+        assert_eq!(json["standalone"], true);
+        let again = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
+        let second = json_body(again).await;
+        assert_ne!(json["profileId"], second["profileId"]);
+        let profiles = json_body(call(&router, "GET", "/v1/profiles", &[auth], "").await).await;
+        let names: Vec<&str> = profiles
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"app-acme-mail") && names.contains(&"app-acme-mail-2"));
+
+        let id = json["id"].as_str().unwrap();
+        let path = format!("/v1/shortcuts/{id}");
+        let cleared = call(
+            &router,
+            "PATCH",
+            &path,
+            &[auth],
+            r##"{"icon":null,"themeColor":"#112233","standalone":false}"##,
+        )
+        .await;
+        let cleared = json_body(cleared).await;
+        assert!(cleared["icon"].is_null());
+        assert_eq!(cleared["themeColor"], "#112233");
+        assert_eq!(cleared["standalone"], false);
+        let kept =
+            json_body(call(&router, "PATCH", &path, &[auth], r#"{"name":"Mail"}"#).await).await;
+        assert_eq!(kept["themeColor"], "#112233", "absent keys are left alone");
+        let moved =
+            json_body(call(&router, "PATCH", &path, &[auth], r#"{"isolated":true}"#).await).await;
+        assert_ne!(moved["profileId"], json["profileId"]);
+        assert_eq!(
+            call(
+                &router,
+                "PATCH",
+                &path,
+                &[auth],
+                r#"{"icon":null,"themeColor":null}"#
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+
+        for bad in [
+            r#"{"icon":"https://example.com/a.png"}"#,
+            r#"{"icon":"data:text/html;base64,PGI+"}"#,
+            r#"{"themeColor":"blue"}"#,
+            r##"{"isolated":true,"profile":"default"}"##,
+        ] {
+            let create = format!(
+                r#"{{"name":"X","url":"https://x.example.com",{}"#,
+                &bad[1..]
+            );
+            let response = call(&router, "POST", "/v1/shortcuts", &[auth], &create).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+            let patch = call(&router, "PATCH", &path, &[auth], bad).await;
+            assert_eq!(patch.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let huge = format!(
+            r#"{{"icon":"data:image/png;base64,{}"}}"#,
+            "A".repeat(300 * 1024)
+        );
+        let response = call(&router, "PATCH", &path, &[auth], &huge).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Serves a tiny site on loopback: a page with a manifest, the manifest, an
+    /// icon, a redirect and an oversized page.
+    fn serve_fixture_site() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                let (status, extra, body): (&str, String, Vec<u8>) = match path.as_str() {
+                    "/" => ("200 OK", String::new(), b"<title>Fixture</title><link rel=\"manifest\" href=\"/m.json\">".to_vec()),
+                    "/m.json" => ("200 OK", String::new(), br##"{"name":"Fixture App","display":"minimal-ui","theme_color":"#336699","icons":[{"src":"/icon.png","sizes":"128x128"}]}"##.to_vec()),
+                    "/icon.png" => ("200 OK", String::new(), b"\x89PNG\r\n\x1a\nPIXELS".to_vec()),
+                    "/go" => ("302 Found", "Location: /\r\n".into(), Vec::new()),
+                    "/big" => ("200 OK", String::new(), vec![b'a'; 3 * 1024 * 1024]),
+                    _ => ("404 Not Found", String::new(), b"nope".to_vec()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn inspect_endpoint_reads_a_site_and_maps_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+        let port = serve_fixture_site();
+
+        let anonymous = call(
+            &router,
+            "POST",
+            "/v1/apps/inspect",
+            &[],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let body = format!(r#"{{"url":"http://127.0.0.1:{port}/go"}}"#);
+        let ok = call(&router, "POST", "/v1/apps/inspect", &[auth], &body).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let json = json_body(ok).await;
+        assert_eq!(
+            json["url"],
+            format!("http://127.0.0.1:{port}/"),
+            "redirect followed"
+        );
+        assert_eq!(json["name"], "Fixture App");
+        assert_eq!(json["display"], "minimal-ui");
+        assert_eq!(json["themeColor"], "#336699");
+        assert_eq!(json["hasManifest"], true);
+        assert!(json["icon"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+
+        for (url, status, code) in [
+            (
+                "ftp://example.com".to_owned(),
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+            ),
+            (
+                "not a url".to_owned(),
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+            ),
+            (
+                format!("http://127.0.0.1:{port}/missing"),
+                StatusCode::BAD_GATEWAY,
+                "fetch_failed",
+            ),
+            (
+                format!("http://127.0.0.1:{port}/big"),
+                StatusCode::BAD_GATEWAY,
+                "fetch_failed",
+            ),
+            (
+                "http://127.0.0.1:1/".to_owned(),
+                StatusCode::BAD_GATEWAY,
+                "fetch_failed",
+            ),
+        ] {
+            let body = format!(r#"{{"url":"{url}"}}"#);
+            let response = call(&router, "POST", "/v1/apps/inspect", &[auth], &body).await;
+            assert_eq!(response.status(), status, "{url}");
+            assert_eq!(json_body(response).await["error"]["code"], code, "{url}");
+        }
+        let missing = call(&router, "POST", "/v1/apps/inspect", &[auth], "{}").await;
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
