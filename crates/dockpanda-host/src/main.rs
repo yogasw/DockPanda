@@ -27,6 +27,9 @@ fn main() {
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
             app.manage(api.clone());
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
+            // The shell's open_shortcut command shares this opener so a saved
+            // shortcut re-activates its panel instead of opening a duplicate.
+            app.manage(opener.clone());
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = api.serve(19_340, store, opener).await {
                     eprintln!("DockPanda local API failed to start: {error}");
@@ -44,6 +47,10 @@ fn main() {
             show_active_panel,
             list_profiles,
             create_profile,
+            list_shortcuts,
+            create_shortcut,
+            delete_shortcut,
+            open_shortcut,
             get_api_info,
             rotate_api_token,
             list_allowed_origins,
@@ -362,6 +369,84 @@ fn create_profile(
         .clone();
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(profile)
+}
+
+#[tauri::command]
+fn list_shortcuts(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_core::Shortcut>, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    Ok(state.shortcuts.into_values().collect())
+}
+
+#[tauri::command]
+fn create_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    name: String,
+    url: String,
+    profile: Option<String>,
+    fullscreen: Option<bool>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let id = state
+        .create_shortcut(&name, &url, profile.as_deref())
+        .map_err(|e| e.to_string())?
+        .id;
+    let record = state.shortcuts.get_mut(&id).expect("created shortcut");
+    record.fullscreen = fullscreen.unwrap_or(false);
+    let shortcut = record.clone();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(shortcut)
+}
+
+#[tauri::command]
+fn delete_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    state.remove_shortcut(id).map_err(|e| e.to_string())?;
+    store.save(&state).map_err(|e| e.to_string())
+}
+
+/// Opens a saved shortcut (or re-activates its panel) and returns the panel
+/// label. The shell applies the shortcut's fullscreen preference itself.
+#[tauri::command]
+async fn open_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    opener: tauri::State<'_, std::sync::Arc<AppWindowOpener>>,
+    id: String,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let shortcut = state
+        .shortcuts
+        .get(&id)
+        .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+    let profile = state
+        .profiles
+        .get(&shortcut.profile_id)
+        .ok_or_else(|| dockpanda_core::DomainError::ProfileNotFound.to_string())?;
+    opener.open_shortcut(id, &shortcut.url, profile.id, &profile.name)
 }
 
 /// Websites paired with the local API (CORS allowlist), for the shell's

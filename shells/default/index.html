@@ -1,35 +1,169 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DockPanda</title><link rel="stylesheet" href="style.css"></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>DockPanda</title>
+  <link rel="stylesheet" href="style.css">
+</head>
 <body>
-  <main class="shell" aria-label="DockPanda browser">
+  <!-- Icon sprite: one stroke weight (1.75) so every icon matches. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+      <symbol id="i-forward" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+      <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="shell" aria-label="DockPanda browser" role="application">
     <header class="toolbar">
-      <button id="back" aria-label="Go back" title="Back">←</button>
-      <button id="forward" aria-label="Go forward" title="Forward">→</button>
-      <button id="reload" aria-label="Reload" title="Reload">↻</button>
-      <form id="address-form"><label class="sr-only" for="address">Address</label><input id="address" type="url" placeholder="Enter a website address" autofocus autocomplete="url" spellcheck="false"><button class="go" type="submit">Go</button></form>
-      <label class="sr-only" for="profile">Profile</label><select id="profile" aria-label="Profile"></select>
-      <button id="add-profile" aria-label="Create profile" title="Create profile">+</button>
-      <button id="fullscreen" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
-      <button id="api-settings" aria-label="Local API settings" title="Local API settings">⚙</button>
+      <div class="nav-group" role="group" aria-label="Navigation">
+        <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <button class="icon-btn" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
+        <button class="icon-btn" id="reload" type="button" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg></button>
+      </div>
+      <form class="address-form" id="address-form" role="search" novalidate>
+        <label class="sr-only" for="address">Address</label>
+        <svg class="icon address-icon" aria-hidden="true"><use href="#i-globe"/></svg>
+        <input id="address" type="text" inputmode="url" enterkeyhint="go" placeholder="Search or enter a web address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+      </form>
+      <label class="select-wrap profile-wrap" title="Profile">
+        <span class="sr-only">Profile</span>
+        <svg class="icon lead" aria-hidden="true"><use href="#i-user"/></svg>
+        <select id="profile" aria-label="Profile"></select>
+      </label>
+      <button class="icon-btn" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+      <div class="progress" id="progress" aria-hidden="true"></div>
     </header>
-    <section class="welcome"><div class="mark">D</div><h1>DockPanda</h1><p>Enter a URL to open it with the selected profile.</p><p id="status" role="status" aria-live="polite"></p></section>
-  </main>
-  <dialog id="api-dialog">
-    <form method="dialog" class="dialog-head"><h2>Local API</h2><button aria-label="Close">×</button></form>
-    <p>Apps on this device can use the loopback API with this token. Keep it private.</p>
-    <label for="api-endpoint">Endpoint</label><input id="api-endpoint" readonly>
-    <label for="api-token">Bearer token</label><input id="api-token" readonly>
-    <div class="dialog-actions"><button id="copy-token" type="button">Copy token</button><button id="rotate-token" type="button" class="go">Revoke and replace</button></div>
-    <p id="api-status" role="status" aria-live="polite"></p>
-  </dialog>
-  <dialog id="profile-dialog">
-    <form id="profile-form"><div class="dialog-head"><h2>Create profile</h2><button id="profile-cancel" type="button" aria-label="Close">×</button></div>
-      <label for="profile-name">Profile name</label><input id="profile-name" maxlength="64" required autocomplete="off">
-      <div class="dialog-actions"><button type="submit" class="go">Create profile</button></div>
-      <p id="profile-status" role="status" aria-live="polite"></p>
+
+    <div class="menu" id="menu" role="menu" aria-label="Launcher menu" hidden>
+      <div class="menu-nav" role="group" aria-label="Navigation">
+        <button class="menu-item compact" role="menuitem" type="button" data-nav="back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>Back</span></button>
+        <button class="menu-item compact" role="menuitem" type="button" data-nav="forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
+        <button class="menu-item compact" role="menuitem" type="button" data-nav="reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg><span>Reload</span></button>
+      </div>
+      <div class="menu-profile">
+        <label for="profile-menu">Profile</label>
+        <select id="profile-menu" aria-label="Profile"></select>
+      </div>
+      <hr class="menu-sep">
+      <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-add-profile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Create profile</span></button>
+      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state"></span></button>
+      <hr class="menu-sep">
+      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Local API</span></button>
+    </div>
+
+    <main class="stage" id="stage" data-view="start">
+      <section class="start" id="start" aria-labelledby="start-title">
+        <div class="hero">
+          <div class="mark" aria-hidden="true">D</div>
+          <div>
+            <h1 id="start-title">DockPanda</h1>
+            <p class="muted">Type a web address above and press Enter, or open one of your servers.</p>
+          </div>
+        </div>
+        <div class="section-head">
+          <h2>Servers <span class="count" id="shortcut-count" hidden></span></h2>
+          <button class="btn btn-quiet" type="button" id="start-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
+        </div>
+        <ul class="grid" id="shortcuts" aria-label="Saved servers"></ul>
+        <p class="muted empty" id="shortcuts-empty" hidden>No servers yet. Add one to get a one-tap shortcut here.</p>
+      </section>
+
+      <section class="error-state" id="error-state" aria-labelledby="error-title" hidden>
+        <div class="error-card">
+          <div class="error-icon" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></div>
+          <h2 id="error-title">Couldn’t open this page</h2>
+          <p class="error-url" id="error-url"></p>
+          <p class="muted" id="error-message"></p>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" id="error-retry">Retry</button>
+            <button class="btn" type="button" id="error-dismiss" hidden>Back to page</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-preview" id="panel-preview" aria-hidden="true" hidden>
+        <p class="muted">Preview mode: the page would be shown here.</p>
+        <p class="panel-preview-url" id="panel-preview-url"></p>
+      </section>
+    </main>
+
+    <p class="preview-note" id="preview-note" role="note" hidden>Preview mode — the desktop bridge is not available, so servers and settings are kept in this browser only.</p>
+    <p class="toast" id="toast" role="alert" hidden></p>
+    <p class="sr-only" id="status" role="status" aria-live="polite"></p>
+  </div>
+
+  <!-- Add server -->
+  <dialog id="server-dialog" aria-labelledby="server-title">
+    <form id="server-form" class="dlg" novalidate>
+      <div class="dlg-head"><h2 id="server-title">Add server</h2><button class="icon-btn" id="server-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="chips" role="group" aria-label="Presets">
+        <span class="chips-label">Quick add</span>
+        <button class="chip" id="preset-wick" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>wick</button>
+      </div>
+      <p class="hint" id="preset-hint" hidden>Wick is paired when you save, so its page can use this app’s local API. You can unpair it later in Local API.</p>
+      <div class="field"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+      <div class="field"><label for="server-name">Name</label><input id="server-name" maxlength="128" autocomplete="off" required></div>
+      <div class="field"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
+      <label class="switch-row" for="server-fullscreen"><span><strong>Open in fullscreen</strong><small>Hides the launcher chrome. Press Esc to leave.</small></span><input id="server-fullscreen" type="checkbox" role="switch"></label>
+      <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>
     </form>
   </dialog>
+
+  <!-- Create profile -->
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <form id="profile-form" class="dlg" novalidate>
+      <div class="dlg-head"><h2 id="profile-title">Create profile</h2><button class="icon-btn" id="profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">A profile keeps its own cookies and sign-ins, so you can use two accounts side by side.</p>
+      <div class="field"><label for="profile-name">Profile name</label><input id="profile-name" maxlength="64" required autocomplete="off"></div>
+      <p class="form-status" id="profile-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions"><button class="btn btn-primary" type="submit">Create profile</button></div>
+    </form>
+  </dialog>
+
+  <!-- Local API -->
+  <dialog id="api-dialog" aria-labelledby="api-title">
+    <div class="dlg">
+      <div class="dlg-head"><h2 id="api-title">Local API</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">Apps on this device can open pages through the loopback API with this token. Keep it private.</p>
+      <div class="field"><label for="api-endpoint">Endpoint</label>
+        <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+      <div class="field"><label for="api-token">Bearer token</label>
+        <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+      <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
+      <hr class="sep">
+      <h3>Paired websites</h3>
+      <p class="muted">Only these websites can call the local API from the browser. Pair a site, then paste the token into its settings.</p>
+      <ul class="origin-list" id="origin-list" aria-label="Paired websites"></ul>
+      <p class="muted empty" id="origin-empty" hidden>No websites paired yet.</p>
+      <form class="input-row" id="origin-form" novalidate>
+        <label class="sr-only" for="origin-input">Website to pair</label>
+        <input id="origin-input" type="text" inputmode="url" placeholder="https://wick.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+        <button class="btn btn-primary" type="submit">Add</button>
+      </form>
+      <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
+    </div>
+  </dialog>
+
   <script type="module" src="main.js"></script>
 </body>
 </html>

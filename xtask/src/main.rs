@@ -202,3 +202,67 @@ fn doctor() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives in the repository")
+            .to_path_buf()
+    }
+
+    fn check(path: &Path) -> Result<Config, String> {
+        let mut config = read_config(path)?;
+        // validate_config resolves assets_dir against the working directory.
+        config.shell.assets_dir = repo_root().join(&config.shell.assets_dir);
+        validate_config(&config)?;
+        Ok(config)
+    }
+
+    #[test]
+    fn wick_launcher_example_is_valid() {
+        let config = check(&repo_root().join("examples/wick-launcher/launcher.toml")).unwrap();
+        assert_eq!(config.app.id, "com.dockpanda.wick");
+        assert_eq!(config.app.name, "Wick Desktop");
+        assert!(config
+            .shell
+            .start_url
+            .as_deref()
+            .is_none_or(|url| url.is_empty()));
+    }
+
+    #[test]
+    fn every_example_and_the_default_config_validate() {
+        let root = repo_root();
+        let mut paths = vec![root.join("launcher.toml")];
+        for entry in fs::read_dir(root.join("examples")).unwrap() {
+            let candidate = entry.unwrap().path().join("launcher.toml");
+            if candidate.is_file() {
+                paths.push(candidate);
+            }
+        }
+        assert!(paths.len() >= 3);
+        for path in paths {
+            check(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    }
+
+    #[test]
+    fn rejects_a_bad_app_id() {
+        let config = Config {
+            app: App {
+                id: "nodots".into(),
+                name: "X".into(),
+                icon: None,
+            },
+            shell: Shell {
+                assets_dir: repo_root().join("shells/default"),
+                start_url: None,
+            },
+        };
+        assert!(validate_config(&config).is_err());
+    }
+}

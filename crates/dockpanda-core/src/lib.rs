@@ -1,7 +1,9 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+mod deeplink;
 mod store;
 
+pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
@@ -199,6 +201,13 @@ impl PersistedState {
         normalize_origin(origin).is_ok_and(|o| self.allowed_origins.contains(&o))
     }
 
+    /// Removes a shortcut and returns it, so callers can close its panel.
+    pub fn remove_shortcut(&mut self, id: Uuid) -> Result<Shortcut, DomainError> {
+        self.shortcuts
+            .remove(&id)
+            .ok_or(DomainError::ShortcutNotFound)
+    }
+
     pub fn update_shortcut_name(&mut self, id: Uuid, name: &str) -> Result<&Shortcut, DomainError> {
         let name = name.trim();
         if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
@@ -265,6 +274,22 @@ mod tests {
         assert_eq!(
             state.set_allowed_origins(&many),
             Err(DomainError::TooManyOrigins)
+        );
+    }
+
+    #[test]
+    fn removes_shortcuts_once() {
+        let mut state = PersistedState::default();
+        let id = state
+            .create_shortcut("wick", "https://wick.example.com", None)
+            .unwrap()
+            .id;
+        let removed = state.remove_shortcut(id).unwrap();
+        assert_eq!(removed.name, "wick");
+        assert!(state.shortcuts.is_empty());
+        assert_eq!(
+            state.remove_shortcut(id),
+            Err(DomainError::ShortcutNotFound)
         );
     }
 
