@@ -1,11 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use dockpanda_api::WindowOpener;
+use tauri::Manager;
+
 fn main() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("DockPanda {}", env!("DOCKPANDA_VERSION"));
         return;
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            use tauri::Manager;
+            if let Some(window) = app.get_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(|app| {
             use tauri::Manager;
             let root = app.path().app_data_dir()?;
@@ -43,7 +53,7 @@ fn main() {
 #[tauri::command]
 async fn open_web_window(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     url: String,
     profile: Option<String>,
 ) -> Result<String, String> {
@@ -86,7 +96,7 @@ fn open_profile_window(
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let label = existing_label.unwrap_or_else(|| format!("panel-{}", uuid::Uuid::new_v4()));
     let main = app
-        .get_webview_window("main")
+        .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
     let scale = main.scale_factor().map_err(|e| e.to_string())?;
     let inner = main.inner_size().map_err(|e| e.to_string())?;
@@ -105,8 +115,6 @@ fn open_profile_window(
             allowed
         });
     let webview = main
-        .as_ref()
-        .window()
         .add_child(
             builder,
             LogicalPosition::new(0.0, 58.0),
@@ -163,7 +171,7 @@ struct PanelRegistry(
 
 fn active_webview(
     app: &tauri::AppHandle,
-    window: &tauri::WebviewWindow,
+    window: &tauri::Webview,
 ) -> Result<tauri::Webview, String> {
     use tauri::Manager;
     ensure_trusted_shell(window)?;
@@ -214,28 +222,28 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn navigate_back(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn navigate_back(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     active_webview(&app, &window)?
         .eval("history.back()")
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn navigate_forward(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn navigate_forward(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     active_webview(&app, &window)?
         .eval("history.forward()")
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn reload_active(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn reload_active(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     active_webview(&app, &window)?
         .eval("location.reload()")
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn hide_active_panel(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn hide_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     ensure_trusted_shell(&window)?;
     let label = app
         .state::<ActivePanel>()
@@ -259,7 +267,7 @@ fn hide_active_panel(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Res
 }
 
 #[tauri::command]
-fn show_active_panel(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn show_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     ensure_trusted_shell(&window)?;
     let label = app
         .state::<ActivePanel>()
@@ -276,7 +284,7 @@ fn show_active_panel(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Res
 #[tauri::command]
 fn list_profiles(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<Vec<dockpanda_core::Profile>, String> {
     use tauri::Manager;
     ensure_trusted_shell(&window)?;
@@ -290,7 +298,7 @@ fn list_profiles(
 #[tauri::command]
 fn create_profile(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     name: String,
 ) -> Result<dockpanda_core::Profile, String> {
     use tauri::Manager;
@@ -427,7 +435,7 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         self.dispatch(move |app| {
             use tauri::Manager;
             let window = app
-                .get_webview_window("main")
+                .get_window("main")
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
             window.set_fullscreen(enabled).map_err(|e| e.to_string())?;
             window.is_fullscreen().map_err(|e| e.to_string())
@@ -471,7 +479,7 @@ fn apply_panel_action(
         dockpanda_api::PanelAction::Maximize => {
             activate_webview(app, id)?;
             let window = app
-                .get_webview_window("main")
+                .get_window("main")
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
             let scale = window.scale_factor().map_err(|e| e.to_string())?;
             let size = window.inner_size().map_err(|e| e.to_string())?;
@@ -519,7 +527,7 @@ struct ApiInfo {
 #[tauri::command]
 fn get_api_info(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<ApiInfo, String> {
     ensure_trusted_shell(&window)?;
     Ok(ApiInfo {
@@ -532,7 +540,7 @@ fn get_api_info(
 fn rotate_api_token(
     app: tauri::AppHandle,
     api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<ApiInfo, String> {
     use tauri::Manager;
     ensure_trusted_shell(&window)?;
@@ -546,7 +554,7 @@ fn rotate_api_token(
     })
 }
 
-fn ensure_trusted_shell(window: &tauri::WebviewWindow) -> Result<(), String> {
+fn ensure_trusted_shell(window: &tauri::Webview) -> Result<(), String> {
     let url = window.url().map_err(|e| e.to_string())?;
     let local_origin = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
         || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"));

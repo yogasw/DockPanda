@@ -8,6 +8,7 @@ $installer = (Resolve-Path $Msi).Path
 $prefix = Join-Path $env:RUNNER_TEMP "dockpanda-smoke-$([guid]::NewGuid())"
 $installLog = Join-Path $env:RUNNER_TEMP 'dockpanda-msi-install.log'
 $process = $null
+$fixture = $null
 $installed = $false
 
 try {
@@ -56,25 +57,56 @@ try {
     if (!$ready) { throw 'The installed launcher did not start its local API' }
 
     $headers = @{ Authorization = "Bearer $((Get-Content $tokenFile -Raw).Trim())" }
+    $fixtureUrl = 'http://127.0.0.1:19341'
+    $results = Join-Path $env:RUNNER_TEMP "dockpanda-profiles-$([guid]::NewGuid())"
+    $fixtureScript = Join-Path $PSScriptRoot 'profile-smoke-fixture.py'
+    $fixture = Start-Process python -ArgumentList "`"$fixtureScript`" `"$results`"" -PassThru
+    Start-Sleep -Seconds 2
+    Invoke-WebRequest "$fixtureUrl/health" -TimeoutSec 5 | Out-Null
+
+    function Open-TestPage($name, $phase) {
+        $url = "$fixtureUrl/$phase/$name"
+        $profileName = "smoke-$name"
+        $window = Invoke-RestMethod "$api/v1/windows" -Method Post -Headers $headers `
+            -ContentType 'application/json' -Body (@{ url = $url; profile = $profileName } | ConvertTo-Json -Compress) -TimeoutSec 15
+        if ($window.profile -ne $profileName -or !$window.windowId) { throw "Opening $phase failed for $profileName" }
+
+        $proof = Join-Path $results "$phase-$name.txt"
+        for ($attempt = 0; $attempt -lt 20 -and !(Test-Path $proof); $attempt++) {
+            Start-Sleep -Milliseconds 500
+        }
+        if (!(Test-Path $proof)) { throw "The WebView never reached $url" }
+        if ($phase -ne 'seed' -and (Get-Content $proof -Raw) -ne $name) {
+            throw "Profile $profileName did not retain its own cookie during $phase"
+        }
+        return $window.windowId
+    }
+
     $profiles = @()
     $panels = @()
-    foreach ($name in 'smoke-personal', 'smoke-work') {
+    foreach ($name in 'personal', 'work') {
+        $profileName = "smoke-$name"
         $created = Invoke-RestMethod "$api/v1/profiles" -Method Post -Headers $headers `
-            -ContentType 'application/json' -Body (@{ name = $name } | ConvertTo-Json -Compress) -TimeoutSec 15
-        if ($created.name -ne $name -or !$created.id) { throw "Profile creation failed for $name" }
+            -ContentType 'application/json' -Body (@{ name = $profileName } | ConvertTo-Json -Compress) -TimeoutSec 15
+        if ($created.name -ne $profileName -or !$created.id) { throw "Profile creation failed for $profileName" }
         $profiles += $created.id
-
-        $window = Invoke-RestMethod "$api/v1/windows" -Method Post -Headers $headers `
-            -ContentType 'application/json' -Body (@{ url = "$api/health"; profile = $name } | ConvertTo-Json -Compress) -TimeoutSec 15
-        if ($window.profile -ne $name -or !$window.windowId) { throw "Window opening failed for $name" }
-        $panels += $window.windowId
+        $panels += Open-TestPage $name 'seed'
     }
     if ($profiles[0] -eq $profiles[1] -or $panels[0] -eq $panels[1]) {
         throw 'The two profile requests returned duplicate identifiers'
     }
-    Write-Host "Installed and started DockPanda $Version and opened two profile windows"
+    foreach ($name in 'personal', 'work') { Open-TestPage $name 'verify' | Out-Null }
+
+    if (!$process.CloseMainWindow() -or !$process.WaitForExit(20000)) {
+        throw 'The installed launcher did not shut down cleanly'
+    }
+    $process = Start-Process $path.FullName -PassThru
+    Start-Sleep -Seconds 8
+    foreach ($name in 'personal', 'work') { Open-TestPage $name 'restart' | Out-Null }
+    Write-Host "Installed DockPanda $Version and verified two isolated profile cookies across restart"
 }
 finally {
+    if ($fixture -and !$fixture.HasExited) { Stop-Process -Id $fixture.Id -Force }
     if ($process -and !$process.HasExited) {
         Stop-Process -Id $process.Id -Force
         $process.WaitForExit()
