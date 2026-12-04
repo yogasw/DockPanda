@@ -40,6 +40,26 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.0"
+    },
+    "android": {
+      "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "dockpanda"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "dockpanda"
+          ],
+          "appLink": false
+        }
+      ]
     }
   }
 }
