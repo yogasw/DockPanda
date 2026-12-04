@@ -43,6 +43,14 @@ new DockPandaClient({ baseUrl?: string; token: string; fetch?: typeof fetch })
 | `baseUrl` | `http://127.0.0.1:19340/v1` | Change when the API port differs. |
 | `fetch` | `globalThis.fetch` | Inject a custom or mock `fetch`. |
 
+### `DockPandaClient.fromWindow(scope?, options?)` <Badge type="tip" text="new" />
+
+Builds a client from the bridge DockPanda injects into a dashboard page (`window.__DOCKPANDA__`), so no token is copied or pasted. It throws when the bridge is missing: the page must be opened by a shortcut with `dashboard: true` and its origin must be [paired](../guide/pair-a-website). See [the dashboard bridge](../guide/build-a-browser#the-dashboard-bridge).
+
+```js
+const dockpanda = DockPandaClient.fromWindow();
+```
+
 ## Methods
 
 | Method | HTTP | Returns |
@@ -58,6 +66,9 @@ new DockPandaClient({ baseUrl?: string; token: string; fetch?: typeof fetch })
 | `shortcuts.open(id, { url? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` |
 | `openPanel({ target, profile?, slotId? })` | `POST /panels` | `Panel` |
 | `panels.list()` | `GET /panels` | `Panel[]` |
+| `panels.open({ url, profile?, x?, y?, width?, height?, visible? })` <Badge type="tip" text="new" /> | `POST /panels` | `Panel` |
+| `panels.navigate(id, url)` <Badge type="tip" text="new" /> | `POST /panels/{id}/actions` | `Panel` |
+| `panels.back(id)` `forward` `reload` `stop` <Badge type="tip" text="new" /> | `POST /panels/{id}/actions` | `Panel` |
 | `panels.getLayout()` / `panels.setLayout(layout)` | `GET` / `PATCH /panels/layout` | `Layout` |
 | `panels.focus(id)` `hide` `show` `maximize` `close` | `POST /panels/{id}/actions` | `Panel` |
 | `window.setFullscreen(enabled)` | `PUT /window/fullscreen` | `{ enabled }` |
@@ -73,8 +84,11 @@ new DockPandaClient({ baseUrl?: string; token: string; fetch?: typeof fetch })
 interface OpenWindowRequest { url: string; profile?: string }
 interface OpenedWindow { windowId: string; profile: string }
 interface Profile { id: string; name: string }
-interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string }
-interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean }
+interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string; dashboard?: boolean }
+interface PanelPlacement { x?: number; y?: number; width?: number; height?: number; visible?: boolean }
+interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string }
+interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean; title: string }
+interface DockPandaBridge { readonly endpoint: string; readonly token: string; readonly version: string }
 interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
@@ -82,10 +96,16 @@ interface Layout {
 type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };
-interface DockPandaEvent {
-  id: string; type: string; timestamp: number; // Unix ms
-  profileId: string; panelId?: string; payload: unknown;
+interface EventBase<Type extends string, Payload> {
+  id: string; type: Type; timestamp: number; // Unix ms
+  profileId: string; panelId: string; payload: Payload;
 }
+type DockPandaEvent =
+  | EventBase<"panel.changed", { action: string }>
+  | EventBase<"panel.closed", { action: "closed" }>
+  | EventBase<"panel.navigated", { url: string }>
+  | EventBase<"panel.title", { title: string }>
+  | EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
 interface Capability { available: boolean; reason?: string }
 type NotificationPermission = "granted" | "denied" | "prompt";
 type NotificationDelivery = "os" | "dashboard" | "silent";

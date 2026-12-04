@@ -41,10 +41,10 @@ A dashboard decides where panels go. Read the committed layout, change it, and s
 Rules enforced by the API:
 
 - Coordinates are logical pixels relative to the workspace content area.
-- Visible rectangles **must not overlap** (`422 layout_overlap_unsupported`).
+- Visible rectangles may overlap **only when their `z` differ**; the higher `z` is drawn on top. Two overlapping visible panels with the same `z` are refused (`422 layout_overlap_unsupported`). See [Build your own in-app browser](./build-a-browser#windows-and-stacking) for how stacking is applied per platform.
 - Values must be finite, `x`/`y` ≥ 0, `width`/`height` > 0, and the rectangle must stay within 16,384 px.
 - At most 128 items, with unique non-empty IDs.
-- Send the `revision` you read. A stale revision returns `409 revision_conflict`; re-read and retry.
+- Send the `revision` you read **plus one**. Any other value returns `409 revision_conflict`; re-read and retry.
 - A panel that no longer exists returns `404 panel_not_found`.
 
 See [Local API → Panels](../reference/api#panels) for every endpoint, and [Events](../reference/events) to react to panel changes.

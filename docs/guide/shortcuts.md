@@ -32,6 +32,8 @@ await client.shortcuts.open(shortcut.id);
 
 `shortcuts.open(id, { url })` can override the target URL for a single open, for example to deep-link into a chat.
 
+A shortcut created with `dashboard: true` opens its page with the [dashboard bridge](./build-a-browser#the-dashboard-bridge), so a paired dashboard can control DockPanda without a copied token.
+
 ## The dock
 
 The dock sits outside the web content so icons stay reachable while another panel is active. You can pin several shortcuts, including two entries for the same service in different profiles. A custom shell or dashboard can draw its own dock from `GET /v1/shortcuts`.

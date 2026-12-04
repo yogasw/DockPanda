@@ -88,6 +88,8 @@ fn open_profile_window(
     url: &str,
     profile_name: Option<&str>,
     existing_label: Option<String>,
+    placement: Option<dockpanda_api::PanelPlacement>,
+    dashboard: bool,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
     use tauri::{Emitter, LogicalPosition, LogicalSize, WebviewBuilder, WindowEvent};
@@ -111,10 +113,24 @@ fn open_profile_window(
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
     let scale = main.scale_factor().map_err(|e| e.to_string())?;
     let inner = main.inner_size().map_err(|e| e.to_string())?;
-    let width = f64::from(inner.width) / scale;
-    let height = (f64::from(inner.height) / scale - 58.0).max(1.0);
+    let window_width = f64::from(inner.width) / scale;
+    let window_height = (f64::from(inner.height) / scale - 58.0).max(1.0);
+    // A placed panel belongs to a dashboard that arranges panels itself: it
+    // opens where it was asked to and never hides its siblings.
+    let geometry = placement.and_then(|placement| placement.geometry());
+    let placed = geometry.is_some();
+    let visible = placement
+        .and_then(|placement| placement.visible)
+        .unwrap_or(true);
+    let (x, y, width, height) = geometry.unwrap_or((0.0, 0.0, window_width, window_height));
     let app_handle = app.clone();
     let navigation_handle = app.clone();
+    let page_load_handle = app.clone();
+    let page_load_label = label.clone();
+    let title_handle = app.clone();
+    let title_label = label.clone();
+    let new_window_handle = app.clone();
+    let new_window_label = label.clone();
     let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
         .data_directory(data_dir)
         .profile_identifier(*profile.id.as_bytes())
@@ -124,12 +140,33 @@ fn open_profile_window(
                 let _ = navigation_handle.emit_to("main", "panel-navigated", url.as_str());
             }
             allowed
+        })
+        .on_page_load(move |_webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                record_navigation(&page_load_handle, &page_load_label, payload.url());
+            }
+        })
+        .on_document_title_changed(move |_webview, title| {
+            record_title(&title_handle, &title_label, &title);
+        })
+        .on_new_window(move |url, _features| {
+            route_new_window(&new_window_handle, &new_window_label, url)
         });
+    // Only a dashboard page on a paired origin gets the bridge: the script
+    // checks `location.origin` itself, so a redirect to another site loses it.
+    let builder = match app.try_state::<dockpanda_api::ApiServer>() {
+        Some(api) if dashboard => builder.initialization_script(state.dashboard_bridge_script(
+            "http://127.0.0.1:19340/v1",
+            &api.token(),
+            env!("DOCKPANDA_VERSION"),
+        )),
+        _ => builder,
+    };
     let builder = extensions::configure(builder, &root, profile.id)?;
     let webview = main
         .add_child(
             builder,
-            LogicalPosition::new(0.0, 58.0),
+            LogicalPosition::new(x, y + 58.0),
             LogicalSize::new(width, height),
         )
         .map_err(|e| e.to_string())?;
@@ -146,11 +183,12 @@ fn open_profile_window(
             let item = resize_app
                 .try_state::<PanelRegistry>()
                 .and_then(|registry| {
-                    registry
-                        .state
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.layout.get(&resize_label).cloned())
+                    registry.state.lock().ok().and_then(|s| {
+                        s.placed
+                            .contains(&resize_label)
+                            .then(|| s.layout.get(&resize_label).cloned())
+                            .flatten()
+                    })
                 });
             let (x, y, width, height) = item
                 .map(|item| (item.x, item.y, item.width, item.height))
@@ -164,9 +202,19 @@ fn open_profile_window(
             }
         }
     });
-    activate_webview(app, &label)?;
     if let Some(registry) = app.try_state::<PanelRegistry>() {
         if let Ok(mut state) = registry.state.lock() {
+            // A new placed panel opens above the ones already placed.
+            let z = if placed {
+                state
+                    .layout
+                    .values()
+                    .map(|item| item.z)
+                    .max()
+                    .map_or(0, |top| top.saturating_add(1))
+            } else {
+                0
+            };
             state.panels.insert(
                 label.clone(),
                 dockpanda_api::PanelDescriptor {
@@ -174,22 +222,34 @@ fn open_profile_window(
                     url: parsed.to_string(),
                     profile_id: profile.id,
                     profile: profile.name.clone(),
-                    visible: true,
+                    visible,
+                    title: String::new(),
                 },
             );
             state.layout.insert(
                 label.clone(),
                 dockpanda_api::PanelLayoutItem {
                     id: label.clone(),
-                    x: 0.0,
-                    y: 0.0,
+                    x,
+                    y,
                     width,
                     height,
-                    z: 0,
-                    visible: true,
+                    z,
+                    visible,
                 },
             );
+            if placed {
+                state.placed.insert(label.clone());
+            }
         }
+    }
+    if visible {
+        activate_webview(app, &label)?;
+    } else {
+        let hidden = app
+            .get_webview(&label)
+            .ok_or_else(|| "Page panel is unavailable".to_owned())?;
+        hidden.hide().map_err(|e| e.to_string())?;
     }
     let _ = app_handle.emit_to(
         "main",
@@ -211,7 +271,101 @@ struct PanelRegistry {
 struct PanelRegistryState {
     panels: std::collections::HashMap<String, dockpanda_api::PanelDescriptor>,
     layout: std::collections::HashMap<String, dockpanda_api::PanelLayoutItem>,
+    /// Panels a dashboard positioned itself (opened with geometry, or named in
+    /// a layout). Showing one never hides another panel.
+    placed: std::collections::HashSet<String>,
     revision: u64,
+}
+
+/// Records a committed navigation and tells `/v1/events` subscribers.
+fn record_navigation(app: &tauri::AppHandle, label: &str, url: &tauri::Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    let profile_id = {
+        let Ok(mut state) = registry.state.lock() else {
+            return;
+        };
+        let Some(panel) = state.panels.get_mut(label) else {
+            return;
+        };
+        panel.url = url.to_string();
+        panel.profile_id
+    };
+    if let Some(api) = app.try_state::<dockpanda_api::ApiServer>() {
+        api.emit_panel_navigated(label, profile_id, url.as_str());
+    }
+}
+
+/// Records a changed document title and tells `/v1/events` subscribers.
+fn record_title(app: &tauri::AppHandle, label: &str, title: &str) {
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    let profile_id = {
+        let Ok(mut state) = registry.state.lock() else {
+            return;
+        };
+        let Some(panel) = state.panels.get_mut(label) else {
+            return;
+        };
+        if panel.title == title {
+            return;
+        }
+        panel.title = title.to_owned();
+        panel.profile_id
+    };
+    if let Some(api) = app.try_state::<dockpanda_api::ApiServer>() {
+        api.emit_panel_title(label, profile_id, title);
+    }
+}
+
+/// `window.open` and `target=_blank` never leave DockPanda. With a client on
+/// `/v1/events` the request becomes a `panel.newWindow` event and the client
+/// decides; otherwise the page opens as a new panel in the same profile.
+fn route_new_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    url: tauri::Url,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    use tauri::webview::NewWindowResponse;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return NewWindowResponse::Deny;
+    }
+    let panel = {
+        let Some(registry) = app.try_state::<PanelRegistry>() else {
+            return NewWindowResponse::Deny;
+        };
+        let Ok(state) = registry.state.lock() else {
+            return NewWindowResponse::Deny;
+        };
+        let panel = state.panels.get(label).cloned();
+        drop(state);
+        panel
+    };
+    let Some(panel) = panel else {
+        return NewWindowResponse::Deny;
+    };
+    match app.try_state::<dockpanda_api::ApiServer>() {
+        Some(api) if api.has_event_subscribers() => {
+            api.emit_panel_new_window(label, panel.profile_id, url.as_str());
+        }
+        _ => {
+            // Opening a panel waits for the main thread, which is running
+            // this handler, so it happens on a worker thread.
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let opener = AppWindowOpener::new(app);
+                if let Err(error) = opener.run_on_ui(url.to_string(), panel.profile, None, false) {
+                    eprintln!("DockPanda could not open a new window: {error}");
+                }
+            });
+        }
+    }
+    NewWindowResponse::Deny
 }
 
 fn active_webview(
@@ -238,10 +392,11 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
         .map_err(|_| "Active panel lock poisoned".to_owned())?;
     if let Some(registry) = app.try_state::<PanelRegistry>() {
         if let Ok(mut state) = registry.state.lock() {
+            let hide_others = !state.placed.contains(label);
             let visible = state
                 .panels
                 .iter()
-                .filter(|(id, panel)| id.as_str() != label && panel.visible)
+                .filter(|(id, panel)| hide_others && id.as_str() != label && panel.visible)
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
             for id in visible {
@@ -449,7 +604,13 @@ async fn open_shortcut(
         .profiles
         .get(&shortcut.profile_id)
         .ok_or_else(|| dockpanda_core::DomainError::ProfileNotFound.to_string())?;
-    opener.open_shortcut(id, &shortcut.url, profile.id, &profile.name)
+    opener.open_shortcut(
+        id,
+        &shortcut.url,
+        profile.id,
+        &profile.name,
+        shortcut.dashboard,
+    )
 }
 
 /// Websites paired with the local API (CORS allowlist), for the shell's
@@ -519,6 +680,7 @@ impl AppWindowOpener {
         url: String,
         profile_name: String,
         shortcut: Option<(uuid::Uuid, uuid::Uuid)>,
+        dashboard: bool,
     ) -> Result<String, String> {
         let shortcuts = self.shortcuts.clone();
         self.dispatch(move |app| {
@@ -540,11 +702,18 @@ impl AppWindowOpener {
                         }
                         windows.remove(&shortcut_id);
                     }
-                    let label = open_profile_window(&app, &url, Some(&profile_name), None)?;
+                    let label = open_profile_window(
+                        &app,
+                        &url,
+                        Some(&profile_name),
+                        None,
+                        None,
+                        dashboard,
+                    )?;
                     windows.insert(shortcut_id, (label.clone(), url, shortcut_profile));
                     return Ok(label);
                 }
-                open_profile_window(&app, &url, Some(&profile_name), None)
+                open_profile_window(&app, &url, Some(&profile_name), None, None, dashboard)
             })()
         })
     }
@@ -557,7 +726,27 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         _profile_id: uuid::Uuid,
         profile_name: &str,
     ) -> Result<String, String> {
-        self.run_on_ui(url.to_owned(), profile_name.to_owned(), None)
+        self.run_on_ui(url.to_owned(), profile_name.to_owned(), None, false)
+    }
+
+    fn open_placed(
+        &self,
+        url: &str,
+        _profile_id: uuid::Uuid,
+        profile_name: &str,
+        placement: &dockpanda_api::PanelPlacement,
+    ) -> Result<String, String> {
+        let (url, profile_name, placement) = (url.to_owned(), profile_name.to_owned(), *placement);
+        self.dispatch(move |app| {
+            open_profile_window(
+                &app,
+                &url,
+                Some(&profile_name),
+                None,
+                Some(placement),
+                false,
+            )
+        })
     }
 
     fn open_shortcut(
@@ -566,11 +755,13 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         url: &str,
         profile_id: uuid::Uuid,
         profile_name: &str,
+        dashboard: bool,
     ) -> Result<String, String> {
         self.run_on_ui(
             url.to_owned(),
             profile_name.to_owned(),
             Some((shortcut_id, profile_id)),
+            dashboard,
         )
     }
 
@@ -599,6 +790,15 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     ) -> Result<dockpanda_api::PanelDescriptor, String> {
         let id = id.to_owned();
         self.dispatch(move |app| apply_panel_action(&app, &id, action))
+    }
+
+    fn panel_navigate(
+        &self,
+        id: &str,
+        url: &str,
+    ) -> Result<dockpanda_api::PanelDescriptor, String> {
+        let (id, url) = (id.to_owned(), url.to_owned());
+        self.dispatch(move |app| navigate_panel(&app, &id, &url))
     }
 
     fn set_fullscreen(&self, enabled: bool) -> Result<bool, String> {
@@ -715,8 +915,12 @@ fn apply_panel_layout(
         }
     };
 
+    // Overlapping panels are applied from the lowest z to the highest, so the
+    // topmost panel is the one shown last (and focused below).
+    let mut ordered = layout.items.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|item| item.z);
     let mut apply_error = None;
-    for item in &layout.items {
+    for item in ordered {
         let Some(webview) = app.get_webview(&item.id) else {
             apply_error = Some("Page panel is unavailable".to_owned());
             break;
@@ -782,19 +986,28 @@ fn apply_panel_layout(
             descriptor.visible = item.visible;
         }
         state.layout.insert(item.id.clone(), item.clone());
+        // A layout hands the arrangement to the dashboard.
+        state.placed.insert(item.id.clone());
     }
     state.revision = layout.revision;
+    let top = layout
+        .items
+        .iter()
+        .filter(|item| item.visible)
+        .max_by_key(|item| item.z)
+        .map(|item| item.id.clone());
     if !active.as_ref().is_some_and(|id| {
         layout
             .items
             .iter()
             .any(|item| item.id == *id && item.visible)
     }) {
-        *active = layout
-            .items
-            .iter()
-            .find(|item| item.visible)
-            .map(|item| item.id.clone());
+        *active = top.clone();
+    }
+    drop(state);
+    drop(active);
+    if let Some(webview) = top.and_then(|id| app.get_webview(&id)) {
+        let _ = webview.set_focus();
     }
     Ok(layout)
 }
@@ -858,6 +1071,25 @@ fn apply_panel_action(
             maximized_geometry = Some((width, height));
             descriptor.visible = true;
         }
+        dockpanda_api::PanelAction::Back => {
+            webview.eval("history.back()").map_err(|e| e.to_string())?;
+        }
+        dockpanda_api::PanelAction::Forward => {
+            webview
+                .eval("history.forward()")
+                .map_err(|e| e.to_string())?;
+        }
+        dockpanda_api::PanelAction::Reload => {
+            webview
+                .eval("location.reload()")
+                .map_err(|e| e.to_string())?;
+        }
+        dockpanda_api::PanelAction::Stop => {
+            webview.eval("window.stop()").map_err(|e| e.to_string())?;
+        }
+        dockpanda_api::PanelAction::Navigate => {
+            return Err("navigate is handled by panel_navigate".into());
+        }
         dockpanda_api::PanelAction::Close => {
             webview.close().map_err(|e| e.to_string())?;
             if let Ok(mut active) = app.state::<ActivePanel>().0.lock() {
@@ -876,6 +1108,7 @@ fn apply_panel_action(
     if action == dockpanda_api::PanelAction::Close {
         state.panels.remove(id);
         state.layout.remove(id);
+        state.placed.remove(id);
     } else {
         state.panels.insert(id.to_owned(), descriptor.clone());
         if let Some(item) = state.layout.get_mut(id) {
@@ -886,6 +1119,37 @@ fn apply_panel_action(
                 item.width = width;
                 item.height = height;
             }
+        }
+    }
+    Ok(descriptor)
+}
+
+/// Navigates a panel's webview to an http(s) URL the API already validated.
+fn navigate_panel(
+    app: &tauri::AppHandle,
+    id: &str,
+    url: &str,
+) -> Result<dockpanda_api::PanelDescriptor, String> {
+    let parsed = dockpanda_core::validate_web_url(url).map_err(|e| e.to_string())?;
+    let webview = app
+        .get_webview(id)
+        .ok_or_else(|| "panel_not_found".to_owned())?;
+    let registry = app.state::<PanelRegistry>();
+    let mut descriptor = registry
+        .state
+        .lock()
+        .map_err(|_| "Panel registry lock poisoned".to_owned())?
+        .panels
+        .get(id)
+        .cloned()
+        .ok_or_else(|| "panel_not_found".to_owned())?;
+    webview
+        .navigate(parsed.clone())
+        .map_err(|e| e.to_string())?;
+    descriptor.url = parsed.to_string();
+    if let Ok(mut state) = registry.state.lock() {
+        if let Some(panel) = state.panels.get_mut(id) {
+            panel.url = descriptor.url.clone();
         }
     }
     Ok(descriptor)

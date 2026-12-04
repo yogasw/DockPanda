@@ -32,8 +32,12 @@ paths:
         '401': { description: Missing or invalid bearer token }
   /events:
     get:
-      summary: Subscribe to authenticated window lifecycle events
-      description: Timestamps use Unix milliseconds. Reconnect with the last event ID to replay retained events.
+      summary: Subscribe to authenticated panel lifecycle and browsing events
+      description: >-
+        Timestamps use Unix milliseconds. Reconnect with the last event ID to replay retained events.
+        Event types: panel.changed, panel.closed, panel.navigated (payload url), panel.title (payload title)
+        and panel.newWindow (payload url and disposition "tab"). While at least one client is subscribed,
+        new-window requests from pages become panel.newWindow events; otherwise DockPanda opens a new panel.
       parameters:
         - in: header
           name: Last-Event-ID
@@ -85,6 +89,9 @@ paths:
         '200': { description: Shortcut records }
     post:
       summary: Persist a shortcut
+      description: >-
+        Set dashboard to true for a dashboard page. When it is opened on a paired origin, DockPanda defines
+        window.__DOCKPANDA__ ({endpoint, token, version}; frozen, not enumerable) in that page.
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:
@@ -128,14 +135,30 @@ paths:
     get:
       summary: List session panels
       responses:
-        '200': { description: Panel descriptors }
+        '200':
+          description: Panel descriptors
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Panel' }
         '422': { $ref: '#/components/responses/Unsupported' }
     post:
-      summary: Open a panel
+      summary: Open a panel, optionally at a place inside the launcher window
       requestBody:
-        $ref: '#/components/requestBodies/JsonInput'
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenPanelRequest' }
       responses:
-        '201': { description: Opened panel descriptor }
+        '201':
+          description: Opened panel descriptor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Panel' }
+        '400': { description: 'invalid_request, invalid_url, or invalid_geometry (x, y, width, height partial or out of range)' }
+        '401': { description: Missing or invalid bearer token }
+        '404': { description: Profile does not exist }
         '422': { $ref: '#/components/responses/Unsupported' }
   /panels/layout:
     get:
@@ -149,7 +172,7 @@ paths:
         '422': { $ref: '#/components/responses/Unsupported' }
     patch:
       summary: Apply an atomic, revisioned panel layout
-      description: Coordinates are logical pixels relative to the workspace content area. Visible rectangles must not overlap.
+      description: Coordinates are logical pixels relative to the workspace content area. Visible rectangles may overlap only when their z differ; items are applied from the lowest z to the highest and the highest is on top.
       requestBody:
         required: true
         content:
@@ -165,16 +188,24 @@ paths:
         '401': { description: Missing or invalid bearer token }
         '404': { description: A panel in the layout no longer exists }
         '409': { description: Stale layout revision }
-        '422': { $ref: '#/components/responses/Unsupported' }
+        '422': { description: 'layout_overlap_unsupported (overlapping visible items share a z) or unsupported_capability', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
   /panels/{id}/actions:
     parameters:
       - $ref: '#/components/parameters/Id'
     post:
-      summary: Focus, hide, show, maximize, or close a session panel
+      summary: Focus, hide, show, maximize, close, navigate or move through history in a session panel
       requestBody:
-        $ref: '#/components/requestBodies/JsonInput'
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PanelAction' }
       responses:
-        '200': { description: Panel descriptor after the action }
+        '200':
+          description: Panel descriptor after the action
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Panel' }
+        '400': { description: 'invalid_request (unknown action, or navigate without url) or invalid_url' }
         '404': { description: Panel not found }
         '422': { $ref: '#/components/responses/Unsupported' }
   /window/fullscreen:
@@ -219,6 +250,39 @@ components:
       properties:
         windowId: { type: string }
         profile: { type: string }
+    Panel:
+      type: object
+      required: [panelId, url, profileId, profile, visible, title]
+      properties:
+        panelId: { type: string }
+        url: { type: string }
+        profileId: { type: string, format: uuid }
+        profile: { type: string }
+        visible: { type: boolean }
+        title: { type: string, description: Document title; empty until the page reports one }
+    OpenPanelRequest:
+      type: object
+      required: [target]
+      properties:
+        target:
+          type: object
+          required: [type]
+          properties:
+            type: { enum: [web, native] }
+            url: { type: string, pattern: '^https?://' }
+        profile: { type: string }
+        slotId: { type: string }
+        x: { type: number, minimum: 0, description: 'Logical pixels inside the launcher window. Give x, y, width and height together.' }
+        y: { type: number, minimum: 0 }
+        width: { type: number, exclusiveMinimum: 0 }
+        height: { type: number, exclusiveMinimum: 0 }
+        visible: { type: boolean, default: true }
+    PanelAction:
+      type: object
+      required: [action]
+      properties:
+        action: { enum: [focus, hide, show, maximize, close, back, forward, reload, stop, navigate] }
+        url: { type: string, pattern: '^https?://', description: Required by navigate; ignored otherwise }
     PanelLayout:
       type: object
       required: [revision, items]

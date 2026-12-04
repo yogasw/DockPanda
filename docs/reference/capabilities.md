@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
 | `shortcuts` | `/v1/shortcuts` | Available |
 | `events` | `GET /v1/events` | Available |
 | `panels` | `/v1/panels`, panel actions | Available when the host manages panels |
-| `panelLayout` | `/v1/panels/layout` | Available when the host supports layout |
+| `panelLayout` | `/v1/panels/layout`, panel placement and overlap by `z` | Available when the host supports layout |
 | `fullscreen` | `PUT /v1/window/fullscreen` | Available when the host manages panels |
 | `apps`, `nativeWindows` | Native application panels | Not available yet |
 | `notifications`, `audio` | Per-panel notification and audio control | Not available yet |

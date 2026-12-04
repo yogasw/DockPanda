@@ -21,12 +21,7 @@ struct PanelEvent {
     timestamp: u64,
     profile_id: Uuid,
     panel_id: String,
-    payload: Opened,
-}
-
-#[derive(Clone, Serialize)]
-struct Opened {
-    action: &'static str,
+    payload: serde_json::Value,
 }
 
 pub struct EventBus {
@@ -43,7 +38,8 @@ impl EventBus {
     }
 
     pub fn opened(&self, panel_id: &str, profile_id: Uuid) {
-        self.emit(panel_id, profile_id, "panel.changed", "opened");
+        let payload = serde_json::json!({ "action": "opened" });
+        self.emit(panel_id, profile_id, "panel.changed", payload);
     }
 
     pub fn action(&self, panel_id: &str, profile_id: Uuid, action: PanelAction) {
@@ -53,11 +49,46 @@ impl EventBus {
             PanelAction::Show => ("panel.changed", "shown"),
             PanelAction::Maximize => ("panel.changed", "maximized"),
             PanelAction::Close => ("panel.closed", "closed"),
+            PanelAction::Back => ("panel.changed", "back"),
+            PanelAction::Forward => ("panel.changed", "forward"),
+            PanelAction::Reload => ("panel.changed", "reloaded"),
+            PanelAction::Stop => ("panel.changed", "stopped"),
+            PanelAction::Navigate => ("panel.changed", "navigating"),
         };
-        self.emit(panel_id, profile_id, kind, action);
+        self.emit(
+            panel_id,
+            profile_id,
+            kind,
+            serde_json::json!({ "action": action }),
+        );
     }
 
-    fn emit(&self, panel_id: &str, profile_id: Uuid, kind: &'static str, action: &'static str) {
+    pub fn navigated(&self, panel_id: &str, profile_id: Uuid, url: &str) {
+        let payload = serde_json::json!({ "url": url });
+        self.emit(panel_id, profile_id, "panel.navigated", payload);
+    }
+
+    pub fn title(&self, panel_id: &str, profile_id: Uuid, title: &str) {
+        let payload = serde_json::json!({ "title": title });
+        self.emit(panel_id, profile_id, "panel.title", payload);
+    }
+
+    pub fn new_window(&self, panel_id: &str, profile_id: Uuid, url: &str) {
+        let payload = serde_json::json!({ "url": url, "disposition": "tab" });
+        self.emit(panel_id, profile_id, "panel.newWindow", payload);
+    }
+
+    pub fn has_subscribers(&self) -> bool {
+        self.live.receiver_count() > 0
+    }
+
+    fn emit(
+        &self,
+        panel_id: &str,
+        profile_id: Uuid,
+        kind: &'static str,
+        payload: serde_json::Value,
+    ) {
         let Ok(mut recent) = self.recent.lock() else {
             return;
         };
@@ -70,7 +101,7 @@ impl EventBus {
                 .unwrap_or_default(),
             profile_id,
             panel_id: panel_id.to_owned(),
-            payload: Opened { action },
+            payload,
         };
         if recent.len() == RETAINED_EVENTS {
             recent.pop_front();
