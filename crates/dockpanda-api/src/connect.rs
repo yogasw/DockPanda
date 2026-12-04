@@ -153,7 +153,7 @@ impl ApiServer {
         let store = self.store.get().ok_or("the local API is not running")?;
         let data = lock_and_load(store).map_err(|e| e.to_string())?;
         let mut grants: Vec<GrantView> = data.grants.iter().map(Into::into).collect();
-        grants.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        grants.sort_by_key(|g| std::cmp::Reverse(g.created_at));
         Ok(grants)
     }
 
