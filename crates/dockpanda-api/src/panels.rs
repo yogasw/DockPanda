@@ -436,7 +436,10 @@ pub async fn set_fullscreen(
         }
     };
     match state.opener.set_fullscreen(settings.enabled) {
-        Ok(enabled) => Json(FullscreenSettings { enabled }).into_response(),
+        Ok(enabled) => {
+            state.events.fullscreen(enabled);
+            Json(FullscreenSettings { enabled }).into_response()
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "fullscreen_failed",

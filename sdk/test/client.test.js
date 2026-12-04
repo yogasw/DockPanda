@@ -139,6 +139,26 @@ test("delivers the browser events with their payloads", async () => {
   assert.equal(seen[1].payload.title, "Example");
 });
 
+test("delivers badge, notification, fullscreen and capability events", async () => {
+  const encoder = new TextEncoder();
+  const events = [
+    { id: "1", type: "panel.badge", timestamp: 1, profileId: "p", panelId: "a", payload: { count: 3 } },
+    { id: "2", type: "panel.notification", timestamp: 2, profileId: "p", panelId: "a", payload: { title: "New DM", body: "Hello" } },
+    { id: "3", type: "window.fullscreen", timestamp: 3, payload: { enabled: true } },
+    { id: "4", type: "capabilities.changed", timestamp: 4, payload: { reason: "extensions loaded" } },
+  ];
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(new ReadableStream({
+    start(controller) {
+      for (const event of events) controller.enqueue(encoder.encode(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+      controller.close();
+    },
+  }))});
+  const seen = [];
+  for await (const event of client.events.subscribe()) seen.push(event);
+  assert.deepEqual(seen, events);
+  assert.equal("panelId" in seen[2], false);
+});
+
 test("shortcuts can be created as dashboard shortcuts", async () => {
   const { client, requests } = recordingClient({ id: "s1", dashboard: true }, 201);
   await client.shortcuts.create({ name: "Office", url: "https://wick.example.com", dashboard: true });
