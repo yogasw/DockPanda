@@ -6,7 +6,7 @@ Keep the bearer token in a trusted local process. Get the token and endpoint fro
 
 ## Install
 
-The package is built in CI from `sdk/`. Install the packed tarball:
+The package is built in CI from `sdk/` and attached to every [GitHub Release](https://github.com/yogasw/DockPanda/releases) as `dockpanda-sdk-<version>.tgz` (no npm account needed: `npm install https://github.com/yogasw/DockPanda/releases/download/v0.3.0/dockpanda-sdk-0.3.0.tgz`). Or install a downloaded tarball:
 
 ```sh
 npm install ./dockpanda-sdk-0.1.0.tgz
