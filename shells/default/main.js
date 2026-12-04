@@ -1,0 +1,54 @@
+const form = document.querySelector("#address-form");
+const address = document.querySelector("#address");
+const profile = document.querySelector("#profile");
+const status = document.querySelector("#status");
+const apiDialog = document.querySelector("#api-dialog");
+const apiToken = document.querySelector("#api-token");
+const apiStatus = document.querySelector("#api-status");
+
+async function refreshApiInfo(command = "get_api_info") {
+  const info = await window.__TAURI__.core.invoke(command);
+  document.querySelector("#api-endpoint").value = info.endpoint;
+  apiToken.value = info.token;
+}
+
+function normalizeUrl(value) {
+  const candidate = /^(https?):\/\//i.test(value) ? value : `https://${value}`;
+  const parsed = new URL(candidate);
+  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Only HTTP and HTTPS URLs are supported.");
+  return parsed.href;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const url = normalizeUrl(address.value.trim());
+    status.textContent = "Opening…";
+    await window.__TAURI__.core.invoke("open_web_window", { url, profile: profile.value });
+    status.textContent = "Page opened in a new window.";
+  } catch (error) { status.textContent = String(error); address.focus(); }
+});
+
+for (const [id, action] of [["back", "back"], ["forward", "forward"], ["reload", "reload"]]) {
+  document.getElementById(id).addEventListener("click", () => { status.textContent = `Navigation ${action} is available in web windows.`; });
+}
+
+document.querySelector("#api-settings").addEventListener("click", async () => {
+  try { await refreshApiInfo(); apiDialog.showModal(); apiStatus.textContent = ""; }
+  catch (error) { status.textContent = `Local API is unavailable: ${error}`; }
+});
+document.querySelector("#copy-token").addEventListener("click", async () => {
+  await navigator.clipboard.writeText(apiToken.value);
+  apiStatus.textContent = "Token copied to clipboard.";
+});
+document.querySelector("#rotate-token").addEventListener("click", async () => {
+  try { await refreshApiInfo("rotate_api_token"); apiStatus.textContent = "Previous token revoked."; }
+  catch (error) { apiStatus.textContent = `Could not replace token: ${error}`; }
+});
+
+try {
+  const profiles = await window.__TAURI__.core.invoke("list_profiles");
+  for (const item of profiles) { const option = document.createElement("option"); option.value = item.name; option.textContent = item.name; profile.append(option); }
+} catch { profile.add(new Option("default", "default")); }
+
+// The toolbar is local. Remote web content never receives the Tauri command bridge.

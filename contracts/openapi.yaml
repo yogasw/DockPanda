@@ -1,0 +1,67 @@
+openapi: 3.1.0
+info:
+  title: DockPanda Local API
+  version: 1.0.0
+  description: Authenticated loopback API. Requests require Authorization: Bearer <local-token>.
+servers:
+  - url: http://127.0.0.1:19340/v1
+paths:
+  /windows:
+    post:
+      summary: Open an HTTP or HTTPS URL in a profile window
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenWindowRequest' }
+      responses:
+        '201':
+          description: Navigation started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenedWindow' }
+        '400': { description: Invalid URL or request }
+        '401': { description: Missing or invalid bearer token }
+        '404': { description: Profile does not exist }
+        '500': { description: Native window could not be created }
+  /profiles:
+    get:
+      summary: List local profiles
+      responses:
+        '200': { description: Profile list }
+    post:
+      summary: Create a local profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, minLength: 1, maxLength: 64 } } }
+      responses:
+        '201': { description: Profile created }
+        '400': { description: Invalid or duplicate profile name }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  schemas:
+    OpenWindowRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri, pattern: '^https?://' }
+        profile: { type: string, description: Profile display name; defaults to default }
+    OpenedWindow:
+      type: object
+      required: [windowId, profile]
+      properties:
+        windowId: { type: string }
+        profile: { type: string }
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
