@@ -2,10 +2,23 @@
 
 ## Unreleased
 
-- CI builds the platforms listed in `.github/build-targets`; releases include the Android APK; every secret is optional (bots and Pages skip with a notice).
+- Penambahan skrip inisialisasi Gradle khusus CI yang memprioritaskan cermin Maven Central milik Google berhasil mengatasi masalah galat HTTP 429 dari repositori utama. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- Perubahan mencakup peluncuran tiruan aplikasi halaman utama yang interaktif, penambahan keterampilan agen dan file llms.txt, serta instalasi SDK langsung dari tarball Rilis GitHub tanpa akun npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- Perubahan versi 0.3.0 meliputi penambahan fitur instal situs sebagai aplikasi, pembaru dalam aplikasi, APK pada rilis, berkas target pembuatan, serta rahasia opsional. ([#21](https://github.com/yogasw/DockPanda/pull/21))
+- Pembaruan ini menambahkan fitur pemeriksa pembaruan otomatis di aplikasi yang memverifikasi dan mengunduh penginstal terbaru dari rilis GitHub di berbagai platform. ([#19](https://github.com/yogasw/DockPanda/pull/19))
+- CI: build targets file, APK in releases, optional secrets ([#17](https://github.com/yogasw/DockPanda/pull/17))
+- Pembaruan ini menambahkan fitur instalasi situs sebagai aplikasi mandiri dengan dukungan manifes, ikon, profil khusus, serta pembaruan pada SDK dan dokumentasi. ([#15](https://github.com/yogasw/DockPanda/pull/15))
 
-- Local API: panel actions `back`, `forward`, `reload`, `stop` and `navigate` (with `url`), panels opened at a given place (`x`, `y`, `width`, `height`, `visible`), `title` on panel descriptors, overlapping visible panels when their `z` differ, and the `panel.navigated`, `panel.title` and `panel.newWindow` events.
-- New windows (`window.open`, `target="_blank"`) stay inside DockPanda: an event for a connected dashboard, otherwise a new panel.
-- Dashboard bridge: shortcuts with `dashboard: true` get `window.__DOCKPANDA__` on a paired origin; `DockPandaClient.fromWindow()` reads it.
-- SDK: `panels.open`, `panels.navigate`, `panels.back/forward/reload/stop`, typed browser events; the default `fetch` no longer breaks in browsers.
-- Linux release checksums list only the shipped .deb and .AppImage, not AppImage build tools.
+## v0.2.0 (2026-12-04)
+
+- chore: release 0.2.0 ([#12](https://github.com/yogasw/DockPanda/pull/12))
+- In-app browser API: tabs, navigation, new windows, dashboard bridge ([#10](https://github.com/yogasw/DockPanda/pull/10))
+
+[Bandingkan perubahan](https://github.com/yogasw/DockPanda/compare/v0.1.1...v0.2.0)
+
+
+## v0.1.1 (2026-12-04)
+
+- fix: checksum only shipped Linux packages (0.1.1) ([#6](https://github.com/yogasw/DockPanda/pull/6))
+- DockPanda launcher 0.1.0 ([#2](https://github.com/yogasw/DockPanda/pull/2))
+
