@@ -91,9 +91,7 @@ type NotificationPermission = "granted" | "denied" | "prompt";
 type NotificationDelivery = "os" | "dashboard" | "silent";
 ```
 
-::: warning Shortcut field names
-The HTTP API returns shortcuts with camelCase fields (`profileId`, `iconId`). The `Shortcut` TypeScript interface currently declares `profile_id` and `icon_id`. Read the camelCase names at runtime until the typings are aligned.
-:::
+Shortcuts use camelCase fields (`profileId`, `iconId`) in the HTTP API and in the TypeScript typings.
 
 ## Errors
 

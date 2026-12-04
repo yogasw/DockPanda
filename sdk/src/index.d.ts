@@ -4,7 +4,7 @@ export interface Profile { id: string; name: string }
 export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
 export interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string }
-export interface Shortcut { id: string; name: string; url: string; profile_id: string; fullscreen: boolean; icon_id: string | null }
+export interface Shortcut { id: string; name: string; url: string; profileId: string; fullscreen: boolean; iconId: string | null }
 export type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };

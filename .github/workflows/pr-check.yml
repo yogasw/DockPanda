@@ -266,8 +266,12 @@ jobs:
         run: |
           set -euo pipefail
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npx --yes "@tauri-apps/cli@$TAURI_CLI_VERSION" android init --ci
-          npx --yes "@tauri-apps/cli@$TAURI_CLI_VERSION" android build --ci --debug --apk --target aarch64
+          # Gradle calls back into the CLI through `npm run tauri`, so the
+          # CLI needs a local package.json here (created in CI only).
+          printf '{"private":true,"scripts":{"tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"%s"}}\n' "$TAURI_CLI_VERSION" > package.json
+          npm install --no-audit --no-fund
+          npm run tauri -- android init --ci
+          npm run tauri -- android build --ci --debug --apk --target aarch64
           find gen/android -name '*.apk' -print0 | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
           test -s "$RUNNER_TEMP/SHA256SUMS"
           mkdir -p "$RUNNER_TEMP/apk"
