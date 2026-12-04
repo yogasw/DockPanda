@@ -1,0 +1,43 @@
+name: Open release PR
+
+on:
+  push:
+    branches: [master]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpanda-release-promotion
+  cancel-in-progress: false
+
+jobs:
+  open-release-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open master to release
+        env:
+          GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN for release PR creation}"
+          version=$(cat VERSION)
+          develop_head=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)')
+          if [[ ! $develop_head =~ ^[0-9a-f]{40}$ ]]; then
+            echo "The master squash commit must preserve the Develop-Head trailer." >&2
+            exit 1
+          fi
+          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$(git rev-parse HEAD)"
+          existing=$(gh pr list --base release --head master --state open --json url --jq '.[0].url // empty')
+          if [[ -n $existing ]]; then
+            echo "$existing"
+            exit 0
+          fi
+          printf 'Publish the DockPanda v%s batch.\n\nDevelop-Head: %s\n' "$version" "$develop_head" > "$RUNNER_TEMP/release-body.md"
+          gh pr create --base release --head master --title "release: v$version" --body-file "$RUNNER_TEMP/release-body.md"

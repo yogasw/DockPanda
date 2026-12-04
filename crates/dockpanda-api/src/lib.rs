@@ -1,0 +1,1357 @@
+//! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
+
+mod events;
+mod panels;
+pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem};
+
+use axum::{
+    body::Bytes,
+    extract::{ConnectInfo, Path, Request, State},
+    http::{
+        header::{self, AUTHORIZATION},
+        HeaderMap, HeaderValue, Method, StatusCode,
+    },
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use dockpanda_core::{
+    validate_web_url, DomainError, OpenedWindow, PersistedState, Store, StoreError, WindowRequest,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex, RwLock},
+};
+use uuid::Uuid;
+
+pub trait WindowOpener: Send + Sync + 'static {
+    fn open(&self, url: &str, profile_id: Uuid, profile_name: &str) -> Result<String, String>;
+
+    fn open_shortcut(
+        &self,
+        _shortcut_id: Uuid,
+        url: &str,
+        profile_id: Uuid,
+        profile_name: &str,
+    ) -> Result<String, String> {
+        self.open(url, profile_id, profile_name)
+    }
+
+    fn supports_panel_management(&self) -> bool {
+        false
+    }
+    fn list_panels(&self) -> Result<Vec<PanelDescriptor>, String> {
+        Err("Panel management is unavailable".into())
+    }
+    fn panel_action(&self, _id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
+        Err("Panel management is unavailable".into())
+    }
+    fn supports_panel_layout(&self) -> bool {
+        false
+    }
+    fn get_layout(&self) -> Result<PanelLayout, String> {
+        Err("Panel layout is unavailable".into())
+    }
+    fn set_layout(&self, _layout: PanelLayout) -> Result<PanelLayout, String> {
+        Err("Panel layout is unavailable".into())
+    }
+    fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
+        Err("Fullscreen is unavailable".into())
+    }
+}
+
+#[derive(Clone)]
+struct ApiState {
+    token: Arc<RwLock<String>>,
+    store: Arc<Mutex<Store>>,
+    opener: Arc<dyn WindowOpener>,
+    events: Arc<events::EventBus>,
+}
+
+#[derive(Serialize)]
+struct ErrorEnvelope {
+    error: ErrorBody,
+}
+#[derive(Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ApiServer {
+    token: Arc<RwLock<String>>,
+}
+
+impl ApiServer {
+    pub fn new(token: String) -> Self {
+        Self {
+            token: Arc::new(RwLock::new(token)),
+        }
+    }
+
+    pub fn token(&self) -> String {
+        self.token
+            .read()
+            .map(|token| token.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn replace_token(&self, token: String) -> Result<(), String> {
+        *self
+            .token
+            .write()
+            .map_err(|_| "API token lock poisoned".to_owned())? = token;
+        Ok(())
+    }
+
+    /// Bind only to IPv4 loopback, so the API cannot be reached from the LAN.
+    pub async fn serve(
+        self,
+        port: u16,
+        store: Store,
+        opener: Arc<dyn WindowOpener>,
+    ) -> std::io::Result<()> {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        axum::serve(
+            listener,
+            self.router(store, opener)
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+    }
+
+    fn router(&self, store: Store, opener: Arc<dyn WindowOpener>) -> Router {
+        let state = ApiState {
+            token: self.token.clone(),
+            store: Arc::new(Mutex::new(store)),
+            opener,
+            events: Arc::new(events::EventBus::new()),
+        };
+        Router::new()
+            .route("/health", get(|| async { StatusCode::NO_CONTENT }))
+            .route("/v1/capabilities", get(get_capabilities))
+            .route("/v1/windows", post(open_window))
+            .route("/v1/events", get(subscribe_events))
+            .route(
+                "/v1/panels",
+                get(panels::list_panels).post(panels::open_panel),
+            )
+            .route(
+                "/v1/panels/layout",
+                get(panels::get_layout).patch(panels::set_layout),
+            )
+            .route("/v1/panels/{id}/actions", post(panels::panel_action))
+            .route(
+                "/v1/window/fullscreen",
+                axum::routing::put(panels::set_fullscreen),
+            )
+            .route("/v1/apps", get(panels::unsupported_operation))
+            .route("/v1/apps/{id}/windows", get(panels::unsupported_operation))
+            .route(
+                "/v1/panels/{id}/notification-permission",
+                get(panels::unsupported_operation).post(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/panels/{id}/notification-policy",
+                axum::routing::put(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/panels/{id}/audio",
+                axum::routing::put(panels::unsupported_operation),
+            )
+            .route(
+                "/v1/audio/cues/{id}/play",
+                post(panels::unsupported_operation),
+            )
+            .route("/v1/profiles", get(list_profiles).post(create_profile))
+            .route("/v1/shortcuts", get(list_shortcuts).post(create_shortcut))
+            .route(
+                "/v1/shortcuts/{id}",
+                axum::routing::patch(update_shortcut).delete(delete_shortcut),
+            )
+            .route("/v1/shortcuts/{id}/open", post(open_shortcut))
+            .route("/v1/origins", get(list_origins).put(set_origins))
+            .layer(middleware::from_fn_with_state(state.clone(), cors))
+            .with_state(state)
+    }
+}
+
+/// Browser pages may call the API only from a paired origin. Requests without
+/// an Origin header (native clients, the SDK under Node) are unaffected; every
+/// operation still needs the bearer token.
+async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Response {
+    let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    else {
+        return next.run(request).await;
+    };
+    let allowed = lock_and_load(&state.store).is_ok_and(|s| s.origin_allowed(&origin));
+    if !allowed {
+        return error(
+            StatusCode::FORBIDDEN,
+            "origin_not_allowed",
+            "Pair this website in DockPanda (Local API settings) before calling the API from it",
+        );
+    }
+    let private_network = request
+        .headers()
+        .contains_key("access-control-request-private-network");
+    let mut response = if request.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    let h = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&origin) {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    h.append(header::VARY, HeaderValue::from_static("Origin"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type, last-event-id"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_MAX_AGE,
+        HeaderValue::from_static("600"),
+    );
+    if private_network {
+        h.insert(
+            "access-control-allow-private-network",
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
+}
+
+#[derive(Serialize, Deserialize)]
+struct Origins {
+    origins: Vec<String>,
+}
+
+async fn list_origins(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    match lock_and_load(&state.store) {
+        Ok(data) => (
+            StatusCode::OK,
+            Json(Origins {
+                origins: data.allowed_origins,
+            }),
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+async fn set_origins(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let Ok(input) = serde_json::from_slice::<Origins>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Request body must contain an origins array",
+        );
+    };
+    let Ok(guard) = state.store.lock() else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "state_error",
+            "State lock poisoned",
+        );
+    };
+    let mut data = match guard.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let origins = match data.set_allowed_origins(&input.origins) {
+        Ok(list) => list.to_vec(),
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_origin", e.to_string()),
+    };
+    if let Err(e) = guard.save(&data) {
+        return store_error(e);
+    }
+    (StatusCode::OK, Json(Origins { origins })).into_response()
+}
+
+fn authorized(headers: &HeaderMap, expected: &RwLock<String>) -> bool {
+    let Ok(expected) = expected.read() else {
+        return false;
+    };
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|v| !expected.is_empty() && v == expected.as_str())
+}
+
+#[derive(Serialize)]
+struct Capability {
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+#[derive(Serialize)]
+struct Capabilities {
+    #[serde(rename = "apiVersion")]
+    api_version: u32,
+    features: std::collections::BTreeMap<&'static str, Capability>,
+}
+
+async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let mut features = std::collections::BTreeMap::new();
+    for name in ["profiles", "windows", "shortcuts", "events"] {
+        features.insert(
+            name,
+            Capability {
+                available: true,
+                reason: None,
+            },
+        );
+    }
+    for name in [
+        "apps",
+        "nativeWindows",
+        "notifications",
+        "audio",
+        "recipes",
+        "extensions",
+    ] {
+        features.insert(
+            name,
+            Capability {
+                available: false,
+                reason: Some("This backend capability is not implemented yet"),
+            },
+        );
+    }
+    let available = state.opener.supports_panel_management();
+    for name in ["panels", "fullscreen"] {
+        features.insert(
+            name,
+            Capability {
+                available,
+                reason: (!available).then_some("Panel management is unavailable on this backend"),
+            },
+        );
+    }
+    let layout_available = state.opener.supports_panel_layout();
+    features.insert(
+        "panelLayout",
+        Capability {
+            available: layout_available,
+            reason: (!layout_available).then_some("Panel layout is unavailable on this backend"),
+        },
+    );
+    (
+        StatusCode::OK,
+        Json(Capabilities {
+            api_version: 1,
+            features,
+        }),
+    )
+        .into_response()
+}
+
+async fn subscribe_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    let Some(expected) = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|_| authorized(&headers, &state.token))
+        .map(str::to_owned)
+    else {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    };
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok());
+    axum::response::Sse::new(state.events.subscribe(last_id, state.token, expected))
+        .keep_alive(axum::response::sse::KeepAlive::default())
+        .into_response()
+}
+
+async fn open_window(
+    State(state): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "loopback_only",
+            "API accepts loopback clients only",
+        );
+    }
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let req: WindowRequest = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must be a valid JSON window request",
+            )
+        }
+    };
+    let url = match validate_web_url(&req.url) {
+        Ok(url) => url,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+    };
+    let state_store = match lock_and_load(&state.store) {
+        Ok(s) => s,
+        Err(e) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                e.to_string(),
+            )
+        }
+    };
+    let profile = match state_store.resolve_profile(req.profile.as_deref()) {
+        Ok(p) => p.clone(),
+        Err(DomainError::ProfileNotFound) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                "profile_not_found",
+                "The requested profile does not exist",
+            )
+        }
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()),
+    };
+    match state.opener.open(url.as_str(), profile.id, &profile.name) {
+        Ok(window_id) => {
+            state.events.opened(&window_id, profile.id);
+            (
+                StatusCode::CREATED,
+                Json(OpenedWindow {
+                    window_id,
+                    profile: profile.name,
+                }),
+            )
+                .into_response()
+        }
+        Err(message) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "window_open_failed",
+            message,
+        ),
+    }
+}
+
+async fn list_profiles(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    match lock_and_load(&state.store) {
+        Ok(s) => (
+            StatusCode::OK,
+            Json(s.profiles.into_values().collect::<Vec<_>>()),
+        )
+            .into_response(),
+        Err(e) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "state_error",
+            e.to_string(),
+        ),
+    }
+}
+
+async fn create_profile(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let input: CreateProfile = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must contain a profile name",
+            )
+        }
+    };
+    let guard = match state.store.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match guard.load() {
+        Ok(s) => s,
+        Err(e) => return store_error(e),
+    };
+    let profile = match data.create_profile(&input.name) {
+        Ok(p) => p.clone(),
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_profile", e.to_string()),
+    };
+    if let Err(e) = guard.save(&data) {
+        return store_error(e);
+    }
+    (StatusCode::CREATED, Json(profile)).into_response()
+}
+
+async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    match lock_and_load(&state.store) {
+        Ok(data) => (
+            StatusCode::OK,
+            Json(data.shortcuts.into_values().collect::<Vec<_>>()),
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateShortcut {
+    name: String,
+    url: String,
+    profile: Option<String>,
+    #[serde(default)]
+    fullscreen: bool,
+    icon_id: Option<String>,
+}
+
+async fn create_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let input: CreateShortcut = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must include a name and URL",
+            )
+        }
+    };
+    if input.icon_id.as_ref().is_some_and(|icon| {
+        icon.trim().is_empty() || icon.len() > 256 || icon.chars().any(char::is_control)
+    }) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "iconId is invalid",
+        );
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let shortcut = match data.create_shortcut(&input.name, &input.url, input.profile.as_deref()) {
+        Ok(shortcut) => shortcut.id,
+        Err(DomainError::ProfileNotFound) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                "profile_not_found",
+                "The requested profile does not exist",
+            )
+        }
+        Err(DomainError::InvalidUrl) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+    };
+    let record = data.shortcuts.get_mut(&shortcut).expect("created shortcut");
+    record.fullscreen = input.fullscreen;
+    record.icon_id = input.icon_id;
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::CREATED,
+        Json(data.shortcuts.get(&shortcut).expect("created shortcut")),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct UpdateShortcut {
+    name: Option<String>,
+    url: Option<String>,
+    profile: Option<String>,
+    fullscreen: Option<bool>,
+    icon_id: Option<Option<String>>,
+}
+
+async fn update_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let changes: UpdateShortcut = match serde_json::from_slice(&body) {
+        Ok(changes) => changes,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must be a JSON shortcut update",
+            )
+        }
+    };
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let profile_id = match changes.profile.as_deref() {
+        Some(name) => match data.profile_by_name(name) {
+            Some(profile) => Some(profile.id),
+            None => {
+                return error(
+                    StatusCode::NOT_FOUND,
+                    "profile_not_found",
+                    "The requested profile does not exist",
+                )
+            }
+        },
+        None => None,
+    };
+    let Some(shortcut) = data.shortcuts.get_mut(&id) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    };
+    if let Some(name) = changes.name {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_shortcut",
+                "Shortcut name is invalid",
+            );
+        }
+        shortcut.name = name.to_owned();
+    }
+    if let Some(url) = changes.url {
+        shortcut.url = match validate_web_url(&url) {
+            Ok(url) => url.to_string(),
+            Err(_) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_url",
+                    "URL must use HTTP or HTTPS",
+                )
+            }
+        };
+    }
+    if let Some(profile_id) = profile_id {
+        shortcut.profile_id = profile_id;
+    }
+    if let Some(value) = changes.fullscreen {
+        shortcut.fullscreen = value;
+    }
+    match changes.icon_id {
+        Some(Some(icon)) => {
+            if icon.trim().is_empty() || icon.len() > 256 || icon.chars().any(char::is_control) {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_shortcut",
+                    "iconId is invalid",
+                );
+            }
+            shortcut.icon_id = Some(icon);
+        }
+        Some(None) => shortcut.icon_id = None,
+        None => {}
+    }
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::OK,
+        Json(data.shortcuts.get(&id).expect("shortcut exists")),
+    )
+        .into_response()
+}
+
+async fn delete_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    if data.shortcuts.remove(&id).is_none() {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    }
+    match store.save(&data) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+async fn open_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let overrides: OpenOptions = if body.is_empty() {
+        OpenOptions::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(options) => options,
+            Err(_) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Options must be valid JSON",
+                )
+            }
+        }
+    };
+    let data = match lock_and_load(&state.store) {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let Some(shortcut) = data.shortcuts.get(&id) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    };
+    let Some(profile) = data.profiles.get(&shortcut.profile_id) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "state_error",
+            "Shortcut references a missing profile",
+        );
+    };
+    let url = overrides.url.as_deref().unwrap_or(&shortcut.url);
+    let url = match validate_web_url(url) {
+        Ok(url) => url,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+    };
+    match state
+        .opener
+        .open_shortcut(id, url.as_str(), profile.id, &profile.name)
+    {
+        Ok(window_id) => {
+            state.events.opened(&window_id, profile.id);
+            (
+                StatusCode::OK,
+                Json(OpenedWindow {
+                    window_id,
+                    profile: profile.name.clone(),
+                }),
+            )
+                .into_response()
+        }
+        Err(message) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "window_open_failed",
+            message,
+        ),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct OpenOptions {
+    url: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct CreateProfile {
+    name: String,
+}
+fn lock_and_load(store: &Arc<Mutex<Store>>) -> Result<PersistedState, StoreError> {
+    store
+        .lock()
+        .map_err(|_| StoreError::Io(std::io::Error::other("state lock poisoned")))?
+        .load()
+}
+fn store_error(e: StoreError) -> Response {
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "state_error",
+        e.to_string(),
+    )
+}
+fn error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(ErrorEnvelope {
+            error: ErrorBody {
+                code,
+                message: message.into(),
+            },
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::{to_bytes, Body},
+        http::{header::CONTENT_TYPE, Request},
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    struct TestOpener;
+    impl WindowOpener for TestOpener {
+        fn supports_panel_management(&self) -> bool {
+            true
+        }
+
+        fn open(
+            &self,
+            _url: &str,
+            _profile_id: Uuid,
+            _profile_name: &str,
+        ) -> Result<String, String> {
+            Ok("win-test".into())
+        }
+
+        fn supports_panel_layout(&self) -> bool {
+            true
+        }
+
+        fn set_layout(&self, layout: PanelLayout) -> Result<PanelLayout, String> {
+            if layout.revision != 1 {
+                return Err("layout_revision_conflict".into());
+            }
+            Ok(layout)
+        }
+    }
+
+    async fn send_method(
+        method: &str,
+        path: &str,
+        auth: Option<&str>,
+        body: &'static str,
+    ) -> Response {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(CONTENT_TYPE, "application/json");
+        if let Some(value) = auth {
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        let mut request = builder.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        let result = router.oneshot(request).await.unwrap();
+        result
+    }
+
+    async fn send(path: &str, auth: Option<&str>, body: &'static str) -> Response {
+        send_method("POST", path, auth, body).await
+    }
+
+    async fn post_code(response: Response) -> (StatusCode, String) {
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        (
+            status,
+            json["error"]["code"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    }
+
+    async fn call(
+        router: &Router,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &'static str,
+    ) -> Response {
+        let mut builder = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            builder = builder.header(*k, *v);
+        }
+        let mut request = builder.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        router.clone().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn paired_origin_gets_cors_and_others_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+
+        let refused = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[
+                auth,
+                ("origin", "https://wick.example.com"),
+                ("content-type", "application/json"),
+            ],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(refused).await,
+            (StatusCode::FORBIDDEN, "origin_not_allowed".into())
+        );
+
+        let bad = call(
+            &router,
+            "PUT",
+            "/v1/origins",
+            &[auth],
+            r#"{"origins":["https://x.example.com/path"]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(bad).await,
+            (StatusCode::BAD_REQUEST, "invalid_origin".into())
+        );
+        let paired = call(
+            &router,
+            "PUT",
+            "/v1/origins",
+            &[auth],
+            r#"{"origins":["https://Wick.Example.com/"]}"#,
+        )
+        .await;
+        assert_eq!(paired.status(), StatusCode::OK);
+        let bytes = to_bytes(paired.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["origins"][0], "https://wick.example.com");
+
+        let preflight = call(
+            &router,
+            "OPTIONS",
+            "/v1/windows",
+            &[
+                ("origin", "https://wick.example.com"),
+                ("access-control-request-method", "POST"),
+                ("access-control-request-private-network", "true"),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        let h = preflight.headers();
+        assert_eq!(h["access-control-allow-origin"], "https://wick.example.com");
+        assert_eq!(h["access-control-allow-private-network"], "true");
+        assert!(h["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("authorization"));
+
+        let opened = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[
+                auth,
+                ("origin", "https://wick.example.com"),
+                ("content-type", "application/json"),
+            ],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(opened.status(), StatusCode::CREATED);
+        assert_eq!(
+            opened.headers()["access-control-allow-origin"],
+            "https://wick.example.com"
+        );
+
+        let no_token = call(
+            &router,
+            "POST",
+            "/v1/windows",
+            &[("origin", "https://wick.example.com")],
+            "{}",
+        )
+        .await;
+        assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
+        assert!(no_token
+            .headers()
+            .contains_key("access-control-allow-origin"));
+
+        let listed = call(&router, "GET", "/v1/origins", &[auth], "").await;
+        assert_eq!(listed.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn rejects_unauthorized_before_parsing_body() {
+        let response = send("/v1/windows", None, "not json").await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::UNAUTHORIZED, "unauthorized".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_stable_bad_request_for_malformed_json() {
+        let response = send("/v1/windows", Some("Bearer secret"), "not json").await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::BAD_REQUEST, "invalid_request".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_stable_profile_not_found() {
+        let response = send(
+            "/v1/windows",
+            Some("Bearer secret"),
+            r#"{"url":"https://example.com","profile":"missing"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::NOT_FOUND, "profile_not_found".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn creates_window_for_valid_request() {
+        let response = send(
+            "/v1/windows",
+            Some("Bearer secret"),
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["windowId"], "win-test");
+        assert_eq!(json["profile"], "default");
+    }
+
+    #[tokio::test]
+    async fn authenticated_stream_emits_successful_window_open() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+
+        let subscribe = |token: &str| {
+            Request::builder()
+                .uri("/v1/events")
+                .header(AUTHORIZATION, token)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let denied = router
+            .clone()
+            .oneshot(subscribe("Bearer invalid"))
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let response = router
+            .clone()
+            .oneshot(subscribe("Bearer secret"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let mut open = Request::builder()
+            .method("POST")
+            .uri("/v1/windows")
+            .header(AUTHORIZATION, "Bearer secret")
+            .body(Body::from(r#"{"url":"https://example.com"}"#))
+            .unwrap();
+        open.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+        assert_eq!(
+            router.oneshot(open).await.unwrap().status(),
+            StatusCode::CREATED
+        );
+
+        let mut stream = response.into_body().into_data_stream();
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let event = std::str::from_utf8(&bytes).unwrap();
+        assert!(event.contains("event: panel.changed"));
+        assert!(event.contains(r#""panelId":"win-test""#));
+    }
+
+    #[tokio::test]
+    async fn web_panels_return_a_versioned_descriptor() {
+        let response = send(
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"target":{"type":"web","url":"https://example.com"}}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["panelId"], "win-test");
+        assert_eq!(json["profile"], "default");
+        assert_eq!(json["visible"], true);
+    }
+
+    #[tokio::test]
+    async fn unsupported_native_targets_have_stable_error_codes() {
+        let response = send(
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"target":{"type":"native","appId":"com.example.notes"}}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".into()
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn layout_accepts_current_revision_and_returns_snapshot() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"win-test","x":0,"y":0,"width":640,"height":480,"z":0,"visible":true}]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["revision"], 1);
+        assert_eq!(json["items"][0]["id"], "win-test");
+    }
+
+    #[tokio::test]
+    async fn layout_rejects_stale_revision_with_conflict() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":2,"items":[]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::CONFLICT, "revision_conflict".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn layout_rejects_visible_overlap_as_unsupported() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":100,"height":100,"z":0,"visible":true},{"id":"b","x":50,"y":50,"width":100,"height":100,"z":1,"visible":true}]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "layout_overlap_unsupported".into()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn replacing_the_token_revokes_the_previous_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = ApiServer::new("first".into());
+        let router = server.router(
+            Store::new(dir.path().join("state.json")),
+            Arc::new(TestOpener),
+        );
+        let request = |token: &str| {
+            Request::builder()
+                .uri("/v1/capabilities")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request("first"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        server.replace_token("second".into()).unwrap();
+        assert_eq!(
+            router
+                .clone()
+                .oneshot(request("first"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router.oneshot(request("second")).await.unwrap().status(),
+            StatusCode::OK
+        );
+    }
+}
