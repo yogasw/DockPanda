@@ -175,3 +175,26 @@ test("sends the installed-app fields when creating and clearing them on update",
   assert.equal(sent[1].url, "http://127.0.0.1:19340/v1/shortcuts/abc");
   assert.deepEqual(sent[1].body, { icon: null, themeColor: null, standalone: false, showAddressBar: false, profile: "work" });
 });
+
+test("panels.open with nativeWindow posts the window id and only the given placement", async () => {
+  const { client, requests } = recordingClient({ panelId: "native-1", kind: "native" });
+  await client.panels.open({ nativeWindow: "4242", x: 10, y: 20, width: 640, height: 480 });
+  assert.equal(requests[0].url, "http://127.0.0.1:19340/v1/panels");
+  assert.deepEqual(requests[0].body, { nativeWindow: "4242", x: 10, y: 20, width: 640, height: 480 });
+  await client.panels.open({ nativeWindow: "7" });
+  assert.deepEqual(requests[1].body, { nativeWindow: "7" });
+});
+
+test("apps.list and windows.listNative read the running apps and their windows", async () => {
+  const { client, requests } = recordingClient([]);
+  await client.apps.list();
+  await client.windows.listNative("app 1");
+  assert.equal(requests[0].url, "http://127.0.0.1:19340/v1/apps");
+  assert.equal(requests[1].url, "http://127.0.0.1:19340/v1/apps/app%201/windows");
+});
+
+test("a native shortcut is created without a url", async () => {
+  const { client, requests } = recordingClient({});
+  await client.shortcuts.create({ name: "Editor", kind: "native", native: { exePath: "C:\\Tools\\editor.exe", windowTitle: "notes" } });
+  assert.deepEqual(requests[0].body, { name: "Editor", kind: "native", native: { exePath: "C:\\Tools\\editor.exe", windowTitle: "notes" } });
+});
