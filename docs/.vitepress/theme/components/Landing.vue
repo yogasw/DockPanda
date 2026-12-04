@@ -1,9 +1,67 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { withBase } from 'vitepress'
 
 const repo = 'https://github.com/yogasw/DockPanda'
 const tab = ref<'curl' | 'sdk'>('curl')
+
+// ---- live app mock: a small scripted loop (client only, off for reduced motion)
+const apps = [
+  { tag: 'wick', url: 'wick.example.com/chats', dock: 2 },
+  { tag: 'docs', url: 'docs.example.com/report', dock: 4 },
+  { tag: 'mail', url: 'mail.example.com/inbox', dock: 3 }
+]
+const events = [
+  { c: 'POST /v1/windows', b: '201', k: 'ok' },
+  { c: 'panel.navigated', b: 'docs', k: 'blue' },
+  { c: 'panel.title', b: '(3) Inbox', k: 'pink' },
+  { c: 'panel.newWindow', b: 'tab', k: 'amber' },
+  { c: 'PATCH /v1/panels/layout', b: '200', k: 'ok' }
+]
+const app = ref(0)
+const typed = ref(apps[0].url)
+const bubbles = ref(3)
+const bars = ref([40, 68, 52, 86, 60])
+const ev = ref(0)
+const badge = ref(true)
+const clicking = ref(false)
+let ticker: ReturnType<typeof setInterval> | undefined
+let typer: ReturnType<typeof setInterval> | undefined
+
+function typeUrl(url: string) {
+  clearInterval(typer)
+  let i = 0
+  typed.value = ''
+  typer = setInterval(() => {
+    typed.value = url.slice(0, ++i)
+    if (i >= url.length) clearInterval(typer)
+  }, 38)
+}
+onMounted(() => {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  let t = 0
+  bubbles.value = 0
+  ticker = setInterval(() => {
+    t++
+    const phase = t % 8
+    if (phase === 0) {
+      app.value = (app.value + 1) % apps.length
+      clicking.value = true
+      setTimeout(() => (clicking.value = false), 350)
+      typeUrl(apps[app.value].url)
+      if (apps[app.value].tag === 'mail') badge.value = false
+      if (app.value === 0) { bubbles.value = 0; badge.value = true }
+      ev.value = app.value === 1 ? 1 : app.value === 2 ? 2 : 0
+    } else if (phase === 1 && apps[app.value].tag === 'docs') {
+      bars.value = bars.value.map(() => 30 + Math.round(Math.random() * 62))
+    } else if (phase <= 4 && apps[app.value].tag !== 'docs') {
+      bubbles.value = Math.min(4, bubbles.value + 1)
+    } else if (phase === 5) {
+      ev.value = app.value === 2 ? 3 : 4
+    }
+  }, 1100)
+})
+onBeforeUnmount(() => { clearInterval(ticker); clearInterval(typer) })
 
 const steps = [
   {
@@ -110,36 +168,42 @@ const features = [
               <svg viewBox="0 0 24 24" class="m-ic"><path d="m14 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <svg viewBox="0 0 24 24" class="m-ic dim"><path d="m10 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <svg viewBox="0 0 24 24" class="m-ic"><path d="M19 12a7 7 0 1 1-2.1-5M19 5v4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span class="m-addr"><i class="m-lock"></i>wick.example.com/chats</span>
+              <span class="m-addr"><i class="m-lock"></i>{{ typed }}<i class="m-caret"></i></span>
               <span class="m-prof"><i></i>work</span>
             </div>
             <div class="m-body">
               <div class="m-dock">
-                <span class="d d1 on"><svg viewBox="0 0 64 64"><circle cx="14" cy="14" r="9" fill="currentColor"/><circle cx="50" cy="14" r="9" fill="currentColor"/><rect x="6" y="9" width="52" height="46" rx="23" fill="currentColor"/></svg></span>
-                <span class="d d2"><b></b></span>
-                <span class="d d3"><b></b><em></em></span>
-                <span class="d d4"><b></b></span>
+                <span class="d d1"><svg viewBox="0 0 64 64"><circle cx="14" cy="14" r="9" fill="currentColor"/><circle cx="50" cy="14" r="9" fill="currentColor"/><rect x="6" y="9" width="52" height="46" rx="23" fill="currentColor"/></svg></span>
+                <span class="d d2" :class="{ on: apps[app].dock === 2, tap: clicking && apps[app].dock === 2 }"><b></b></span>
+                <span class="d d3" :class="{ on: apps[app].dock === 3, tap: clicking && apps[app].dock === 3 }"><b></b><em v-if="badge"></em></span>
+                <span class="d d4" :class="{ on: apps[app].dock === 4, tap: clicking && apps[app].dock === 4 }"><b></b></span>
                 <span class="d d5">+</span>
               </div>
               <div class="m-work">
-                <div class="m-panel p1">
-                  <div class="p-head"><span class="p-tag">wick</span><span class="p-x"></span></div>
-                  <div class="bub b-l"></div>
-                  <div class="bub b-r"></div>
-                  <div class="bub b-l short"></div>
+                <div class="m-panel p1" :class="{ focus: apps[app].tag !== 'docs' }">
+                  <div class="p-head"><span class="p-tag" :class="{ pink: apps[app].tag === 'mail' }">{{ apps[app].tag === 'mail' ? 'mail' : 'wick' }}</span><span class="p-x"></span></div>
+                  <div class="bub b-l" :class="{ show: bubbles >= 1 }"></div>
+                  <div class="bub b-r" :class="{ show: bubbles >= 2 }"></div>
+                  <div class="bub b-l short" :class="{ show: bubbles >= 3 }"></div>
+                  <div class="bub b-r short2" :class="{ show: bubbles >= 4 }"></div>
+                  <div class="typing" :class="{ show: bubbles < 4 }"><i></i><i></i><i></i></div>
                   <div class="p-input"></div>
                 </div>
-                <div class="m-panel p2">
+                <div class="m-panel p2" :class="{ focus: apps[app].tag === 'docs' }">
                   <div class="p-head"><span class="p-tag alt">docs</span><span class="p-x"></span></div>
                   <div class="ln w80"></div>
                   <div class="ln w60"></div>
-                  <div class="bars"><i style="--h:40%"></i><i style="--h:68%"></i><i style="--h:52%"></i><i style="--h:86%"></i><i style="--h:60%"></i></div>
+                  <div class="bars"><i v-for="(h, i) in bars" :key="i" :style="{ height: h + '%' }"></i></div>
                 </div>
               </div>
             </div>
           </div>
-          <div class="toast t1"><span class="ok"></span><code>POST /v1/windows</code><b>201</b></div>
-          <div class="toast t2"><span class="ok blue"></span><code>panel.changed</code><b>opened</b></div>
+          <Transition name="pop" mode="out-in">
+            <div class="toast t1" :key="ev"><span class="ok" :class="events[ev].k"></span><code>{{ events[ev].c }}</code><b :class="events[ev].k">{{ events[ev].b }}</b></div>
+          </Transition>
+          <Transition name="pop" mode="out-in">
+            <div class="toast t2" :key="app"><span class="ok blue"></span><code>panel.focus</code><b class="blue">{{ apps[app].tag }}</b></div>
+          </Transition>
         </div>
       </div>
     </section>
@@ -418,7 +482,7 @@ h1 { margin-top: 20px; font-size: clamp(2.15rem, 7.4vw, 3.7rem); line-height: 1.
 .p-input::after { content: ''; position: absolute; left: .9em; top: 50%; width: 1px; height: 1.1em; background: var(--teal); transform: translateY(-50%); animation: blink 1.1s steps(1) infinite; }
 .ln { height: .9em; border-radius: 99px; background: var(--m-soft); } .w80 { width: 82%; } .w60 { width: 58%; }
 .bars { margin-top: auto; height: 9em; display: flex; align-items: flex-end; gap: .7em; }
-.bars i { flex: 1; height: var(--h); border-radius: .5em .5em .2em .2em; background: linear-gradient(180deg, #818cf8, #6366f1); transform-origin: bottom; animation: grow 1.2s cubic-bezier(.2,.8,.2,1) both; }
+.bars i { flex: 1; transition: height .9s cubic-bezier(.2,.8,.2,1); border-radius: .5em .5em .2em .2em; background: linear-gradient(180deg, #818cf8, #6366f1); transform-origin: bottom; animation: grow 1.2s cubic-bezier(.2,.8,.2,1) both; }
 .bars i:nth-child(2) { animation-delay: .08s; } .bars i:nth-child(3) { animation-delay: .16s; } .bars i:nth-child(4) { animation-delay: .24s; } .bars i:nth-child(5) { animation-delay: .32s; }
 .toast {
   position: absolute; display: flex; align-items: center; gap: .7em; padding: .7em 1.1em; border-radius: 12px;
@@ -430,7 +494,30 @@ h1 { margin-top: 20px; font-size: clamp(2.15rem, 7.4vw, 3.7rem); line-height: 1.
 .toast .ok.blue { background: #60a5fa; box-shadow: 0 0 0 4px rgba(96,165,250,.2); }
 .t1 { right: -2%; bottom: 0; animation: float 6s ease-in-out infinite; }
 .t2 { left: 6%; bottom: 14%; animation: float 7s ease-in-out -2s infinite; }
-.t2 b { color: #93c5fd; }
+
+
+/* live mock */
+.m-caret { width: 1px; height: 1.1em; margin-left: -.5em; background: var(--m-ink); animation: blink 1s steps(1) infinite; }
+.d { transition: transform .2s, background .3s; }
+.d.tap { transform: scale(.86); }
+.d.on::before { transition: top .3s; }
+.m-panel { transition: box-shadow .35s, border-color .35s, transform .35s; }
+.m-panel.focus { border-color: color-mix(in srgb, var(--teal) 55%, var(--m-line)); box-shadow: 0 0 0 .2em rgba(18,168,157,.15); }
+.p-tag.pink { background: rgba(236,72,153,.18); color: #be185d; } :global(.dark .p-tag.pink) { color: #f9a8d4; }
+.bub { opacity: 0; transform: translateY(.6em) scale(.96); transition: opacity .35s, transform .35s; }
+.bub.show { opacity: 1; transform: none; }
+.b-r.short2 { width: 44%; height: 1.8em; }
+.typing { display: flex; gap: .3em; padding: .55em .8em; width: max-content; border-radius: .9em .9em .9em .2em; background: var(--m-soft); opacity: 0; transition: opacity .3s; }
+.typing.show { opacity: 1; }
+.typing i { width: .45em; height: .45em; border-radius: 50%; background: var(--m-ink); opacity: .45; animation: bounce 1s ease-in-out infinite; }
+.typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+.toast .ok.pink { background: #f472b6; box-shadow: 0 0 0 4px rgba(244,114,182,.2); }
+.toast .ok.amber { background: #fbbf24; box-shadow: 0 0 0 4px rgba(251,191,36,.2); }
+.toast b.blue { color: #93c5fd; } .toast b.pink { color: #f9a8d4; } .toast b.amber { color: #fcd34d; }
+.pop-enter-active, .pop-leave-active { transition: opacity .3s, transform .3s; }
+.pop-enter-from { opacity: 0; transform: translateY(10px) scale(.96); }
+.pop-leave-to { opacity: 0; transform: translateY(-8px) scale(.98); }
+@keyframes bounce { 50% { transform: translateY(-.3em); opacity: .9; } }
 
 /* ---------- sections ---------- */
 .section { padding: 84px 0; }
