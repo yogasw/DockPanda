@@ -226,7 +226,7 @@ impl AppWindowOpener {
         let app = self.app.clone();
         let shortcuts = self.shortcuts.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        app.run_on_main_thread(move || {
+        self.app.run_on_main_thread(move || {
             let result = (|| {
                 let profile_id = shortcut.as_ref().map(|(_, profile_id)| *profile_id);
                 if let Some((shortcut_id, shortcut_profile)) = shortcut {

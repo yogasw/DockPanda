@@ -30,6 +30,10 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          shared-key: verify
+          cache-on-failure: true
       - name: Check Rust and SDK
         run: |
           python scripts/stage-version.py
@@ -41,7 +45,7 @@ jobs:
       - name: Package SDK
         run: |
           mkdir sdk-pkg
-          npm --prefix sdk pack --pack-destination "$PWD/sdk-pkg"
+          npm pack ./sdk --pack-destination "$PWD/sdk-pkg"
           (cd sdk-pkg && sha256sum ./*.tgz > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -65,6 +69,10 @@ jobs:
           package-manager-cache: false
       - name: Stage version metadata
         run: python scripts/stage-version.py
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          shared-key: windows
+          cache-on-failure: true
       - name: Build Windows installers
         working-directory: crates/dockpanda-host
         shell: bash
@@ -120,6 +128,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
       - name: Stage version metadata
         run: python3 scripts/stage-version.py
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}
+          cache-on-failure: true
       - name: Build platform packages
         working-directory: crates/dockpanda-host
         shell: bash
