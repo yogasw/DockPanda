@@ -66,5 +66,6 @@ The repository builds, tests and publishes releases with the default GitHub toke
 |---|---|---|
 | `DOCKPANDA_RELEASE_TOKEN` secret (contents + pull requests + administration) | The bot opens the `release: vX` PR to master and the master → release PR, updates the changelog PR, and turns GitHub Pages on | The workflows end with a notice; open those two PRs by hand (`scripts/release-batch.sh` builds the promotion branch) |
 | GitHub Pages set to *GitHub Actions* | The docs site is published | The docs are built and checked, not deployed |
-| `GEMINI_API_KEY` secret + `DOCKPANDA_GEMINI_MODEL` variable | One-sentence summaries in release notes | Release notes use the PR titles |
+| `GEMINI_API_KEY` secret | One-sentence summaries in release notes, using `gemini-flash-latest` (falls back to `gemini-flash-lite-latest`) | Release notes use the PR titles |
+| `DOCKPANDA_GEMINI_MODEL` variable | Pins another model, e.g. `gemini-3.8-flash`; the latest aliases stay as fallback | The latest Flash alias is used |
 | Android release keystore | A release-signed APK | The APK is debug-signed (installable, shows as a test build) |
