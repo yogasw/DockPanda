@@ -104,7 +104,8 @@ A shortcut object:
   "dashboard": false,
   "icon": null,
   "themeColor": null,
-  "standalone": false
+  "standalone": false,
+  "showAddressBar": false
 }
 ```
 
@@ -128,7 +129,8 @@ dp -X POST http://127.0.0.1:19340/v1/shortcuts \
 | `iconId` | string | Optional, up to 256 characters. |
 | `icon` | string | Site icon as a base64 `data:` URL: `png`, `svg`, `webp` or `ico`, at most 256 KB in total. Use [`/v1/apps/inspect`](#post-v1-apps-inspect) to get one. |
 | `themeColor` | string | `#rgb` or `#rrggbb`. |
-| `standalone` | boolean | Default `false`. Open as an installed app, without the address bar, where the launcher supports it. The built-in launcher does. A custom shell decides its own chrome. |
+| `standalone` | boolean | Default `false`. Marks an installed app. A custom shell decides its own chrome. |
+| `showAddressBar` | boolean | Default `false`. The built-in launcher shows the address bar for this app. Without it an app opens with its name, icon and profile in the header. |
 | `isolated` | boolean | Default `false`. Creates a profile named `app-<name>` (`app-<name>-2`, `-3` when taken) and uses it, so the app has its own cookies and sign-ins. Cannot be combined with `profile`. |
 | `dashboard` | boolean | Default `false`. When `true` and the page's origin is [paired](../guide/pair-a-website), the page gets the [dashboard bridge](../guide/build-a-browser#the-dashboard-bridge) (`window.__DOCKPANDA__`). |
 
@@ -136,7 +138,7 @@ Returns `201` with the shortcut. Errors: `400 invalid_request | invalid_url | in
 
 ### `PATCH /v1/shortcuts/{id}`
 
-Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`, `dashboard`, `icon`, `themeColor`, `standalone`, `isolated`. Set `"iconId": null`, `"icon": null` or `"themeColor": null` to clear a field. `"isolated": true` moves the shortcut to a new profile of its own. Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
+Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`, `dashboard`, `icon`, `themeColor`, `standalone`, `showAddressBar`, `isolated`. Set `"iconId": null`, `"icon": null` or `"themeColor": null` to clear a field. `"isolated": true` moves the shortcut to a new profile of its own, and `"profile": "<name>"` moves it to an existing profile (open the shortcut again to apply it to its panel). Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
 
 ### `DELETE /v1/shortcuts/{id}`
 

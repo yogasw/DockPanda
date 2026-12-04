@@ -1,6 +1,7 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
 mod deeplink;
+pub mod os_shortcut;
 mod store;
 pub mod update;
 
