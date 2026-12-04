@@ -8,6 +8,9 @@ In the built-in shell, open **Local API → Paired websites** to add or remove a
 
 ## What pairing allows
 
+A paired dashboard that DockPanda itself opens (a shortcut with `dashboard: true`) also receives the API endpoint and token automatically; see [the dashboard bridge](./build-a-browser#the-dashboard-bridge).
+
+
 - Requests that carry an `Origin` header are accepted only when that origin is paired. Any other origin gets `403 origin_not_allowed`.
 - Requests without an `Origin` header (native clients) are unaffected.
 - **The bearer token is still required for every operation.** Pairing does not replace authentication.
