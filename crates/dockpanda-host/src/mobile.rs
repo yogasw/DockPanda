@@ -178,8 +178,10 @@ fn app_version(window: tauri::Webview) -> Result<String, String> {
 
 /// OS shortcuts are a desktop feature.
 #[tauri::command]
-fn create_desktop_shortcut(window: tauri::Webview, _id: String) -> Result<String, String> {
+fn create_desktop_shortcut(window: tauri::Webview, id: String) -> Result<String, String> {
     ensure_trusted_shell(&window)?;
+    // Named `id` because Tauri maps argument names to the keys invoke() sends.
+    let _ = id;
     Err("Desktop shortcuts are not available on mobile".into())
 }
 
