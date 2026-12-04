@@ -287,33 +287,46 @@ fn rotate_api_token(
     })
 }
 
+/// The pairing request waiting for the user, if any (the shell asks on load).
 #[tauri::command]
-fn list_allowed_origins(
-    app: tauri::AppHandle,
+fn pending_connect(
+    api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
-) -> Result<Vec<String>, String> {
+) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
     ensure_trusted_shell(&window)?;
-    Ok(store(&app)?
-        .load()
-        .map_err(|e| e.to_string())?
-        .allowed_origins)
+    Ok(api.pending_connect())
+}
+
+/// Allow or Deny from the connect card.
+#[tauri::command]
+fn resolve_connect(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    request_id: String,
+    allow: bool,
+) -> Result<dockpanda_api::ConnectPrompt, String> {
+    ensure_trusted_shell(&window)?;
+    api.resolve_connect(&request_id, allow)
+}
+
+/// Connected apps, for the shell's Connected apps dialog.
+#[tauri::command]
+fn list_grants(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_api::GrantView>, String> {
+    ensure_trusted_shell(&window)?;
+    api.list_grants()
 }
 
 #[tauri::command]
-fn set_allowed_origins(
-    app: tauri::AppHandle,
+fn revoke_grant(
+    api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
-    origins: Vec<String>,
-) -> Result<Vec<String>, String> {
+    origin: String,
+) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
-    let store = store(&app)?;
-    let mut state = store.load().map_err(|e| e.to_string())?;
-    let list = state
-        .set_allowed_origins(&origins)
-        .map_err(|e| e.to_string())?
-        .to_vec();
-    store.save(&state).map_err(|e| e.to_string())?;
-    Ok(list)
+    api.revoke_grant(&origin)
 }
 
 /// Desktop-only controls answer harmlessly so the shared shell keeps working.
@@ -353,6 +366,12 @@ pub fn run() {
             store.load()?;
             let api = ApiServer::new(crate::load_or_create_token(&root)?);
             app.manage(api.clone());
+            // A pairing request asks the shell to show its Allow / Deny card.
+            use tauri::Emitter;
+            let notify_handle = app.handle().clone();
+            api.set_connect_notifier(move |prompt| {
+                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
+            });
             let opener = std::sync::Arc::new(MobileOpener {
                 app: app.handle().clone(),
             });
@@ -389,8 +408,10 @@ pub fn run() {
             open_shortcut,
             get_api_info,
             rotate_api_token,
-            list_allowed_origins,
-            set_allowed_origins
+            pending_connect,
+            resolve_connect,
+            list_grants,
+            revoke_grant
         ])
         .run(tauri::generate_context!())
         .expect("DockPanda failed to start");

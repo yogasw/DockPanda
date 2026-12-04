@@ -10,7 +10,7 @@ Open the profile picker and create a profile such as `work` or `personal`. Open 
 
 ## 3. Save a shortcut
 
-Use **Add server** on the start page (or **Save as shortcut** after opening a site). The dialog has a **wick** preset: it fills in a name and a `https://wick.example.com` placeholder, and pairs the server's origin when you save, so its page can use the Local API (see [Use with wick](./wick)). The name is pre-filled and editable; the icon and fullscreen preference are optional. The shortcut stays in the dock and survives a restart. See [Shortcuts & dock](./shortcuts).
+Use **Add server** on the start page (or **Save as shortcut** after opening a site). The dialog has a **wick** preset: it fills in a name and a `https://wick.example.com` placeholder, and the page asks your permission the first time it uses DockPanda (see [Use with wick](./wick)). The name is pre-filled and editable; the icon and fullscreen preference are optional. The shortcut stays in the dock and survives a restart. See [Shortcuts & dock](./shortcuts).
 
 ## 4. Go fullscreen
 

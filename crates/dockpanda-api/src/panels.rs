@@ -272,7 +272,7 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
 }
 
 pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -293,7 +293,7 @@ pub async fn set_layout(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -449,14 +449,14 @@ pub async fn set_fullscreen(
 }
 
 pub async fn unsupported_operation(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     unsupported("This backend capability is unavailable")
 }
 
 fn panel_management_rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, &state.token) {
+    if !authorized(headers, state) {
         return Some(unauthorized());
     }
     (!state.opener.supports_panel_management())

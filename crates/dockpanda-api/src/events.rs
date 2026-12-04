@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
-    sync::{Mutex, RwLock},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::broadcast;
@@ -179,12 +179,20 @@ impl EventBus {
         let _ = self.live.send(event);
     }
 
-    pub fn subscribe(
+    /// A pairing request is waiting for the user (`connect.requested`).
+    pub fn connect_requested(&self, request_id: &str, origin: &str, name: &str) {
+        let payload =
+            serde_json::json!({ "requestId": request_id, "origin": origin, "name": name });
+        self.emit("", Uuid::nil(), "connect.requested", payload);
+    }
+
+    /// `still_valid` is asked before every event; the stream ends when it
+    /// returns false (its token was replaced or its grant revoked).
+    pub fn subscribe<F: Fn() -> bool + Send + 'static>(
         &self,
         last_id: Option<Uuid>,
-        token: std::sync::Arc<RwLock<String>>,
-        expected: String,
-    ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<> {
+        still_valid: F,
+    ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<F> {
         let recent = self.recent.lock().ok();
         let mut backlog = VecDeque::new();
         if let (Some(last_id), Some(recent)) = (last_id, recent.as_ref()) {
@@ -196,17 +204,13 @@ impl EventBus {
         drop(recent);
 
         futures_util::stream::unfold(
-            (backlog, receiver, token, expected),
-            |(mut backlog, mut receiver, token, expected)| async move {
+            (backlog, receiver, still_valid),
+            |(mut backlog, mut receiver, still_valid)| async move {
                 let event = match backlog.pop_front() {
                     Some(event) => event,
                     None => receiver.recv().await.ok()?,
                 };
-                if !token
-                    .read()
-                    .ok()
-                    .is_some_and(|current| *current == expected)
-                {
+                if !still_valid() {
                     return None;
                 }
                 let event = Event::default()
@@ -214,7 +218,7 @@ impl EventBus {
                     .event(event.kind)
                     .json_data(event)
                     .ok()?;
-                Some((Ok(event), (backlog, receiver, token, expected)))
+                Some((Ok(event), (backlog, receiver, still_valid)))
             },
         )
     }

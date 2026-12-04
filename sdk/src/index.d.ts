@@ -112,6 +112,42 @@ export type DockPandaEvent =
   | CapabilitiesChangedEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
+/** A site or app the user allowed to use the API. The token itself is never listed. */
+export interface Grant {
+  origin: string;
+  name: string;
+  /** True for a local script (no browser origin). */
+  local: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  /** False for a website migrated from the old pairing list: it asks again on its next connect(). */
+  hasToken: boolean;
+}
+/** `error.code` values `DockPanda.connect` rejects with. */
+export type ConnectErrorCode = "denied" | "timeout" | "busy" | "unavailable" | "aborted";
+export interface ConnectOptions {
+  /** Shown to the user on the Allow / Deny card. 1 to 64 characters. */
+  name: string;
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** Where to look for `__DOCKPANDA__` and `localStorage`. Defaults to `globalThis`. */
+  scope?: object;
+  /** Keeps the grant token (key `dockpanda.grant`). Defaults to `localStorage`; pass one in Node to survive restarts. */
+  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
+  /** How long to wait for the user's answer. Default 180000. */
+  timeoutMs?: number;
+  /** Pause between polls when the server answers `pending`. Default 250. */
+  pollDelayMs?: number;
+  signal?: AbortSignal;
+}
+export declare class DockPanda {
+  /**
+   * Returns a ready client. Uses `window.__DOCKPANDA__` when DockPanda injected it, else a saved
+   * grant token (verified, and forgotten when revoked), else asks the user and waits for the answer.
+   * Rejects with an error whose `code` is a {@link ConnectErrorCode}.
+   */
+  static connect(options: ConnectOptions): Promise<DockPandaClient>;
+}
 export declare class DockPandaClient {
   /** Builds a client from the bridge on a dashboard page; throws when `scope.__DOCKPANDA__` is missing. */
   static fromWindow(scope?: { __DOCKPANDA__?: DockPandaBridge }, options?: { fetch?: typeof fetch }): DockPandaClient;
@@ -129,8 +165,8 @@ export declare class DockPandaClient {
     remove(id: string): Promise<void>;
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
   };
-  /** Websites allowed to call the API from a browser page (CORS). */
-  origins: { list(): Promise<{ origins: string[] }>; set(origins: string[]): Promise<{ origins: string[] }> };
+  /** Connected apps. Needs the master token; a connected app cannot manage grants. */
+  grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {
     list(): Promise<NativeApp[]>;
     /** Reads a site's Web App Manifest, title and icon (fetched by DockPanda, not the page). Rejects with `invalid_url` or `fetch_failed`. */

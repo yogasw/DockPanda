@@ -7,15 +7,15 @@ DockPanda window (fullscreen, profile "wick")
 ├─ wick UI                      https://wick.example.com
 └─ panels opened by wick  ──▶  chats, tickets, links
         ▲
-        └── POST http://127.0.0.1:19340/v1/panels   (token + paired origin)
+        └── POST http://127.0.0.1:19340/v1/panels   (its own key, granted by you)
 ```
 
 ## Two ways to connect
 
 | Path | Setup | Use it when |
 |---|---|---|
-| [Deep link](./deep-links) `dockpanda://open?url=…` | None. No token, no pairing. | wick only needs to open a link or chat in DockPanda. **Start here.** |
-| Local API + token (below) | Token and a paired origin | wick needs panels, layout, shortcuts or events. |
+| [Deep link](./deep-links) `dockpanda://open?url=…` | None. No key, no card. | wick only needs to open a link or chat in DockPanda. **Start here.** |
+| Local API with [`DockPanda.connect()`](../reference/sdk#dockpanda-connect-options) | One **Allow** click | wick needs panels, layout, shortcuts or events. |
 
 Deep links are registered by the installers on Windows, macOS and Linux, and as an intent on Android. Everything below is the full path.
 
@@ -24,78 +24,71 @@ Deep links are registered by the installers on Windows, macOS and Linux, and as 
 Create a dedicated profile so wick's cookies stay separate, then save the shortcut with fullscreen on:
 
 ```js
-await client.profiles.create("wick");
-const wick = await client.shortcuts.create({
+await dockpanda.profiles.create("wick");
+const wick = await dockpanda.shortcuts.create({
   name: "wick",
   url: "https://wick.example.com",
   profile: "wick",
   fullscreen: true
 });
-await client.shortcuts.open(wick.id);
+await dockpanda.shortcuts.open(wick.id);
 ```
 
-Or do the same from the shell: choose **Add server**, tap the **wick** preset, enter the URL, pick the `wick` profile, and tick **Fullscreen**. The preset also pairs the origin when you save (step 2), and you can unpair it later under **Local API → Paired websites**.
+Or do the same from the shell: choose **Add server**, tap the **wick** preset, enter the URL, pick the `wick` profile, and tick **Fullscreen**.
 
-## 2. Pair the wick origin <Badge type="tip" text="new" />
+## 2. Let wick connect <Badge type="tip" text="new" />
 
-Skip this step if you used the **wick** preset in the shell, because it pairs for you.
+The first time wick's page asks to use DockPanda, DockPanda shows a card: **wick wants to connect**, with the origin `https://wick.example.com`, and **Allow** or **Deny**. Click **Allow** once. wick keeps its own key in its page storage and uses it from then on. There is nothing to copy.
 
-A web page may call the loopback API only if its origin is paired. Pair your wick URL once:
+In wick's page, one call does it:
 
-```sh
-curl -X PUT http://127.0.0.1:19340/v1/origins \
-  -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"origins":["https://wick.example.com"]}'
+```js
+import { DockPanda } from "https://cdn.jsdelivr.net/gh/yogasw/DockPanda@v0.3.0/sdk/src/index.js";
+
+const dockpanda = await DockPanda.connect({ name: "wick" });
 ```
 
-See [Pair a website](./pair-a-website) for the full flow, including CORS and Private Network Access.
+If wick runs inside DockPanda as a [dashboard](./build-a-browser#the-dashboard-bridge) shortcut and its origin is already connected, the call returns at once with no card. See [Connect a site or app](./connect-a-site) for the full flow and the rules (one card at a time, a denial lasts 24 hours).
 
 ## 3. Open chats as panels
 
-With the origin paired and the token configured, wick opens a chat or link as a panel:
+With wick connected, it opens a chat or link as a panel:
 
 ```js
-await fetch("http://127.0.0.1:19340/v1/panels", {
-  method: "POST",
-  headers: {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json"
-  },
-  body: JSON.stringify({
-    target: { type: "web", url: "https://wick.example.com/chats/abc123" },
-    profile: "wick"
-  })
+await dockpanda.panels.open({
+  url: "https://wick.example.com/chats/abc123",
+  profile: "wick"
 });
 ```
 
-Use `GET /v1/panels/layout` and `PATCH /v1/panels/layout` to arrange them side by side, and subscribe to [events](../reference/events) to learn when a panel is closed.
+Use `panels.getLayout()` and `panels.setLayout()` to arrange them side by side, and subscribe to [events](../reference/events) to learn when a panel is closed.
 
 ## Open wick links without the API <Badge type="tip" text="new" />
 
-When you only need "open this in DockPanda", wick can use a [deep link](./deep-links) instead of the API. It needs no token and no paired origin, and the OS starts DockPanda if it is closed:
+When you only need "open this in DockPanda", wick can use a [deep link](./deep-links) instead of the API. It needs no key and no card, and the OS starts DockPanda if it is closed:
 
 ```js
 const link = `dockpanda://open?url=${encodeURIComponent(chatUrl)}&profile=wick`;
 window.location.href = link;
 ```
 
-Use the API (above) when wick needs panels, layout or events. On a phone, DockPanda runs in single-page mode and opens the link by navigating its only webview. See [Android and iOS](./mobile).
+Use the SDK (above) when wick needs panels, layout or events. On a phone, DockPanda runs in single-page mode and opens the link by navigating its only webview. See [Android and iOS](./mobile).
 
-## Token handling
+## Keys and revoking
 
-The bearer token authorizes everything the API can do. Treat it like a password.
+wick's key is stored only in wick's own page storage and works only from `https://wick.example.com`.
 
-- Get it from **Settings → Local API** in DockPanda. **Rotate** it there to revoke every client at once; open event streams end when the token changes.
-- Keep it in a trusted local process, such as an environment variable or your OS keychain. Do not commit it, log it, or put it in a query string.
-- The page you open in a panel never receives the token or a shell bridge. wick must be given the token by you (for example in its local settings); a loopback address on a remote server points to that server itself, so only a browser running **on your machine** can reach DockPanda.
-- Prefer pairing the exact origin you use. Pairing is per origin, not per domain: `https://wick.example.com` does not cover `https://other.example.com`.
+- Open **Connected apps** in DockPanda to see when wick last used its key. **Disconnect** stops it at once; wick can ask again and you decide again.
+- The page you open in a panel never receives a key or a shell bridge. A loopback address on a remote server points to that server itself, so only a browser running **on your machine** can reach DockPanda.
+- Connecting is per origin, not per domain: `https://wick.example.com` does not cover `https://other.example.com`.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `403 origin_not_allowed` | The page's origin is not paired. `PUT /v1/origins`. |
-| `401 unauthorized` | Missing or rotated token. Copy the current one from Local API settings. |
-| Browser blocks the request before it is sent | Private Network Access preflight failed. Update to a DockPanda build that supports origin pairing. |
+| `connect()` rejects with `denied` | You clicked Deny, or denied this site in the last 24 hours. Restarting DockPanda clears the wait. |
+| `connect()` rejects with `busy` | Another app has a card open. Answer it, then retry. |
+| `connect()` rejects with `unavailable` | DockPanda is not running on this machine. |
+| `403 origin_not_allowed` | The page's origin is not connected. Call `DockPanda.connect()` from that page. |
+| `401 unauthorized` | The key was disconnected or used from another origin. `connect()` forgets it and asks again. |
 | `404 profile_not_found` | The profile name does not exist. Create it first. |

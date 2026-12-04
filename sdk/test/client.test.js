@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DockPandaClient } from "../src/index.js";
+import { DockPanda, DockPandaClient } from "../src/index.js";
 
 test("sends bearer token and JSON to the open endpoint", async () => {
   let request;
@@ -40,16 +40,18 @@ test("reads events across chunk boundaries and supplies the last event ID", asyn
   assert.deepEqual(events, [{ id: "three" }]);
 });
 
-test("replaces paired origins with PUT /origins", async () => {
-  let request;
+test("lists and revokes grants with the master token", async () => {
+  const requests = [];
   const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
-    request = { url, init };
-    return new Response(JSON.stringify({ origins: ["https://wick.example.com"] }), { status: 200 });
+    requests.push({ url, method: init.method ?? "GET" });
+    return init.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ grants: [] }), { status: 200 });
   }});
-  assert.deepEqual(await client.origins.set(["https://wick.example.com/"]), { origins: ["https://wick.example.com"] });
-  assert.equal(request.url, "http://127.0.0.1:19340/v1/origins");
-  assert.equal(request.init.method, "PUT");
-  assert.deepEqual(JSON.parse(request.init.body), { origins: ["https://wick.example.com/"] });
+  assert.deepEqual(await client.grants.list(), { grants: [] });
+  assert.equal(await client.grants.revoke("https://app.example.com"), undefined);
+  assert.deepEqual(requests, [
+    { url: "http://127.0.0.1:19340/v1/grants", method: "GET" },
+    { url: "http://127.0.0.1:19340/v1/grants?origin=https%3A%2F%2Fapp.example.com", method: "DELETE" },
+  ]);
 });
 
 function recordingClient(response = { panelId: "p1" }, status = 200) {
@@ -194,4 +196,120 @@ test("sends the installed-app fields when creating and clearing them on update",
   assert.deepEqual(sent[0].body, { name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, showAddressBar: true, isolated: true });
   assert.equal(sent[1].url, "http://127.0.0.1:19340/v1/shortcuts/abc");
   assert.deepEqual(sent[1].body, { icon: null, themeColor: null, standalone: false, showAddressBar: false, profile: "work" });
+});
+
+/* ---------- DockPanda.connect ---------- */
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const memoryStorage = (initial) => {
+  const data = new Map(Object.entries(initial ?? {}));
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+};
+/** A fake DockPanda: `routes` maps "METHOD /path" to a response or a function. */
+function fakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const path = url.replace("http://127.0.0.1:19340/v1", "");
+    const key = `${init.method ?? "GET"} ${path}`;
+    calls.push({ key, init, body: init.body ? JSON.parse(init.body) : undefined });
+    const route = routes[key];
+    if (!route) throw new Error(`unexpected request ${key}`);
+    return typeof route === "function" ? route(calls.filter((c) => c.key === key).length) : route.clone();
+  };
+  return { fetch, calls };
+}
+const browserScope = (extra = {}) => ({ location: { origin: "https://app.example.com" }, ...extra });
+const fast = { pollDelayMs: 0, timeoutMs: 2000 };
+
+test("connect uses the bridge DockPanda injected and makes no request", async () => {
+  const { fetch, calls } = fakeFetch({});
+  const scope = { __DOCKPANDA__: { endpoint: "http://127.0.0.1:19340/v1", token: "bridge-token" } };
+  const client = await DockPanda.connect({ name: "Acme", fetch, scope });
+  assert.equal(client.token, "bridge-token");
+  assert.equal(calls.length, 0);
+});
+
+test("connect reuses a saved grant after verifying it with GET /capabilities", async () => {
+  const { fetch, calls } = fakeFetch({ "GET /capabilities": json({ apiVersion: 1, features: {} }) });
+  const storage = memoryStorage({ "dockpanda.grant": JSON.stringify({ token: "saved" }) });
+  const client = await DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(client.token, "saved");
+  assert.deepEqual(calls.map((c) => c.key), ["GET /capabilities"]);
+  assert.equal(calls[0].init.headers.Authorization, "Bearer saved");
+});
+
+test("connect asks, polls through pending, saves the token and returns a ready client", async () => {
+  const { fetch, calls } = fakeFetch({
+    "POST /connect": json({ requestId: "r1" }, 202),
+    "GET /connect/r1": (n) => (n < 3 ? json({ status: "pending" }) : json({ status: "allowed", token: "fresh" })),
+  });
+  const storage = memoryStorage();
+  const client = await DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(client.token, "fresh");
+  assert.equal(JSON.parse(storage.data.get("dockpanda.grant")).token, "fresh");
+  assert.deepEqual(calls.map((c) => c.key), ["POST /connect", "GET /connect/r1", "GET /connect/r1", "GET /connect/r1"]);
+  assert.deepEqual(calls[0].body, { name: "Acme" }, "a browser page is identified by its Origin, not by the body");
+  assert.equal(calls[0].init.headers.Authorization, undefined, "asking needs no token");
+});
+
+test("connect from a script without an origin says it is local", async () => {
+  const { fetch, calls } = fakeFetch({
+    "POST /connect": json({ requestId: "r1" }, 202),
+    "GET /connect/r1": json({ status: "allowed", token: "fresh" }),
+  });
+  await DockPanda.connect({ name: "Backup", fetch, scope: {}, ...fast });
+  assert.deepEqual(calls[0].body, { name: "Backup", kind: "local" });
+});
+
+test("connect forgets a revoked grant and asks again", async () => {
+  const { fetch, calls } = fakeFetch({
+    "GET /capabilities": json({ error: { code: "unauthorized", message: "no" } }, 401),
+    "POST /connect": json({ requestId: "r2" }, 202),
+    "GET /connect/r2": json({ status: "allowed", token: "second" }),
+  });
+  const storage = memoryStorage({ "dockpanda.grant": JSON.stringify({ token: "revoked" }) });
+  const client = await DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(client.token, "second");
+  assert.equal(JSON.parse(storage.data.get("dockpanda.grant")).token, "second");
+  assert.deepEqual(calls.map((c) => c.key), ["GET /capabilities", "POST /connect", "GET /connect/r2"]);
+});
+
+test("connect rejects with denied when the user says no, and when asked again too soon", async () => {
+  const storage = memoryStorage();
+  const denied = fakeFetch({ "POST /connect": json({ requestId: "r1" }, 202), "GET /connect/r1": json({ status: "denied" }) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch: denied.fetch, scope: browserScope(), storage, ...fast }), (e) => e.code === "denied");
+  assert.equal(storage.data.size, 0);
+  const cooldown = fakeFetch({ "POST /connect": json({ error: { code: "recently_denied", message: "wait" } }, 429) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch: cooldown.fetch, scope: browserScope(), storage, ...fast }), (e) => e.code === "denied");
+});
+
+test("connect rejects with busy while another app waits for an answer", async () => {
+  const { fetch } = fakeFetch({ "POST /connect": json({ error: { code: "request_pending", message: "busy" } }, 429) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), ...fast }), (e) => e.code === "busy");
+});
+
+test("connect rejects with timeout when nobody answers, and when the request expired", async () => {
+  const waiting = fakeFetch({ "POST /connect": json({ requestId: "r1" }, 202), "GET /connect/r1": json({ status: "pending" }) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch: waiting.fetch, scope: browserScope(), pollDelayMs: 5, timeoutMs: 40 }), (e) => e.code === "timeout");
+  const expired = fakeFetch({ "POST /connect": json({ requestId: "r1" }, 202), "GET /connect/r1": json({ error: { code: "request_not_found", message: "gone" } }, 404) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch: expired.fetch, scope: browserScope(), ...fast }), (e) => e.code === "timeout");
+});
+
+test("connect rejects with unavailable when DockPanda is not running", async () => {
+  const fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), ...fast }), (e) => e.code === "unavailable");
+  const saved = memoryStorage({ "dockpanda.grant": JSON.stringify({ token: "saved" }) });
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), storage: saved, ...fast }), (e) => e.code === "unavailable");
+  assert.equal(saved.data.size, 1, "a grant is kept when DockPanda is merely offline");
+});
+
+test("connect can be aborted and validates the app name", async () => {
+  const controller = new AbortController();
+  const fetch = async (url, init) => {
+    controller.abort();
+    if (init.signal.aborted) throw new DOMException("aborted", "AbortError");
+    return json({}, 202);
+  };
+  await assert.rejects(DockPanda.connect({ name: "Acme", fetch, scope: browserScope(), signal: controller.signal, ...fast }), (e) => e.code === "aborted");
+  await assert.rejects(DockPanda.connect({ name: " ", fetch, scope: browserScope() }), TypeError);
 });
