@@ -28,7 +28,8 @@ Every error uses the same envelope:
 | 400 | `invalid_request` | Body is missing, not JSON, or has the wrong shape. |
 | 400 | `invalid_url` | URL is not an absolute `http://` or `https://` URL. |
 | 400 | `invalid_profile` | Profile name is empty, too long, or a duplicate. |
-| 400 | `invalid_shortcut` | Shortcut name or `iconId` is invalid. |
+| 400 | `invalid_shortcut` | Shortcut name, `iconId`, `icon` or `themeColor` is invalid, or `isolated` was combined with `profile`. |
+| 502 | `fetch_failed` | [`POST /v1/apps/inspect`](#post-v1-apps-inspect) could not load the page. The message says why. |
 | 400 | `invalid_origin` | An origin is not a clean HTTP(S) origin. |
 | 400 | `invalid_layout`, `layout_invalid` | Layout geometry or item list is invalid. |
 | 400 | `invalid_geometry` | `x`, `y`, `width`, `height` on `POST /v1/panels` are partial or out of range. |
@@ -100,7 +101,10 @@ A shortcut object:
   "profileId": "7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10",
   "fullscreen": true,
   "iconId": null,
-  "dashboard": false
+  "dashboard": false,
+  "icon": null,
+  "themeColor": null,
+  "standalone": false
 }
 ```
 
@@ -122,13 +126,17 @@ dp -X POST http://127.0.0.1:19340/v1/shortcuts \
 | `profile` | string | Profile display name. Defaults to `default`. |
 | `fullscreen` | boolean | Default `false`. |
 | `iconId` | string | Optional, up to 256 characters. |
+| `icon` | string | Site icon as a base64 `data:` URL: `png`, `svg`, `webp` or `ico`, at most 256 KB in total. Use [`/v1/apps/inspect`](#post-v1-apps-inspect) to get one. |
+| `themeColor` | string | `#rgb` or `#rrggbb`. |
+| `standalone` | boolean | Default `false`. Open as an installed app, without the address bar, where the launcher supports it. The built-in launcher does. A custom shell decides its own chrome. |
+| `isolated` | boolean | Default `false`. Creates a profile named `app-<name>` (`app-<name>-2`, `-3` when taken) and uses it, so the app has its own cookies and sign-ins. Cannot be combined with `profile`. |
 | `dashboard` | boolean | Default `false`. When `true` and the page's origin is [paired](../guide/pair-a-website), the page gets the [dashboard bridge](../guide/build-a-browser#the-dashboard-bridge) (`window.__DOCKPANDA__`). |
 
 Returns `201` with the shortcut. Errors: `400 invalid_request | invalid_url | invalid_shortcut`, `404 profile_not_found`.
 
 ### `PATCH /v1/shortcuts/{id}`
 
-Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`, `dashboard`. Set `"iconId": null` to clear the icon. Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
+Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`, `dashboard`, `icon`, `themeColor`, `standalone`, `isolated`. Set `"iconId": null`, `"icon": null` or `"themeColor": null` to clear a field. `"isolated": true` moves the shortcut to a new profile of its own. Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
 
 ### `DELETE /v1/shortcuts/{id}`
 
@@ -143,6 +151,45 @@ Open the shortcut, or focus its panel if it is already open. An optional body `{
 ```
 
 Errors: `404 shortcut_not_found`, `400 invalid_url`, `500 window_open_failed`.
+
+## Apps
+
+### `POST /v1/apps/inspect`
+
+Reads a site so a client can offer to install it as an app. DockPanda fetches the page itself, so the answer does not depend on CORS.
+
+```sh
+dp -X POST http://127.0.0.1:19340/v1/apps/inspect -d '{"url":"https://mail.example.com"}'
+```
+
+```json
+{
+  "url": "https://mail.example.com/",
+  "name": "Acme Mail",
+  "shortName": "Mail",
+  "startUrl": "https://mail.example.com/inbox",
+  "scope": "https://mail.example.com/",
+  "display": "standalone",
+  "themeColor": "#1a73e8",
+  "backgroundColor": "#ffffff",
+  "icon": "data:image/png;base64,iVBORw0KGgo…",
+  "hasManifest": true
+}
+```
+
+| Field | |
+|---|---|
+| `url` | The page address after redirects. |
+| `name` | Manifest `name`, else `short_name`, else the page `<title>`, else the host. |
+| `startUrl` | Manifest `start_url` resolved against the manifest address. The page address when there is no manifest. |
+| `display` | Manifest `display`, lower-cased, or `null`. Use `standalone`, `minimal-ui` and `fullscreen` as the hint to open without an address bar. |
+| `themeColor`, `backgroundColor` | `#rgb` or `#rrggbb`, or `null`. Color names and `rgb()` values are dropped. |
+| `icon` | The best icon as a `data:` URL, or `null`. |
+| `hasManifest` | `false` when the page has no usable manifest. `name` is then the page title and `icon` the favicon. |
+
+How it looks: the page is fetched over `http` or `https` only, with a 5 second timeout, at most 5 redirects and 2 MB of HTML. The manifest is linked with `<link rel="manifest">` and limited to 512 KB. The icon is the best manifest icon (purpose `any`, `png`, the largest one of at least 96 px), then `apple-touch-icon`, then `/favicon.ico`. Each icon is limited to 256 KB, its type is checked from the bytes, and anything that is not a `png`, `svg`, `webp` or `ico` image is skipped.
+
+Errors: `400 invalid_url`, `400 invalid_request`, `401 unauthorized`, `502 fetch_failed`. Needs the bearer token like every other call.
 
 ## Panels
 

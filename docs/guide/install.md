@@ -82,3 +82,5 @@ The installers register the `dockpanda://` scheme on Windows, macOS and Linux (A
 ## Build from source
 
 See [Build your own launcher](./build-your-own) for the Rust and Tauri prerequisites.
+
+After the first install DockPanda can update itself; see [Updates](./updates).

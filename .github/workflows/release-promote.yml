@@ -26,7 +26,7 @@ jobs:
           GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN for release PR creation}"
+          if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so the bot skips release PR creation. Open the PR by hand or add the secret."; exit 0; fi
           version=$(cat VERSION)
           develop_head=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)')
           if [[ ! $develop_head =~ ^[0-9a-f]{40}$ ]]; then

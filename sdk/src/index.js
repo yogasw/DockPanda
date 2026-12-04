@@ -31,7 +31,10 @@ export class DockPandaClient {
       list: () => this.#request("/origins"),
       set: (origins) => this.#request("/origins", { method: "PUT", body: { origins } }),
     };
-    this.apps = { list: () => this.#request("/apps") };
+    this.apps = {
+      list: () => this.#request("/apps"),
+      inspect: (url) => this.#request("/apps/inspect", { method: "POST", body: { url } }),
+    };
     this.windows = {
       listNative: (appId) => this.#request(`/apps/${encodeURIComponent(appId)}/windows`),
     };

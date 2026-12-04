@@ -28,7 +28,7 @@ jobs:
           DOCKPANDA_GEMINI_MODEL: ${{ vars.DOCKPANDA_GEMINI_MODEL }}
         run: |
           set -euo pipefail
-          : "${GH_TOKEN:?Set DOCKPANDA_RELEASE_TOKEN to update changelog PRs}"
+          if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so the bot skips changelog PRs. Open the PR by hand or add the secret."; exit 0; fi
           git fetch origin --tags
           target=$(git rev-parse HEAD)
           latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
