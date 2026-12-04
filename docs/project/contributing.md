@@ -53,3 +53,19 @@ The site builds with VitePress and is deployed to GitHub Pages from `develop` by
 Release automation uses a credential named `DOCKPANDA_RELEASE_TOKEN` with access to read Actions, push only the promotion branches and open PRs. Optional `GEMINI_API_KEY` and `DOCKPANDA_GEMINI_MODEL` enable language-model summaries. Commit and PR titles supply the default release notes.
 
 Source: [`CONTRIBUTING.md`](https://github.com/yogasw/DockPanda/blob/develop/CONTRIBUTING.md) and [`AGENTS.md`](https://github.com/yogasw/DockPanda/blob/develop/AGENTS.md).
+
+## Choose what CI builds
+
+`.github/build-targets` lists the platforms pull requests build and releases publish, one per line: `windows`, `linux`, `macos`, `android`, `ios`. Delete a line, or put `#` in front of it, to skip that platform. Without the file, everything is built. The SDK always ships.
+
+## Secrets are optional
+
+The repository builds, tests and publishes releases with the default GitHub token. Nothing has to be configured.
+
+| Optional setting | What it adds | Without it |
+|---|---|---|
+| `DOCKPANDA_RELEASE_TOKEN` secret (contents + pull requests + administration) | The bot opens the `release: vX` PR to master and the master → release PR, updates the changelog PR, and turns GitHub Pages on | The workflows end with a notice; open those two PRs by hand (`scripts/release-batch.sh` builds the promotion branch) |
+| GitHub Pages set to *GitHub Actions* | The docs site is published | The docs are built and checked, not deployed |
+| `GEMINI_API_KEY` secret | One-sentence summaries in release notes, using `gemini-flash-latest` (falls back to `gemini-flash-lite-latest`) | Release notes use the PR titles |
+| `DOCKPANDA_GEMINI_MODEL` variable | Pins another model, e.g. `gemini-3.8-flash`; the latest aliases stay as fallback | The latest Flash alias is used |
+| Android release keystore | A release-signed APK | The APK is debug-signed (installable, shows as a test build) |

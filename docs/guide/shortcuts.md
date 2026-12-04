@@ -12,8 +12,13 @@ A shortcut is a saved server or app: a name, a URL, a profile, and display prefe
 | `profileId` | The profile the shortcut opens in. Defaults to `default`. |
 | `fullscreen` | Open fullscreen by default. |
 | `iconId` | Optional custom icon reference chosen by the user. |
+| `icon` | Optional site icon as a `data:` URL, shown on the start page. |
+| `themeColor` | Optional `#rgb` or `#rrggbb` color of the site. |
+| `standalone` | Open as an [installed app](./install-a-site-as-an-app), without the address bar. |
 
 ## Add a server
+
+The built-in launcher reads the site when you leave the address field or press Enter, and offers its icon, name and an "Open as app" choice. See [Install a site as an app](./install-a-site-as-an-app).
 
 1. Enter the URL and a name.
 2. Save the shortcut. It uses the active profile unless you pick another.

@@ -144,3 +144,34 @@ test("shortcuts can be created as dashboard shortcuts", async () => {
   await client.shortcuts.create({ name: "Office", url: "https://wick.example.com", dashboard: true });
   assert.deepEqual(requests[0].body, { name: "Office", url: "https://wick.example.com", dashboard: true });
 });
+
+test("inspects a site through POST /apps/inspect", async () => {
+  let request;
+  const found = { url: "https://example.com/", name: "Example", shortName: null, startUrl: "https://example.com/", scope: null, display: "standalone", themeColor: "#336699", backgroundColor: null, icon: "data:image/png;base64,AA==", hasManifest: true };
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    request = { url, init };
+    return new Response(JSON.stringify(found), { status: 200 });
+  }});
+  assert.deepEqual(await client.apps.inspect("https://example.com"), found);
+  assert.equal(request.url, "http://127.0.0.1:19340/v1/apps/inspect");
+  assert.equal(request.init.method, "POST");
+  assert.deepEqual(JSON.parse(request.init.body), { url: "https://example.com" });
+});
+
+test("surfaces fetch_failed from inspect", async () => {
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(JSON.stringify({ error: { code: "fetch_failed", message: "timed out" } }), { status: 502 }) });
+  await assert.rejects(client.apps.inspect("https://down.example.com"), (error) => error.code === "fetch_failed" && error.status === 502);
+});
+
+test("sends the installed-app fields when creating and clearing them on update", async () => {
+  const sent = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    sent.push({ url, method: init.method, body: JSON.parse(init.body) });
+    return new Response("{}", { status: 200 });
+  }});
+  await client.shortcuts.create({ name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, isolated: true });
+  await client.shortcuts.update("abc", { icon: null, themeColor: null, standalone: false });
+  assert.deepEqual(sent[0].body, { name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, isolated: true });
+  assert.equal(sent[1].url, "http://127.0.0.1:19340/v1/shortcuts/abc");
+  assert.deepEqual(sent[1].body, { icon: null, themeColor: null, standalone: false });
+});
