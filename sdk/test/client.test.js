@@ -169,9 +169,9 @@ test("sends the installed-app fields when creating and clearing them on update",
     sent.push({ url, method: init.method, body: JSON.parse(init.body) });
     return new Response("{}", { status: 200 });
   }});
-  await client.shortcuts.create({ name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, isolated: true });
-  await client.shortcuts.update("abc", { icon: null, themeColor: null, standalone: false });
-  assert.deepEqual(sent[0].body, { name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, isolated: true });
+  await client.shortcuts.create({ name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, showAddressBar: true, isolated: true });
+  await client.shortcuts.update("abc", { icon: null, themeColor: null, standalone: false, showAddressBar: false, profile: "work" });
+  assert.deepEqual(sent[0].body, { name: "Mail", url: "https://mail.example.com", icon: "data:image/png;base64,AA==", themeColor: "#fff", standalone: true, showAddressBar: true, isolated: true });
   assert.equal(sent[1].url, "http://127.0.0.1:19340/v1/shortcuts/abc");
-  assert.deepEqual(sent[1].body, { icon: null, themeColor: null, standalone: false });
+  assert.deepEqual(sent[1].body, { icon: null, themeColor: null, standalone: false, showAddressBar: false, profile: "work" });
 });

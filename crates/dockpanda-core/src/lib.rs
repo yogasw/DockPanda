@@ -58,6 +58,10 @@ pub struct Shortcut {
     /// (no address bar) where the host supports it.
     #[serde(default)]
     pub standalone: bool,
+    /// Shows the address bar for this app in the built-in shell. Off by
+    /// default: an installed app feels like an app, not a browser tab.
+    #[serde(default)]
+    pub show_address_bar: bool,
 }
 
 /// Everything the launcher can set when it saves a site, in one place so the
@@ -71,6 +75,7 @@ pub struct NewShortcut {
     pub icon: Option<String>,
     pub theme_color: Option<String>,
     pub standalone: bool,
+    pub show_address_bar: bool,
     /// Creates a profile of its own (`app-<slug>`) and uses it; cannot be
     /// combined with `profile`.
     pub isolated: bool,
@@ -297,6 +302,7 @@ impl PersistedState {
                 icon: None,
                 theme_color: None,
                 standalone: false,
+                show_address_bar: false,
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
@@ -330,8 +336,34 @@ impl PersistedState {
         record.icon = new.icon;
         record.theme_color = theme_color;
         record.standalone = new.standalone;
+        record.show_address_bar = new.show_address_bar;
         *self = next;
         Ok(self.shortcuts.get(&id).expect("created shortcut"))
+    }
+
+    /// Changes how the shell presents one app: which profile it uses and
+    /// whether its address bar is shown. `None` leaves a field as it is.
+    pub fn update_shortcut_view(
+        &mut self,
+        id: Uuid,
+        profile: Option<&str>,
+        show_address_bar: Option<bool>,
+    ) -> Result<&Shortcut, DomainError> {
+        let profile_id = match profile {
+            Some(name) => Some(self.resolve_profile(Some(name))?.id),
+            None => None,
+        };
+        let shortcut = self
+            .shortcuts
+            .get_mut(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        if let Some(profile_id) = profile_id {
+            shortcut.profile_id = profile_id;
+        }
+        if let Some(value) = show_address_bar {
+            shortcut.show_address_bar = value;
+        }
+        Ok(shortcut)
     }
 
     /// Replaces the paired websites. Entries are normalized and deduplicated.
@@ -491,6 +523,7 @@ mod tests {
         )
         .unwrap();
         assert!(old.icon.is_none() && old.theme_color.is_none() && !old.standalone);
+        assert!(!old.show_address_bar);
         let json = serde_json::to_value(&old).unwrap();
         assert!(json.get("themeColor").is_some() && json["standalone"] == false);
     }
@@ -563,6 +596,42 @@ mod tests {
             "app-café-ünï"
         );
         assert_eq!(state.profiles.len(), 6);
+    }
+
+    #[test]
+    fn app_view_changes_profile_and_address_bar() {
+        let mut state = PersistedState::default();
+        let id = state
+            .create_app_shortcut(NewShortcut {
+                name: "Acme Mail".into(),
+                url: "https://mail.example.com".into(),
+                show_address_bar: true,
+                ..NewShortcut::default()
+            })
+            .unwrap()
+            .id;
+        assert!(state.shortcuts[&id].show_address_bar);
+        let work = state.create_profile("work").unwrap().id;
+        let moved = state
+            .update_shortcut_view(id, Some("work"), Some(false))
+            .unwrap();
+        assert_eq!(moved.profile_id, work);
+        assert!(!moved.show_address_bar);
+        // A missing field is left alone, and failures change nothing.
+        let kept = state.update_shortcut_view(id, None, None).unwrap().clone();
+        assert_eq!(kept.profile_id, work);
+        let before = state.clone();
+        assert_eq!(
+            state.update_shortcut_view(id, Some("nope"), Some(true)),
+            Err(DomainError::ProfileNotFound)
+        );
+        assert_eq!(
+            state.update_shortcut_view(Uuid::new_v4(), None, Some(true)),
+            Err(DomainError::ShortcutNotFound)
+        );
+        assert_eq!(state, before);
+        let json = serde_json::to_value(&state.shortcuts[&id]).unwrap();
+        assert_eq!(json["showAddressBar"], false);
     }
 
     #[test]
