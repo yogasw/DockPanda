@@ -906,6 +906,7 @@ dependencies = [
  "atomic-write-file",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "url",
@@ -4994,6 +4995,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "dockpanda-core",
  "serde",
  "serde_json",
  "toml",

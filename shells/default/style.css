@@ -380,3 +380,19 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 .app-title-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.is-app .address-form, body.is-app .profile-wrap { display: none; }
 body.is-app .toolbar { box-shadow: inset 0 -3px 0 var(--app-accent, transparent); }
+
+/* Updates */
+#menu-button { position: relative; }
+.update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+.menu-item .update-dot { margin-left: auto; }
+#menu-button .update-dot { position: absolute; top: 6px; right: 6px; box-shadow: 0 0 0 2px var(--surface); }
+.update-versions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-base); }
+.update-versions .icon { color: var(--muted); }
+.update-versions small { color: var(--muted); margin-left: var(--space-1); }
+.update-notes { max-height: 34vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--text-sm); line-height: 1.5; }
+.update-progress { display: flex; flex-direction: column; gap: var(--space-1); }
+.update-progress progress { width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--surface-2); accent-color: var(--accent); }
+.update-progress progress::-webkit-progress-bar { background: var(--surface-2); }
+.update-progress progress::-webkit-progress-value { background: var(--accent); }
+.update-progress progress::-moz-progress-bar { background: var(--accent); }
+.update-progress small { color: var(--muted); }

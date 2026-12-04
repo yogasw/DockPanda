@@ -3,6 +3,7 @@
 mod events;
 mod inspect;
 mod panels;
+pub mod update;
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };

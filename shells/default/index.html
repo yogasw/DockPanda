@@ -28,6 +28,7 @@
       <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
       <symbol id="i-app" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     </defs>
   </svg>
@@ -54,7 +55,7 @@
         <svg class="icon lead" aria-hidden="true"><use href="#i-user"/></svg>
         <select id="profile" aria-label="Profile"></select>
       </label>
-      <button class="icon-btn" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+      <button class="icon-btn" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="update-dot" id="menu-button-dot" hidden></span></button>
       <div class="progress" id="progress" aria-hidden="true"></div>
     </header>
 
@@ -74,6 +75,7 @@
       <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state"></span></button>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Local API</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Check for updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
     </div>
 
     <main class="stage" id="stage" data-view="start">
@@ -173,6 +175,22 @@
         <button class="btn btn-primary" type="submit">Add</button>
       </form>
       <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
+    </div>
+  </dialog>
+
+  <!-- Update -->
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <div class="dlg">
+      <div class="dlg-head"><h2 id="update-title">Update</h2><button class="icon-btn" id="update-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="update-versions" id="update-versions" hidden><span id="update-current"></span><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><strong id="update-latest"></strong><small id="update-size"></small></p>
+      <p class="muted" id="update-message">Checking for updates…</p>
+      <div class="update-notes" id="update-notes" tabindex="0" role="region" aria-label="Release notes" hidden></div>
+      <div class="update-progress" id="update-progress" hidden>
+        <progress id="update-bar" max="100" aria-label="Download progress"></progress>
+        <small id="update-progress-text"></small>
+      </div>
+      <p class="form-status" id="update-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions"><button class="btn" id="update-later" type="button">Close</button><button class="btn btn-primary" id="update-install" type="button" hidden>Update now</button></div>
     </div>
   </dialog>
 

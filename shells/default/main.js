@@ -522,6 +522,99 @@ $("#origin-form").addEventListener("submit", async (event) => {
   if (await saveOrigins([...state.origins, origin], "Website paired.")) input.value = "";
 });
 
+/* ---------- updates ---------- */
+
+const updateDialog = $("#update-dialog");
+const updateStatus = $("#update-status");
+const installButton = $("#update-install");
+const formatSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+let updateInfo = null;
+let installing = false;
+
+function showUpdateDot(info) {
+  updateInfo = info && info.available ? info : null;
+  const on = Boolean(updateInfo);
+  $("#menu-button-dot").hidden = !on;
+  $("#menu-update-dot").hidden = !on;
+  $("#menu-update-label").textContent = on ? `Update to ${updateInfo.latest}` : "Check for updates";
+}
+function renderUpdate(info, message) {
+  const available = Boolean(info && info.available);
+  $("#update-versions").hidden = !available;
+  if (available) {
+    $("#update-current").textContent = info.current;
+    $("#update-latest").textContent = info.latest;
+    $("#update-size").textContent = info.size ? formatSize(info.size) : "";
+  }
+  const notes = $("#update-notes");
+  notes.hidden = !(available && info.notes);
+  notes.textContent = available ? info.notes : "";
+  $("#update-message").textContent = message;
+  installButton.hidden = !available;
+  installButton.disabled = false;
+  installButton.textContent = "Update now";
+  $("#update-progress").hidden = true;
+}
+async function openUpdateDialog() {
+  closeMenu();
+  installing = false;
+  setStatus(updateStatus, "");
+  renderUpdate(null, "Checking for updates…");
+  await openDialog(updateDialog, menuButton, $("#update-close"));
+  try {
+    const info = await invoke("check_update");
+    showUpdateDot(info);
+    if (info.available) renderUpdate(info, `DockPanda ${info.latest} is ready. Your servers and profiles stay as they are.`);
+    else renderUpdate(info, `DockPanda ${info.current} is up to date.`);
+  } catch (error) {
+    renderUpdate(null, "Could not check for updates.");
+    setStatus(updateStatus, messageOf(error), true);
+  }
+}
+async function installUpdate() {
+  if (installing || !updateInfo) return;
+  installing = true;
+  installButton.disabled = true;
+  installButton.textContent = "Updating…";
+  $("#update-bar").removeAttribute("value");
+  $("#update-progress-text").textContent = "Starting download…";
+  $("#update-progress").hidden = false;
+  setStatus(updateStatus, "");
+  try {
+    const outcome = await invoke("install_update");
+    if (outcome.action === "restarting") {
+      $("#update-message").textContent = "Installing. DockPanda will close and start again.";
+    } else if (outcome.action === "installerOpened") {
+      $("#update-message").textContent = "The installer is open. Finish it, then start DockPanda again.";
+      installButton.hidden = true;
+    } else if (outcome.action === "openPage") {
+      $("#update-message").textContent = "Opening the download page. Install the APK from there.";
+      installButton.hidden = true;
+      updateDialog.close();
+      await invoke("open_web_window", { url: outcome.url, profile: currentProfile() });
+    }
+    $("#update-progress").hidden = true;
+  } catch (error) {
+    installButton.disabled = false;
+    installButton.textContent = "Try again";
+    $("#update-progress").hidden = true;
+    setStatus(updateStatus, messageOf(error), true);
+  }
+  installing = false;
+}
+$("#menu-update").addEventListener("click", () => void openUpdateDialog());
+installButton.addEventListener("click", () => void installUpdate());
+$("#update-close").addEventListener("click", () => updateDialog.close());
+$("#update-later").addEventListener("click", () => updateDialog.close());
+listen("update-progress", ({ payload }) => {
+  const { received, total } = payload;
+  const bar = $("#update-bar");
+  if (total > 0) { bar.max = total; bar.value = received; } else bar.removeAttribute("value");
+  $("#update-progress-text").textContent = total > 0 ? `Downloading ${formatSize(received)} of ${formatSize(total)}` : `Downloading ${formatSize(received)}`;
+});
+listen("update-available", ({ payload }) => showUpdateDot(payload));
+void safe("pending_update").then((info) => { if (info) showUpdateDot(info); });
+
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {

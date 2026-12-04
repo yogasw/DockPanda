@@ -2,6 +2,7 @@
 
 mod deeplink;
 mod store;
+pub mod update;
 
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 use serde::{Deserialize, Serialize};
