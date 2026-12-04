@@ -144,6 +144,9 @@ fn open_profile_window(
     let new_window_label = label.clone();
     let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
         .data_directory(data_dir)
+        // Page panels never zoom themselves (Windows: IsZoomControlEnabled), so
+        // ctrl+wheel and pinch reach the page, as in Chrome.
+        .zoom_hotkeys_enabled(false)
         .profile_identifier(*profile.id.as_bytes())
         .on_navigation(move |url| {
             let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
@@ -277,7 +280,8 @@ fn open_profile_window(
 
 /// WebView2 pinches and zooms the page itself, so a touchpad pinch never
 /// reaches the site (maps, design tools, dashboards that handle it). A page
-/// panel hands pinch to the page and turns the browser zoom hotkeys off.
+/// panel hands pinch to the page (`zoom_hotkeys_enabled(false)` on the
+/// builder keeps ctrl+wheel and the hotkeys with the page too).
 #[cfg(windows)]
 fn page_zoom_off(webview: &tauri::Webview) {
     let result = webview.with_webview(|platform| {
@@ -291,7 +295,6 @@ fn page_zoom_off(webview: &tauri::Webview) {
             let Ok(settings) = core.Settings() else {
                 return;
             };
-            let _ = settings.SetIsZoomControlEnabled(false);
             if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
                 let _ = settings5.SetIsPinchZoomEnabled(false);
             }

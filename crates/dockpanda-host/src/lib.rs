@@ -54,6 +54,10 @@ pub(crate) struct AppInfo {
     /// `windows`, `macos`, `linux`, `android` or `ios`.
     os: &'static str,
     arch: &'static str,
+    /// Short git commit of the build, when it was known at build time.
+    commit: Option<&'static str>,
+    /// UTC build date, `YYYY-MM-DD`.
+    build_date: Option<&'static str>,
     /// The repository releases and docs are published from.
     repo_url: String,
 }
@@ -63,6 +67,8 @@ pub(crate) fn app_info() -> AppInfo {
         version: env!("DOCKPANDA_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
+        commit: option_env!("DOCKPANDA_COMMIT"),
+        build_date: option_env!("DOCKPANDA_BUILD_DATE"),
         repo_url: updater::repo_url(),
     }
 }

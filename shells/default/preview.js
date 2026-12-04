@@ -99,7 +99,7 @@ export async function previewInvoke(command, args = {}) {
       previewSave(); return { ...found };
     }
     case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }
-    case "app_info": return { version: "0.3.0", os: location.hash.includes("os-mac") ? "macos" : "windows", arch: "x86_64", repoUrl: "https://github.com/acme/launcher" };
+    case "app_info": return { version: "0.3.0", os: location.hash.includes("os-mac") ? "macos" : "windows", arch: "x86_64", commit: "a1b2c3d4e", buildDate: "2026-12-05", repoUrl: "https://github.com/acme/launcher" };
     case "inspect_app": return previewInspect(args.url);
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }

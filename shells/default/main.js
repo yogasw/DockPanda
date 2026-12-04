@@ -747,7 +747,7 @@ async function openAboutDialog(check) {
   setStatus(updateStatus, "");
   appInfo = (await safe("app_info")) || appInfo;
   $("#about-version").textContent = appInfo ? `Version ${appInfo.version}` : "A desktop launcher for your web apps";
-  $("#about-platform").textContent = appInfo ? `${osNames[appInfo.os] || appInfo.os} · ${appInfo.arch}` : "";
+  $("#about-platform").textContent = appInfo ? [osNames[appInfo.os] || appInfo.os, appInfo.arch, appInfo.commit && `build ${appInfo.commit}`, appInfo.buildDate].filter(Boolean).join(" · ") : "";
   const mobile = appInfo && ["android", "ios"].includes(appInfo.os);
   reinstallButton.hidden = Boolean(mobile);
   if (updateInfo) renderUpdate(updateInfo, `DockPanda ${updateInfo.latest} is ready. Your servers and profiles stay as they are.`);
