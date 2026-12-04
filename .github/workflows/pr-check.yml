@@ -353,39 +353,90 @@ jobs:
           prefix-key: ${{ format('v0-rust{0}', inputs.cache_suffix) }}
           cache-on-failure: true
       - name: Build Android APK
-        working-directory: crates/dockpanda-host
         shell: bash
-        run: |
-          set -euo pipefail
-          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          mkdir -p "$HOME/.gradle/init.d"
-          cp "$GITHUB_WORKSPACE/.github/gradle/central-mirror.gradle" "$HOME/.gradle/init.d/"
-          # Gradle calls back into the CLI through `npm run tauri`, so the
-          # CLI needs a local package.json here (created in CI only).
-          printf '{"private":true,"scripts":{"tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"%s"}}\n' "$TAURI_CLI_VERSION" > package.json
-          npm install --no-audit --no-fund
-          npm run tauri -- android init --ci
-          # Maven Central rate-limits shared runners now and then (HTTP 429);
-          # try again with a pause instead of failing the whole check.
-          for attempt in 1 2 3 4; do
-            if npm run tauri -- android build --ci --debug --apk --target aarch64; then break; fi
-            if [[ $attempt == 4 ]]; then exit 1; fi
-            echo "::warning::Android build attempt $attempt failed, retrying in $((attempt * 45))s"
-            sleep $((attempt * 45))
-          done
-          # One installable APK (debug-signed until a release keystore is
-          # configured), named like the desktop packages.
-          apk=$(find gen/android -name '*.apk' -path '*universal*' -print -quit)
-          apk=${apk:-$(find gen/android -name '*.apk' -print -quit)}
-          test -n "$apk"
-          mkdir -p "$RUNNER_TEMP/apk"
-          cp "$apk" "$RUNNER_TEMP/apk/DockPanda_$(cat ../../VERSION)_android-arm64.apk"
-          (cd "$RUNNER_TEMP/apk" && sha256sum ./*.apk > SHA256SUMS)
+        run: scripts/build-android-apk.sh aarch64 android-arm64 apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dockpanda-android
           path: ${{ runner.temp }}/apk
           if-no-files-found: error
+          retention-days: 14
+
+  android-emulator:
+    needs: changes
+    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Stage version metadata
+        run: python3 scripts/stage-version.py
+      - name: Add Android Rust targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          shared-key: android-x86_64
+          prefix-key: ${{ format('v0-rust{0}', inputs.cache_suffix) }}
+          cache-on-failure: true
+      - name: Build Android x86_64 APK
+        shell: bash
+        run: scripts/build-android-apk.sh x86_64 android-x86_64 apk-x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dockpanda-android-x86_64
+          path: ${{ runner.temp }}/apk-x86_64
+          if-no-files-found: error
+          retention-days: 14
+      # The emulator needs hardware acceleration: let every user open /dev/kvm.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install, launch and capture on an API 34 emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          APK_DIR: ${{ runner.temp }}/apk-x86_64
+          EVIDENCE_DIR: ${{ runner.temp }}/android-emulator
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/android-emulator-smoke.sh "$(ls "$APK_DIR"/*.apk | head -n 1)" "$EVIDENCE_DIR"
+      - name: Summarize emulator run
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Android emulator (API 34, x86_64)'
+            echo
+            if [[ -f "$RUNNER_TEMP/android-emulator/result.txt" ]]; then
+              echo '```'
+              cat "$RUNNER_TEMP/android-emulator/result.txt"
+              echo '```'
+            else
+              echo 'No result was recorded: the emulator did not get as far as the smoke script.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-emulator-evidence
+          path: ${{ runner.temp }}/android-emulator
+          if-no-files-found: warn
           retention-days: 14
 
   ios:
