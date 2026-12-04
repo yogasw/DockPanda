@@ -14,6 +14,7 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
     "windows":       { "available": true },
     "shortcuts":     { "available": true },
     "events":        { "available": true },
+    "appInspect":    { "available": true },
     "panels":        { "available": true },
     "panelLayout":   { "available": true },
     "fullscreen":    { "available": true },
