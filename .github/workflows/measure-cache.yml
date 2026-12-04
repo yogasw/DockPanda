@@ -1,0 +1,75 @@
+name: measure-cache
+
+# Runs the pr-check jobs twice on the same ref, first with a cold Rust cache
+# and then with the normal one, and compares the job durations.
+# See docs/project/ci-cache.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to measure (default is the ref this run was started on)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # A key suffix that is unique to this run cannot match any saved cache.
+  cold:
+    uses: ./.github/workflows/pr-check.yml
+    with:
+      candidate_ref: ${{ inputs.ref || github.sha }}
+      cache_suffix: -cold-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Waits for the cold run so the two never compete for runners or cache writes.
+  warm:
+    needs: cold
+    if: always()
+    uses: ./.github/workflows/pr-check.yml
+    with:
+      candidate_ref: ${{ inputs.ref || github.sha }}
+
+  summary:
+    needs: [cold, warm]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Compare durations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[]' | jq -s '.' > jobs.json
+          {
+            echo "### Cold vs warm cache"
+            echo
+            echo "Ref \`$REF\`. Cold = Rust cache key forced to miss; warm = normal key. Durations are wall-clock job times."
+            echo
+            echo "| Job | Cold | Warm | Saved |"
+            echo "|---|---|---|---|"
+            jq -r '
+              def secs: if .started_at and .completed_at
+                then ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) else null end;
+              def fmt: if . == null then "n/a" else "\(. / 60 | floor)m \(. % 60)s" end;
+              [.[] | select(.name | test("^(cold|warm) / "))
+                   | {phase: (.name | split(" / ")[0]), job: (.name | sub("^(cold|warm) / "; "")), secs: secs,
+                      result: .conclusion}] as $rows
+              | ($rows | map(.job) | unique[]) as $job
+              | ($rows | map(select(.job == $job and .phase == "cold")) | first) as $c
+              | ($rows | map(select(.job == $job and .phase == "warm")) | first) as $w
+              | "| \($job) | \($c.secs | fmt)\(if $c.result != "success" then " (\($c.result))" else "" end) | \($w.secs | fmt)\(if $w.result != "success" then " (\($w.result))" else "" end) | \(if $c.secs != null and $w.secs != null then ($c.secs - $w.secs) as $d | "\(if $d < 0 then "-" else "" end)\(($d | fabs) | floor | fmt)" else "n/a" end) |"
+            ' jobs.json
+            echo
+            echo "A job that was skipped or failed shows its conclusion. If no cache existed under the normal key yet, the warm run is cold too: run this workflow a second time for a steady-state number."
+          } >> "$GITHUB_STEP_SUMMARY"
