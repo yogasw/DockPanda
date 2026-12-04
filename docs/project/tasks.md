@@ -41,10 +41,10 @@ Last reviewed: 4 December 2026.
 | Typed ESM SDK installable from a packed tarball | <span class="st st-done">Done</span> | M2 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47364726108) |
 | Panel layout with revisions and overlap rejection | <span class="st st-done">Done</span> | M2 | Windows CI, two-panel layout |
 | SSE event stream with replay | <span class="st st-done">Done</span> | M2 | [Events](../reference/events) |
-| Pair a website: CORS allowlist and Private Network Access | <span class="st st-progress">In progress</span> | M2 | [Pair a website](../guide/pair-a-website) |
+| Pair a website: CORS allowlist and Private Network Access | <span class="st st-done">Done</span> | M2 | Released in [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); API tests for preflight, refusal and allowed origins |
 | Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-progress">In progress</span> | M2 | SDK and API tests exist; shared fixtures pending |
 | Remaining events: fullscreen, badge, notification, capabilities changed | <span class="st st-open">Open</span> | M2 | Defined in the plan, not emitted yet |
-| `dockpanda://open?url=` deep link, validated in core, no token needed | <span class="st st-progress">In progress</span> | M2 | [Deep links](../guide/deep-links). Parsing is tested; click behavior per OS is not verified |
+| `dockpanda://open?url=` deep link, validated in core, no token needed | <span class="st st-done">Done</span> | M2 | Registered by the installers since [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); core tests; `shortcut=` links in the app shell |
 
 ## M3: Shell and customization
 
@@ -70,13 +70,13 @@ Last reviewed: 4 December 2026.
 | Task | Status | Milestone | Evidence |
 |---|---|---|---|
 | Windows 0.1.0 x64 installers (MSI, EXE), install/launch/uninstall smoke | <span class="st st-done">Done</span> | M5 | [Windows artifacts](https://github.com/yogasw/DockPanda/actions/runs/47363459116/artifacts/15854069364) |
-| Android debug APK built in CI (single-page mode) | <span class="st st-progress">In progress</span> | M5 | [Android and iOS](../guide/mobile). Built in CI; no install or launch test on a device yet |
+| Android APK built in CI and attached to releases (single-page mode) | <span class="st st-done">Done</span> | M5 | `DockPanda_0.3.0_android-arm64.apk` in [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); device test tracked below |
 | iOS library compiled for device and simulator | <span class="st st-progress">In progress</span> | M5 | Compile check only; no installable build |
 | Per-profile cookie storage on mobile | <span class="st st-open">Open</span> | M5 | Mobile webviews share one store today |
 | Linux DEB and AppImage, macOS DMG, startup smoke | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47363459116) |
-| Batch release to `master`, generated changelog, GitHub Releases | <span class="st st-progress">In progress</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47364726108); end-to-end publish untested |
-| Documentation site on GitHub Pages | <span class="st st-progress">In progress</span> | M5 | This site |
-| Gemini-written release notes | <span class="st st-open">Open</span> | M5 | Not tested end-to-end |
+| Batch release to `master`, generated changelog, GitHub Releases | <span class="st st-done">Done</span> | M5 | Bot-driven end to end for [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0): release PR, promote PR, candidate build, publish |
+| Documentation site on GitHub Pages | <span class="st st-done">Done</span> | M5 | [yogasw.github.io/DockPanda](https://yogasw.github.io/DockPanda/), deployed from `main` |
+| Gemini-written release notes | <span class="st st-done">Done</span> | M5 | [v0.3.0 notes](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); defaults to the latest Flash alias, English only |
 | Startup time and memory measurements on a reference machine | <span class="st st-open">Open</span> | M5 | Target: warm median startup 2 s or less |
 
 ## How status is decided
