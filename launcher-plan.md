@@ -2,7 +2,7 @@
 
 ## Progres implementasi
 
-Pembaruan terakhir **4 Desember 2026, 22.29 WIB**. Waktu pada baris selesai adalah waktu saat hasilnya dikonfirmasi. PR kerja [DockPanda #1](https://github.com/yogasw/DockPanda/pull/1).
+Pembaruan terakhir **5 Desember 2026, 04.30 WIB**. Waktu pada baris selesai adalah waktu saat hasilnya dikonfirmasi. PR kerja [DockPanda #1](https://github.com/yogasw/DockPanda/pull/1).
 
 | Pekerjaan | Status | Terakhir diperiksa dan bukti |
 |---|---|---|
@@ -17,6 +17,12 @@ Pembaruan terakhir **4 Desember 2026, 22.29 WIB**. Waktu pada baris selesai adal
 | Paket desktop Linux dan macOS | Selesai untuk `5810c00` | 4 Des 2026, 22.25 WIB · [Linux DEB/AppImage dan macOS DMG](https://github.com/yogasw/DockPanda/actions/runs/47363459116). Tes startup DEB dan DMG lulus |
 | Ekstensi Windows dari folder lokal | Lulus uji Manifest V3 | 4 Des 2026, 22.25 WIB · [content script hanya aktif di profil yang dipilih](https://github.com/yogasw/DockPanda/actions/runs/47363459116/job/145146863655) |
 | Batch squash ke master, changelog Gemini, dan publikasi GitHub Releases | Sedang diverifikasi | 4 Des 2026, 22.25 WIB · pengujian lokal menahan publikasi ketika aset remote berubah. Perbaikan dipush pada `ac1944e`. Uji pemasangan SDK dari tarball lulus di [CI terbaru](https://github.com/yogasw/DockPanda/actions/runs/47364726108), bersama Windows dan Linux. Job macOS terbaru masih dalam antrean dan commit aplikasi sebelumnya sudah lulus. Publikasi GitHub dan Gemini belum diuji end-to-end |
+| Pairing website (CORS allowlist) untuk API lokal: `GET/PUT /v1/origins`, preflight Private Network Access, origin lain ditolak `origin_not_allowed` | Selesai untuk `50f9edc` | 5 Des 2026, 04.05 WIB · 17 tes Rust lokal, clippy bersih, 4 tes SDK · [CI semua platform lulus](https://github.com/yogasw/DockPanda/actions/runs/47425040888) |
+| Shell bawaan baru: halaman awal shortcut, dialog Add server dengan preset wick, Paired websites, error dengan Coba lagi, mobile 360–390 px | Selesai untuk `1408ae7` | 5 Des 2026, 04.15 WIB · uji Chromium 1440×900, 800×600, 390×844, 360×640 terang/gelap, 18 langkah interaksi lulus · [build Windows/Linux/macOS lulus](https://github.com/yogasw/DockPanda/actions/runs/47426950854) |
+| Tautan `dockpanda://open?url=…&profile=…` (bagian 3) | Lulus build desktop, uji klik di OS terbuka | 5 Des 2026, 04.25 WIB · validasi di core dengan 3 tes, terdaftar lewat installer dan intent Android · [build Windows/Linux/macOS lulus](https://github.com/yogasw/DockPanda/actions/runs/47426950854). Klik tautan dari browser pada mesin terpasang belum diuji |
+| Target mobile Android dan iOS (mode satu halaman) | Sedang diverifikasi | 5 Des 2026, 04.30 WIB · library iOS ter-compile untuk device dan simulator di [CI](https://github.com/yogasw/DockPanda/actions/runs/47426950854). Perbaikan build APK Android dipush pada `d090c32`. Penandatanganan iOS belum ada |
+| Dokumentasi VitePress, landing page, halaman tasks, workflow GitHub Pages | Selesai, terbit setelah merge ke `develop` | 5 Des 2026, 04.20 WIB · build docs tanpa dead link, uji Chromium desktop dan 390 px |
+| Contoh `examples/wick-launcher` dan integrasi wick (dock Apps, buka di DockPanda, tautan tanpa token) | Selesai | 5 Des 2026, 04.30 WIB · tes konfigurasi xtask lulus, alur Add and open diuji di Chromium terhadap API tiruan |
 
 
 Status spesifikasi implementasi untuk Luna. Prioritas pengiriman adalah core Rust, kontrak API, SDK, alat build, dan shell browser minimal. Bagian 11–17 menetapkan urutan kerja dan cara evaluator menerima hasil. Skenario produk di bagian 4–9 menjadi pengujian kemampuan spesifik. Target rilis mencakup Windows, macOS, dan Linux. Windows menjadi platform prototipe pertama. Dukungan per OS dan kompatibilitas ekstensi akan ditandai setelah pengujian pada perangkat target.
