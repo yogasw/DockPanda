@@ -1,6 +1,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$Msi,
-    [Parameter(Mandatory = $true)][string]$Version
+    [Parameter(Mandatory = $true)][string]$Version,
+    # When set, measure startup time and memory right after the first install
+    # and write the JSON report here. The result never fails this script.
+    [string]$PerfOutput
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +34,17 @@ try {
     if ($versionCheck.ExitCode -ne 0) { throw "Version check exited with code $($versionCheck.ExitCode)" }
     if ((Get-Content $versionFile -Raw) -notmatch "(?<![\d.])$([regex]::Escape($Version))(?![\d.])") {
         throw "Expected executable version $Version"
+    }
+
+    if ($PerfOutput) {
+        # Runs before the smoke launch so the first launch is the first one
+        # after install. Targets are reported, not enforced.
+        try {
+            $measure = Join-Path $PSScriptRoot 'measure-startup.py'
+            & python $measure --exe $path.FullName --os windows --out $PerfOutput --runs 10 --version $Version
+            if ($LASTEXITCODE -ne 0) { Write-Warning "Startup measurement exited with code $LASTEXITCODE" }
+        }
+        catch { Write-Warning "Startup measurement failed: $_" }
     }
 
     $api = 'http://127.0.0.1:19340'
