@@ -2,7 +2,7 @@
 
 mod events;
 mod panels;
-pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem};
+pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem, PanelPlacement};
 
 use axum::{
     body::Bytes,
@@ -29,14 +29,32 @@ use uuid::Uuid;
 pub trait WindowOpener: Send + Sync + 'static {
     fn open(&self, url: &str, profile_id: Uuid, profile_name: &str) -> Result<String, String>;
 
+    /// `dashboard` asks the host to give the page the dashboard bridge.
     fn open_shortcut(
         &self,
         _shortcut_id: Uuid,
         url: &str,
         profile_id: Uuid,
         profile_name: &str,
+        _dashboard: bool,
     ) -> Result<String, String> {
         self.open(url, profile_id, profile_name)
+    }
+
+    /// Opens a panel at a given place. A backend that cannot place panels
+    /// answers `panel_placement_unsupported` instead of ignoring the request.
+    fn open_placed(
+        &self,
+        url: &str,
+        profile_id: Uuid,
+        profile_name: &str,
+        placement: &PanelPlacement,
+    ) -> Result<String, String> {
+        if placement.is_empty() {
+            self.open(url, profile_id, profile_name)
+        } else {
+            Err("panel_placement_unsupported".into())
+        }
     }
 
     fn supports_panel_management(&self) -> bool {
@@ -46,6 +64,10 @@ pub trait WindowOpener: Send + Sync + 'static {
         Err("Panel management is unavailable".into())
     }
     fn panel_action(&self, _id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
+        Err("Panel management is unavailable".into())
+    }
+    /// Navigates a panel to an already validated http(s) URL.
+    fn panel_navigate(&self, _id: &str, _url: &str) -> Result<PanelDescriptor, String> {
         Err("Panel management is unavailable".into())
     }
     fn supports_panel_layout(&self) -> bool {
@@ -80,16 +102,45 @@ struct ErrorBody {
     message: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ApiServer {
     token: Arc<RwLock<String>>,
+    events: Arc<events::EventBus>,
+}
+
+impl std::fmt::Debug for ApiServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiServer").finish_non_exhaustive()
+    }
 }
 
 impl ApiServer {
     pub fn new(token: String) -> Self {
         Self {
             token: Arc::new(RwLock::new(token)),
+            events: Arc::new(events::EventBus::new()),
         }
+    }
+
+    /// True while at least one client is listening on `GET /v1/events`. The
+    /// host uses it to decide whether a new window becomes an event or a panel.
+    pub fn has_event_subscribers(&self) -> bool {
+        self.events.has_subscribers()
+    }
+
+    /// A panel committed a navigation (`panel.navigated`).
+    pub fn emit_panel_navigated(&self, panel_id: &str, profile_id: Uuid, url: &str) {
+        self.events.navigated(panel_id, profile_id, url);
+    }
+
+    /// A panel's document title changed (`panel.title`).
+    pub fn emit_panel_title(&self, panel_id: &str, profile_id: Uuid, title: &str) {
+        self.events.title(panel_id, profile_id, title);
+    }
+
+    /// A panel asked for a new window (`panel.newWindow`).
+    pub fn emit_panel_new_window(&self, panel_id: &str, profile_id: Uuid, url: &str) {
+        self.events.new_window(panel_id, profile_id, url);
     }
 
     pub fn token(&self) -> String {
@@ -129,7 +180,7 @@ impl ApiServer {
             token: self.token.clone(),
             store: Arc::new(Mutex::new(store)),
             opener,
-            events: Arc::new(events::EventBus::new()),
+            events: self.events.clone(),
         };
         Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
@@ -580,6 +631,8 @@ struct CreateShortcut {
     #[serde(default)]
     fullscreen: bool,
     icon_id: Option<String>,
+    #[serde(default)]
+    dashboard: bool,
 }
 
 async fn create_shortcut(
@@ -648,6 +701,7 @@ async fn create_shortcut(
     let record = data.shortcuts.get_mut(&shortcut).expect("created shortcut");
     record.fullscreen = input.fullscreen;
     record.icon_id = input.icon_id;
+    record.dashboard = input.dashboard;
     if let Err(e) = store.save(&data) {
         return store_error(e);
     }
@@ -666,6 +720,7 @@ struct UpdateShortcut {
     profile: Option<String>,
     fullscreen: Option<bool>,
     icon_id: Option<Option<String>>,
+    dashboard: Option<bool>,
 }
 
 async fn update_shortcut(
@@ -753,6 +808,9 @@ async fn update_shortcut(
     }
     if let Some(value) = changes.fullscreen {
         shortcut.fullscreen = value;
+    }
+    if let Some(value) = changes.dashboard {
+        shortcut.dashboard = value;
     }
     match changes.icon_id {
         Some(Some(icon)) => {
@@ -873,10 +931,13 @@ async fn open_shortcut(
             )
         }
     };
-    match state
-        .opener
-        .open_shortcut(id, url.as_str(), profile.id, &profile.name)
-    {
+    match state.opener.open_shortcut(
+        id,
+        url.as_str(),
+        profile.id,
+        &profile.name,
+        shortcut.dashboard,
+    ) {
         Ok(window_id) => {
             state.events.opened(&window_id, profile.id);
             (
@@ -956,6 +1017,29 @@ mod tests {
             Ok("win-test".into())
         }
 
+        fn open_placed(
+            &self,
+            _url: &str,
+            _profile_id: Uuid,
+            _profile_name: &str,
+            placement: &PanelPlacement,
+        ) -> Result<String, String> {
+            Ok(if placement.is_empty() {
+                "win-test"
+            } else {
+                "win-placed"
+            }
+            .into())
+        }
+
+        fn panel_action(&self, id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
+            Ok(descriptor(id, "https://example.com/"))
+        }
+
+        fn panel_navigate(&self, id: &str, url: &str) -> Result<PanelDescriptor, String> {
+            Ok(descriptor(id, url))
+        }
+
         fn supports_panel_layout(&self) -> bool {
             true
         }
@@ -965,6 +1049,29 @@ mod tests {
                 return Err("layout_revision_conflict".into());
             }
             Ok(layout)
+        }
+    }
+
+    fn descriptor(id: &str, url: &str) -> PanelDescriptor {
+        PanelDescriptor {
+            panel_id: id.into(),
+            url: url.into(),
+            profile_id: Uuid::nil(),
+            profile: "default".into(),
+            visible: true,
+            title: String::new(),
+        }
+    }
+
+    /// A backend that can open pages but cannot place them.
+    struct PlainOpener;
+    impl WindowOpener for PlainOpener {
+        fn supports_panel_management(&self) -> bool {
+            true
+        }
+
+        fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
+            Ok("win-plain".into())
         }
     }
 
@@ -995,6 +1102,10 @@ mod tests {
 
     async fn send(path: &str, auth: Option<&str>, body: &'static str) -> Response {
         send_method("POST", path, auth, body).await
+    }
+
+    async fn send_owned(path: &str, auth: Option<&str>, body: String) -> Response {
+        send(path, auth, Box::leak(body.into_boxed_str())).await
     }
 
     async fn post_code(response: Response) -> (StatusCode, String) {
@@ -1298,12 +1409,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn layout_rejects_visible_overlap_as_unsupported() {
+    async fn layout_rejects_visible_overlap_with_equal_z() {
         let response = send_method(
             "PATCH",
             "/v1/panels/layout",
             Some("Bearer secret"),
-            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":100,"height":100,"z":0,"visible":true},{"id":"b","x":50,"y":50,"width":100,"height":100,"z":1,"visible":true}]}"#,
+            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":100,"height":100,"z":1,"visible":true},{"id":"b","x":50,"y":50,"width":100,"height":100,"z":1,"visible":true}]}"#,
         )
         .await;
         assert_eq!(
@@ -1312,6 +1423,259 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "layout_overlap_unsupported".into()
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn layout_accepts_overlap_when_z_differ_and_ignores_hidden_overlap() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":100,"height":100,"z":1,"visible":true},{"id":"b","x":50,"y":50,"width":100,"height":100,"z":2,"visible":true},{"id":"c","x":50,"y":50,"width":100,"height":100,"z":2,"visible":false}]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn navigate_action_validates_its_url() {
+        let path = "/v1/panels/win-test/actions";
+        let missing = send(path, Some("Bearer secret"), r#"{"action":"navigate"}"#).await;
+        assert_eq!(
+            post_code(missing).await,
+            (StatusCode::BAD_REQUEST, "invalid_request".into())
+        );
+        for url in ["javascript:alert(1)", "file:///etc/passwd", "example.com"] {
+            let body = format!(r#"{{"action":"navigate","url":"{url}"}}"#);
+            let response = send_owned(path, Some("Bearer secret"), body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "invalid_url".into()),
+                "{url}"
+            );
+        }
+        let unauthorized = send(
+            path,
+            None,
+            r#"{"action":"navigate","url":"https://a.test"}"#,
+        )
+        .await;
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        let ok = send(
+            path,
+            Some("Bearer secret"),
+            r#"{"action":"navigate","url":"https://docs.example.com/a"}"#,
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let bytes = to_bytes(ok.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["url"], "https://docs.example.com/a");
+        assert_eq!(json["title"], "");
+    }
+
+    #[tokio::test]
+    async fn history_actions_are_accepted() {
+        for action in ["back", "forward", "reload", "stop"] {
+            let body = format!(r#"{{"action":"{action}"}}"#);
+            let response =
+                send_owned("/v1/panels/win-test/actions", Some("Bearer secret"), body).await;
+            assert_eq!(response.status(), StatusCode::OK, "{action}");
+        }
+        let unknown = send(
+            "/v1/panels/win-test/actions",
+            Some("Bearer secret"),
+            r#"{"action":"teleport"}"#,
+        )
+        .await;
+        assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn panels_open_at_a_place_and_validate_geometry() {
+        let placed = send(
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":10,"y":20,"width":640,"height":480,"visible":false}"#,
+        )
+        .await;
+        assert_eq!(placed.status(), StatusCode::CREATED);
+        let bytes = to_bytes(placed.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["panelId"], "win-placed");
+        assert_eq!(json["visible"], false);
+        assert_eq!(json["title"], "");
+
+        for body in [
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":10,"y":20}"#,
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":-1,"y":0,"width":10,"height":10}"#,
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":0,"y":0,"width":0,"height":10}"#,
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":0,"y":0,"width":20000,"height":10}"#,
+        ] {
+            let response = send("/v1/panels", Some("Bearer secret"), body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "invalid_geometry".into()),
+                "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backend_that_cannot_place_panels_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let auth = ("authorization", "Bearer secret");
+        let plain = call(
+            &router,
+            "POST",
+            "/v1/panels",
+            &[auth],
+            r#"{"target":{"type":"web","url":"https://example.com"}}"#,
+        )
+        .await;
+        assert_eq!(plain.status(), StatusCode::CREATED);
+        let placed = call(
+            &router,
+            "POST",
+            "/v1/panels",
+            &[auth],
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":0,"y":0,"width":10,"height":10}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(placed).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".into()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_events_reach_subscribers_and_new_window_asks_for_a_listener() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into());
+        let router = server.router(store, Arc::new(TestOpener));
+        assert!(!server.has_event_subscribers());
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/events")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let id = Uuid::nil();
+        server.emit_panel_navigated("p1", id, "https://example.com/a");
+        server.emit_panel_title("p1", id, "Example");
+        server.emit_panel_new_window("p1", id, "https://example.com/b");
+        let mut seen = String::new();
+        for _ in 0..3 {
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            seen.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        assert!(server.has_event_subscribers());
+        assert!(seen.contains("event: panel.navigated"));
+        assert!(seen.contains(r#""payload":{"url":"https://example.com/a"}"#));
+        assert!(seen.contains("event: panel.title"));
+        assert!(seen.contains(r#""payload":{"title":"Example"}"#));
+        assert!(seen.contains("event: panel.newWindow"));
+        assert!(seen.contains(r#""disposition":"tab""#));
+        assert!(seen.contains(r#""panelId":"p1""#));
+        drop(stream);
+        assert!(!server.has_event_subscribers());
+    }
+
+    #[tokio::test]
+    async fn shortcuts_carry_the_dashboard_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+        let created = call(
+            &router,
+            "POST",
+            "/v1/shortcuts",
+            &[auth],
+            r#"{"name":"Office","url":"https://wick.example.com","dashboard":true}"#,
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let bytes = to_bytes(created.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["dashboard"], true);
+        let id = json["id"].as_str().unwrap().to_owned();
+        let path = format!("/v1/shortcuts/{id}");
+        let patched = call(&router, "PATCH", &path, &[auth], r#"{"dashboard":false}"#).await;
+        let bytes = to_bytes(patched.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["dashboard"], false);
+        let plain = call(
+            &router,
+            "POST",
+            "/v1/shortcuts",
+            &[auth],
+            r#"{"name":"Docs","url":"https://docs.example.com"}"#,
+        )
+        .await;
+        let bytes = to_bytes(plain.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["dashboard"], false);
+    }
+
+    #[tokio::test]
+    async fn new_operations_are_covered_by_the_cors_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let auth = ("authorization", "Bearer secret");
+        let foreign = call(
+            &router,
+            "POST",
+            "/v1/panels/win-test/actions",
+            &[auth, ("origin", "https://evil.example.com")],
+            r#"{"action":"navigate","url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+        call(
+            &router,
+            "PUT",
+            "/v1/origins",
+            &[auth],
+            r#"{"origins":["https://wick.example.com"]}"#,
+        )
+        .await;
+        let paired = call(
+            &router,
+            "POST",
+            "/v1/panels/win-test/actions",
+            &[auth, ("origin", "https://wick.example.com")],
+            r#"{"action":"reload"}"#,
+        )
+        .await;
+        assert_eq!(paired.status(), StatusCode::OK);
+        assert_eq!(
+            paired.headers()["access-control-allow-origin"],
+            "https://wick.example.com"
         );
     }
 

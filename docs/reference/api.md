@@ -31,6 +31,7 @@ Every error uses the same envelope:
 | 400 | `invalid_shortcut` | Shortcut name or `iconId` is invalid. |
 | 400 | `invalid_origin` | An origin is not a clean HTTP(S) origin. |
 | 400 | `invalid_layout`, `layout_invalid` | Layout geometry or item list is invalid. |
+| 400 | `invalid_geometry` | `x`, `y`, `width`, `height` on `POST /v1/panels` are partial or out of range. |
 | 401 | `unauthorized` | Token missing, wrong or rotated. |
 | 403 | `loopback_only` | The request did not come from a loopback address. |
 | 403 | `origin_not_allowed` | A browser page called from an origin that is not paired. |
@@ -39,7 +40,7 @@ Every error uses the same envelope:
 | 404 | `panel_not_found` | No panel with that ID in this session. |
 | 409 | `revision_conflict` | The layout `revision` is stale. Re-read and retry. |
 | 422 | `unsupported_capability` | This backend or target does not implement the operation. See [Capabilities](./capabilities). |
-| 422 | `layout_overlap_unsupported` | Visible layout rectangles overlap. |
+| 422 | `layout_overlap_unsupported` | Visible layout rectangles overlap **and share the same `z`**. |
 | 500 | `window_open_failed`, `panel_open_failed`, `panel_action_failed`, `panel_list_failed`, `layout_apply_failed`, `layout_read_failed`, `fullscreen_failed` | The host could not complete the native operation. |
 | 500 | `state_error` | Local state could not be read or written. |
 
@@ -98,7 +99,8 @@ A shortcut object:
   "url": "https://office.example.com/",
   "profileId": "7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10",
   "fullscreen": true,
-  "iconId": null
+  "iconId": null,
+  "dashboard": false
 }
 ```
 
@@ -120,12 +122,13 @@ dp -X POST http://127.0.0.1:19340/v1/shortcuts \
 | `profile` | string | Profile display name. Defaults to `default`. |
 | `fullscreen` | boolean | Default `false`. |
 | `iconId` | string | Optional, up to 256 characters. |
+| `dashboard` | boolean | Default `false`. When `true` and the page's origin is [paired](../guide/pair-a-website), the page gets the [dashboard bridge](../guide/build-a-browser#the-dashboard-bridge) (`window.__DOCKPANDA__`). |
 
 Returns `201` with the shortcut. Errors: `400 invalid_request | invalid_url | invalid_shortcut`, `404 profile_not_found`.
 
 ### `PATCH /v1/shortcuts/{id}`
 
-Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`. Set `"iconId": null` to clear the icon. Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
+Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`, `dashboard`. Set `"iconId": null` to clear the icon. Returns `200` with the updated shortcut. Errors: `400`, `404 shortcut_not_found`, `404 profile_not_found`.
 
 ### `DELETE /v1/shortcuts/{id}`
 
@@ -151,11 +154,12 @@ A panel descriptor:
   "url": "https://example.com/",
   "profileId": "7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10",
   "profile": "work",
-  "visible": true
+  "visible": true,
+  "title": "Example Domain"
 }
 ```
 
-Panel IDs are valid for the current session only. All panel endpoints return `422 unsupported_capability` when the backend does not manage panels.
+`title` is the page's document title and is an empty string until the page reports one. Panel IDs are valid for the current session only. All panel endpoints return `422 unsupported_capability` when the backend does not manage panels.
 
 ### `GET /v1/panels`
 
@@ -165,7 +169,7 @@ Returns an array of panel descriptors.
 
 ```sh
 dp -X POST http://127.0.0.1:19340/v1/panels \
-  -d '{"target":{"type":"web","url":"https://example.com"},"profile":"work","slotId":"main"}'
+  -d '{"target":{"type":"web","url":"https://example.com"},"profile":"work","x":0,"y":0,"width":640,"height":480}'
 ```
 
 | Field | Type | |
@@ -173,8 +177,10 @@ dp -X POST http://127.0.0.1:19340/v1/panels \
 | `target` | object | **Required.** `{ "type": "web", "url": "…" }`. `{ "type": "native", … }` is defined but unsupported today. |
 | `profile` | string | Profile name. Defaults to `default`. |
 | `slotId` | string | Optional slot hint for dashboards. |
+| `x`, `y`, `width`, `height` | number | Optional. Where to open the panel, in logical pixels inside the launcher window (the same space as a layout item). Give all four or none: a partial or out-of-range set is `400 invalid_geometry`. A **placed** panel opens above the other placed panels and never hides them. |
+| `visible` | boolean | Optional, default `true`. `false` opens the panel hidden. |
 
-Returns `201` with the panel descriptor.
+Returns `201` with the panel descriptor. A backend that cannot place panels answers `422 unsupported_capability` when geometry is sent instead of ignoring it. Without geometry the behavior is unchanged: the panel fills the workspace and hides the previous one.
 
 ### `GET /v1/panels/layout`
 
@@ -189,7 +195,7 @@ Returns `201` with the panel descriptor.
 
 ### `PATCH /v1/panels/layout`
 
-Apply a full layout atomically. Coordinates are logical pixels relative to the workspace content area. Visible rectangles must not overlap. Send the `revision` you last read.
+Apply a full layout atomically. Coordinates are logical pixels relative to the workspace content area. Visible rectangles may overlap **only when their `z` differ**: items are applied from the lowest `z` to the highest and the highest is drawn on top and focused. Send the revision you last read **plus one**: the host accepts exactly the next revision and answers `409 revision_conflict` otherwise. Panels named in a layout are *placed*: showing one no longer hides the others.
 
 | Status | Code | When |
 |---|---|---|
@@ -197,7 +203,7 @@ Apply a full layout atomically. Coordinates are logical pixels relative to the w
 | `400` | `invalid_layout` / `layout_invalid` | Bad geometry (negative, non-finite, zero size, out of range), duplicate or empty IDs, more than 128 items. |
 | `404` | `panel_not_found` | A panel in the layout no longer exists. |
 | `409` | `revision_conflict` | Stale `revision`. |
-| `422` | `layout_overlap_unsupported` | Two visible items overlap. |
+| `422` | `layout_overlap_unsupported` | Two visible items overlap and have the same `z`. |
 
 ### `POST /v1/panels/{id}/actions`
 
@@ -205,7 +211,18 @@ Apply a full layout atomically. Coordinates are logical pixels relative to the w
 dp -X POST http://127.0.0.1:19340/v1/panels/win-42/actions -d '{"action":"maximize"}'
 ```
 
-`action` is one of `focus`, `hide`, `show`, `maximize`, `close`. Returns `200` with the descriptor after the action. Errors: `400 invalid_request`, `404 panel_not_found`, `500 panel_action_failed`.
+`action` is one of `focus`, `hide`, `show`, `maximize`, `close`, `back`, `forward`, `reload`, `stop` or `navigate`. Returns `200` with the descriptor after the action.
+
+`navigate` also needs a `url` (absolute `http://` or `https://`); the other actions ignore it:
+
+```sh
+dp -X POST http://127.0.0.1:19340/v1/panels/win-42/actions \
+  -d '{"action":"navigate","url":"https://docs.example.com/"}'
+```
+
+`back`, `forward`, `reload` and `stop` act on the panel's history and loading state. They return as soon as the command is sent; watch [`panel.navigated`](./events#event-types) for the result.
+
+Errors: `400 invalid_request` (unknown action, or `navigate` without `url`), `400 invalid_url`, `404 panel_not_found`, `500 panel_action_failed`.
 
 ## Window
 
@@ -237,7 +254,7 @@ Replace the list of paired origins (same body and response). At most 32 origins 
 
 ### `GET /v1/events`
 
-Server-Sent Events stream of panel lifecycle events. See [Events](./events).
+Server-Sent Events stream of panel lifecycle and browsing events (`panel.navigated`, `panel.title`, `panel.newWindow`). See [Events](./events).
 
 ## Capabilities
 

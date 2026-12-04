@@ -1,6 +1,19 @@
 /** Authenticated client for DockPanda's local loopback API. Keep the token in trusted local code. */
 export class DockPandaClient {
-  constructor({ baseUrl = "http://127.0.0.1:19340/v1", token, fetch: fetchImpl = globalThis.fetch }) {
+  /**
+   * Builds a client from the bridge DockPanda injects into a dashboard page
+   * (`window.__DOCKPANDA__`). It exists only in a page opened by a shortcut
+   * marked `dashboard: true` whose origin is paired, so nothing is copy-pasted.
+   */
+  static fromWindow(scope = globalThis, options = {}) {
+    const bridge = scope?.__DOCKPANDA__;
+    if (!bridge || typeof bridge.token !== "string") {
+      throw new Error("The DockPanda bridge is not available: open this page from a dashboard shortcut on a paired website");
+    }
+    return new DockPandaClient({ baseUrl: bridge.endpoint, token: bridge.token, ...options });
+  }
+
+  constructor({ baseUrl = "http://127.0.0.1:19340/v1", token, fetch: fetchImpl = (...args) => globalThis.fetch(...args) }) {
     if (!token || typeof token !== "string") throw new TypeError("A local API token is required");
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.token = token;
@@ -24,6 +37,15 @@ export class DockPandaClient {
     };
     this.panels = {
       list: () => this.#request("/panels"),
+      open: ({ url, profile, x, y, width, height, visible } = {}) => this.openPanel({
+        target: { type: "web", url },
+        ...definedOnly({ profile, x, y, width, height, visible }),
+      }),
+      navigate: (id, url) => this.#panelAction(id, "navigate", { url }),
+      back: (id) => this.#panelAction(id, "back"),
+      forward: (id) => this.#panelAction(id, "forward"),
+      reload: (id) => this.#panelAction(id, "reload"),
+      stop: (id) => this.#panelAction(id, "stop"),
       getLayout: () => this.#request("/panels/layout"),
       setLayout: (layout) => this.#request("/panels/layout", { method: "PATCH", body: layout }),
       focus: (id) => this.#panelAction(id, "focus"),
@@ -55,8 +77,8 @@ export class DockPandaClient {
     return this.#request("/panels", { method: "POST", body: request });
   }
 
-  #panelAction(id, action) {
-    return this.#request(`/panels/${encodeURIComponent(id)}/actions`, { method: "POST", body: { action } });
+  #panelAction(id, action, extra = {}) {
+    return this.#request(`/panels/${encodeURIComponent(id)}/actions`, { method: "POST", body: { action, ...extra } });
   }
 
   async *#events({ signal, lastEventId } = {}) {
@@ -100,6 +122,10 @@ export class DockPandaClient {
     if (!response.ok) throw await responseError(response);
     return response.status === 204 ? undefined : response.json();
   }
+}
+
+function definedOnly(values) {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 }
 
 async function responseError(response) {
