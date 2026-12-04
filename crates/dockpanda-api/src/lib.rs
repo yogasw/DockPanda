@@ -2,7 +2,7 @@
 
 use axum::{
     body::Bytes,
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -11,7 +11,7 @@ use axum::{
 use dockpanda_core::{
     validate_web_url, DomainError, OpenedWindow, PersistedState, Store, StoreError, WindowRequest,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex, RwLock},
@@ -20,6 +20,16 @@ use uuid::Uuid;
 
 pub trait WindowOpener: Send + Sync + 'static {
     fn open(&self, url: &str, profile_id: Uuid, profile_name: &str) -> Result<String, String>;
+
+    fn open_shortcut(
+        &self,
+        _shortcut_id: Uuid,
+        url: &str,
+        profile_id: Uuid,
+        profile_name: &str,
+    ) -> Result<String, String> {
+        self.open(url, profile_id, profile_name)
+    }
 }
 
 #[derive(Clone)]
@@ -91,8 +101,15 @@ impl ApiServer {
         };
         Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
+            .route("/v1/capabilities", get(get_capabilities))
             .route("/v1/windows", post(open_window))
             .route("/v1/profiles", get(list_profiles).post(create_profile))
+            .route("/v1/shortcuts", get(list_shortcuts).post(create_shortcut))
+            .route(
+                "/v1/shortcuts/{id}",
+                axum::routing::patch(update_shortcut).delete(delete_shortcut),
+            )
+            .route("/v1/shortcuts/{id}/open", post(open_shortcut))
             .with_state(state)
     }
 }
@@ -106,6 +123,66 @@ fn authorized(headers: &HeaderMap, expected: &RwLock<String>) -> bool {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .is_some_and(|v| !expected.is_empty() && v == expected.as_str())
+}
+
+#[derive(Serialize)]
+struct Capability {
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+#[derive(Serialize)]
+struct Capabilities {
+    #[serde(rename = "apiVersion")]
+    api_version: u32,
+    features: std::collections::BTreeMap<&'static str, Capability>,
+}
+
+async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let mut features = std::collections::BTreeMap::new();
+    for name in ["profiles", "windows", "shortcuts"] {
+        features.insert(
+            name,
+            Capability {
+                available: true,
+                reason: None,
+            },
+        );
+    }
+    for name in [
+        "apps",
+        "nativeWindows",
+        "panels",
+        "fullscreen",
+        "events",
+        "notifications",
+        "audio",
+        "recipes",
+        "extensions",
+    ] {
+        features.insert(
+            name,
+            Capability {
+                available: false,
+                reason: Some("This backend capability is not implemented yet"),
+            },
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(Capabilities {
+            api_version: 1,
+            features,
+        }),
+    )
+        .into_response()
 }
 
 async fn open_window(
@@ -252,6 +329,351 @@ async fn create_profile(
         return store_error(e);
     }
     (StatusCode::CREATED, Json(profile)).into_response()
+}
+
+async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    match lock_and_load(&state.store) {
+        Ok(data) => (
+            StatusCode::OK,
+            Json(data.shortcuts.into_values().collect::<Vec<_>>()),
+        )
+            .into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateShortcut {
+    name: String,
+    url: String,
+    profile: Option<String>,
+    #[serde(default)]
+    fullscreen: bool,
+    icon_id: Option<String>,
+}
+
+async fn create_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let input: CreateShortcut = match serde_json::from_slice(&body) {
+        Ok(input) => input,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must include a name and URL",
+            )
+        }
+    };
+    if input.icon_id.as_ref().is_some_and(|icon| {
+        icon.trim().is_empty() || icon.len() > 256 || icon.chars().any(char::is_control)
+    }) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "iconId is invalid",
+        );
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let shortcut = match data.create_shortcut(&input.name, &input.url, input.profile.as_deref()) {
+        Ok(shortcut) => shortcut.id,
+        Err(DomainError::ProfileNotFound) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                "profile_not_found",
+                "The requested profile does not exist",
+            )
+        }
+        Err(DomainError::InvalidUrl) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+    };
+    let record = data.shortcuts.get_mut(&shortcut).expect("created shortcut");
+    record.fullscreen = input.fullscreen;
+    record.icon_id = input.icon_id;
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::CREATED,
+        Json(data.shortcuts.get(&shortcut).expect("created shortcut")),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct UpdateShortcut {
+    name: Option<String>,
+    url: Option<String>,
+    profile: Option<String>,
+    fullscreen: Option<bool>,
+    icon_id: Option<Option<String>>,
+}
+
+async fn update_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let changes: UpdateShortcut = match serde_json::from_slice(&body) {
+        Ok(changes) => changes,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must be a JSON shortcut update",
+            )
+        }
+    };
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let profile_id = match changes.profile.as_deref() {
+        Some(name) => match data.profile_by_name(name) {
+            Some(profile) => Some(profile.id),
+            None => {
+                return error(
+                    StatusCode::NOT_FOUND,
+                    "profile_not_found",
+                    "The requested profile does not exist",
+                )
+            }
+        },
+        None => None,
+    };
+    let Some(shortcut) = data.shortcuts.get_mut(&id) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    };
+    if let Some(name) = changes.name {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_shortcut",
+                "Shortcut name is invalid",
+            );
+        }
+        shortcut.name = name.to_owned();
+    }
+    if let Some(url) = changes.url {
+        shortcut.url = match validate_web_url(&url) {
+            Ok(url) => url.to_string(),
+            Err(_) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_url",
+                    "URL must use HTTP or HTTPS",
+                )
+            }
+        };
+    }
+    if let Some(profile_id) = profile_id {
+        shortcut.profile_id = profile_id;
+    }
+    if let Some(value) = changes.fullscreen {
+        shortcut.fullscreen = value;
+    }
+    match changes.icon_id {
+        Some(Some(icon)) => {
+            if icon.trim().is_empty() || icon.len() > 256 || icon.chars().any(char::is_control) {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_shortcut",
+                    "iconId is invalid",
+                );
+            }
+            shortcut.icon_id = Some(icon);
+        }
+        Some(None) => shortcut.icon_id = None,
+        None => {}
+    }
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::OK,
+        Json(data.shortcuts.get(&id).expect("shortcut exists")),
+    )
+        .into_response()
+}
+
+async fn delete_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    if data.shortcuts.remove(&id).is_none() {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    }
+    match store.save(&data) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+async fn open_shortcut(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "A valid local bearer token is required",
+        );
+    }
+    let overrides: OpenOptions = if body.is_empty() {
+        OpenOptions::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(options) => options,
+            Err(_) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Options must be valid JSON",
+                )
+            }
+        }
+    };
+    let data = match lock_and_load(&state.store) {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let Some(shortcut) = data.shortcuts.get(&id) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        );
+    };
+    let Some(profile) = data.profiles.get(&shortcut.profile_id) else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "state_error",
+            "Shortcut references a missing profile",
+        );
+    };
+    let url = overrides.url.as_deref().unwrap_or(&shortcut.url);
+    let url = match validate_web_url(url) {
+        Ok(url) => url,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+    };
+    match state
+        .opener
+        .open_shortcut(id, url.as_str(), profile.id, &profile.name)
+    {
+        Ok(window_id) => (
+            StatusCode::OK,
+            Json(OpenedWindow {
+                window_id,
+                profile: profile.name.clone(),
+            }),
+        )
+            .into_response(),
+        Err(message) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "window_open_failed",
+            message,
+        ),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct OpenOptions {
+    url: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

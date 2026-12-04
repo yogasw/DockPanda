@@ -2,10 +2,34 @@ openapi: 3.1.0
 info:
   title: DockPanda Local API
   version: 1.0.0
-  description: Authenticated loopback API. Requests require Authorization: Bearer <local-token>.
+  description: "Authenticated loopback API. Requests require Authorization: Bearer <local-token>."
 servers:
   - url: http://127.0.0.1:19340/v1
+security:
+  - bearer: []
 paths:
+  /capabilities:
+    get:
+      summary: List supported operations and unavailable reasons for this backend
+      responses:
+        '200':
+          description: Backend capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apiVersion, features]
+                properties:
+                  apiVersion: { const: 1 }
+                  features:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required: [available]
+                      properties:
+                        available: { type: boolean }
+                        reason: { type: string }
+        '401': { description: Missing or invalid bearer token }
   /windows:
     post:
       summary: Open an HTTP or HTTPS URL in a profile window

@@ -3,7 +3,7 @@
 mod store;
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
 use thiserror::Error;
 use url::Url;
@@ -16,11 +16,10 @@ pub const DEFAULT_PROFILE_NAME: &str = "default";
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
-    /// Separate persistent webview data directory, keyed by stable ID rather than display name.
-    pub data_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Shortcut {
     pub id: Uuid,
     pub name: String,
@@ -59,7 +58,6 @@ impl Default for PersistedState {
         let profile = Profile {
             id,
             name: DEFAULT_PROFILE_NAME.into(),
-            data_dir: PathBuf::from("profiles").join(id.to_string()),
         };
         Self {
             schema_version: STORE_VERSION,
@@ -79,6 +77,10 @@ pub enum DomainError {
     DuplicateProfile,
     #[error("profile was not found")]
     ProfileNotFound,
+    #[error("shortcut name is empty or invalid")]
+    InvalidShortcutName,
+    #[error("shortcut was not found")]
+    ShortcutNotFound,
 }
 
 pub fn validate_web_url(raw: &str) -> Result<Url, DomainError> {
@@ -110,7 +112,6 @@ impl PersistedState {
             Profile {
                 id,
                 name: name.to_owned(),
-                data_dir: PathBuf::from("profiles").join(id.to_string()),
             },
         );
         Ok(self.profiles.get(&id).expect("inserted profile"))
@@ -119,6 +120,46 @@ impl PersistedState {
     pub fn resolve_profile(&self, name: Option<&str>) -> Result<&Profile, DomainError> {
         self.profile_by_name(name.unwrap_or(DEFAULT_PROFILE_NAME))
             .ok_or(DomainError::ProfileNotFound)
+    }
+
+    pub fn create_shortcut(
+        &mut self,
+        name: &str,
+        url: &str,
+        profile_name: Option<&str>,
+    ) -> Result<&Shortcut, DomainError> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(DomainError::InvalidShortcutName);
+        }
+        let url = validate_web_url(url)?.to_string();
+        let profile_id = self.resolve_profile(profile_name)?.id;
+        let id = Uuid::new_v4();
+        self.shortcuts.insert(
+            id,
+            Shortcut {
+                id,
+                name: name.to_owned(),
+                url,
+                profile_id,
+                fullscreen: false,
+                icon_id: None,
+            },
+        );
+        Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
+    }
+
+    pub fn update_shortcut_name(&mut self, id: Uuid, name: &str) -> Result<&Shortcut, DomainError> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(DomainError::InvalidShortcutName);
+        }
+        let shortcut = self
+            .shortcuts
+            .get_mut(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        shortcut.name = name.to_owned();
+        Ok(shortcut)
     }
 }
 
@@ -146,7 +187,7 @@ mod tests {
         let default = state.resolve_profile(None).unwrap().clone();
         let office = state.create_profile("office").unwrap().clone();
         assert_ne!(default.id, office.id);
-        assert_ne!(default.data_dir, office.data_dir);
+        assert_ne!(default.id, office.id);
         assert_eq!(state.profile_by_name("OFFICE").unwrap().id, office.id);
         assert_eq!(
             state.create_profile("office"),

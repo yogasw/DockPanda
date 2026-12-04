@@ -18,3 +18,24 @@ test("surfaces stable API error codes", async () => {
   const client = new DockPandaClient({ token: "t", fetch: async () => new Response(JSON.stringify({ error: { code: "profile_not_found", message: "missing" } }), { status: 404 }) });
   await assert.rejects(client.open({ url: "https://example.com", profile: "gone" }), error => error.code === "profile_not_found" && error.status === 404);
 });
+
+test("reads events across chunk boundaries and supplies the last event ID", async () => {
+  const encoder = new TextEncoder();
+  const chunks = ["data: {\"id\":", "\"three\"}\r\n\r\n"];
+  const dockpanda = new DockPandaClient({
+    token: "token",
+    fetch: async (url, options) => {
+      assert.match(url, /\/events$/);
+      assert.equal(options.headers["Last-Event-ID"], "two");
+      return new Response(new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      }));
+    },
+  });
+  const events = [];
+  for await (const event of dockpanda.events.subscribe({ lastEventId: "two" })) events.push(event);
+  assert.deepEqual(events, [{ id: "three" }]);
+});

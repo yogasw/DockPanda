@@ -45,21 +45,11 @@ impl Store {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut tmp = self.path.clone();
-        tmp.set_extension(format!("tmp-{}", std::process::id()));
         let bytes = serde_json::to_vec_pretty(state)?;
-        let result = (|| {
-            use std::io::Write;
-            let mut file = fs::File::create(&tmp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&tmp, &self.path)?;
-            Ok::<_, io::Error>(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result?;
+        use std::io::Write;
+        let mut file = atomic_write_file::AtomicWriteFile::open(&self.path)?;
+        file.write_all(&bytes)?;
+        file.commit()?;
         Ok(())
     }
 }

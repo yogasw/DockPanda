@@ -33,6 +33,7 @@ jobs:
           package-manager-cache: false
       - name: Check Rust and SDK
         run: |
+          python scripts/stage-version.py
           cargo fmt --all -- --check
           cargo test --locked -p dockpanda-core -p dockpanda-api -p xtask
           cargo clippy --locked -p dockpanda-core -p dockpanda-api -p xtask --all-targets -- -D warnings
@@ -52,6 +53,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
+      - name: Stage version metadata
+        run: python scripts/stage-version.py
       - name: Build Windows installers
         working-directory: crates/dockpanda-host
         shell: bash
@@ -80,7 +83,7 @@ jobs:
           retention-days: 14
 
   unix:
-    if: inputs.candidate_ref != ''
+    if: inputs.candidate_ref != '' || github.base_ref == 'develop'
     strategy:
       fail-fast: false
       matrix:
@@ -96,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.candidate_ref }}
+          ref: ${{ inputs.candidate_ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -105,6 +108,8 @@ jobs:
       - name: Install Linux desktop dependencies
         if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install --yes libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+      - name: Stage version metadata
+        run: python3 scripts/stage-version.py
       - name: Build platform packages
         working-directory: crates/dockpanda-host
         shell: bash
