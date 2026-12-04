@@ -217,12 +217,16 @@ body.is-loading .progress { opacity: 1; }
   .card-open:hover { transform: translateY(-1px); }
 }
 .tile { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: var(--radius-md); background: hsl(var(--tile-h, 220) 55% 42%); color: #fff; font-size: var(--text-lg); font-weight: 700; }
+.tile.has-icon { background: color-mix(in srgb, var(--app-accent, var(--muted)) 16%, var(--surface)); border: 1px solid color-mix(in srgb, var(--app-accent, var(--border)) 45%, var(--border)); overflow: hidden; }
+.tile img, .app-preview-icon img, .app-title-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tile.has-icon img { width: 28px; height: 28px; }
+.card-open.is-app:hover { border-color: var(--app-accent, var(--accent)); }
 .card-text { min-width: 0; width: 100%; }
 .card-name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-1); min-width: 0; }
 .badge { max-width: 100%; padding: 1px var(--space-2); border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 12px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-fs { color: var(--muted); display: inline-flex; }
-.card-fs .icon { width: 14px; height: 14px; }
+.card-fs, .card-app { color: var(--muted); display: inline-flex; }
+.card-fs .icon, .card-app .icon { width: 14px; height: 14px; }
 .card-remove { position: absolute; top: var(--space-2); right: var(--space-2); width: 44px; height: 44px; margin: -6px -6px 0 0; opacity: 0; color: var(--muted); }
 .card:hover .card-remove, .card:focus-within .card-remove { opacity: 1; }
 .card-remove:hover { color: var(--danger); background: var(--danger-soft); }
@@ -356,3 +360,23 @@ input[role="switch"]:checked::before { translate: 18px 0; }
   .card-open, .btn, .chip, input, select { border: 1px solid CanvasText; }
   .chip[aria-pressed="true"], .menu-item[aria-checked="true"] { outline: 2px solid Highlight; }
 }
+
+/* ---------- Installed apps ---------- */
+.app-preview { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); min-width: 0; }
+.app-preview-icon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: var(--radius-md); background: color-mix(in srgb, var(--app-accent, var(--muted)) 16%, var(--surface)); border: 1px solid var(--border); overflow: hidden; color: var(--muted); }
+.app-preview-icon img { width: 32px; height: 32px; }
+.app-preview-icon .icon { width: 22px; height: 22px; }
+.app-preview-text { display: flex; flex-direction: column; min-width: 0; }
+.app-preview-text strong, .app-preview-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-preview-text small { color: var(--muted); font-size: var(--text-sm); }
+.app-preview-text small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.app-preview.is-busy .app-preview-icon { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .app-preview.is-busy .app-preview-icon { animation: none; } }
+
+.app-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
+.app-title[hidden] { display: none; }
+.app-title-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--app-accent, var(--muted)) 16%, var(--surface)); overflow: hidden; font-weight: 700; font-size: var(--text-sm); color: var(--text); }
+.app-title-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.is-app .address-form, body.is-app .profile-wrap { display: none; }
+body.is-app .toolbar { box-shadow: inset 0 -3px 0 var(--app-accent, transparent); }

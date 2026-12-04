@@ -82,6 +82,28 @@ paths:
       responses:
         '201': { description: Profile created }
         '400': { description: Invalid or duplicate profile name }
+  /apps/inspect:
+    post:
+      summary: Read a site's Web App Manifest, title and icon so a client can offer to install it as an app
+      description: >-
+        DockPanda fetches the page itself (http and https only, 5 s timeout, at most 5 redirects, 2 MB of HTML,
+        512 KB manifest, 256 KB icon), reads the manifest linked with rel="manifest" and picks the best icon
+        (purpose any, png, largest at least 96 px; then apple-touch-icon, then /favicon.ico) as a data: URL.
+        Without a manifest it returns the page title and favicon with hasManifest false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [url], properties: { url: { type: string, format: uri, pattern: '^https?://' } } }
+      responses:
+        '200':
+          description: What was found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppInspection' }
+        '400': { description: 'invalid_url: not an absolute http(s) URL, or invalid_request: no url in the body' }
+        '401': { description: Missing or wrong token }
+        '502': { description: 'fetch_failed: the page could not be loaded; the message says why' }
   /shortcuts:
     get:
       summary: List persisted shortcuts
@@ -92,6 +114,10 @@ paths:
       description: >-
         Set dashboard to true for a dashboard page. When it is opened on a paired origin, DockPanda defines
         window.__DOCKPANDA__ ({endpoint, token, version}; frozen, not enumerable) in that page.
+        To save a site as an installed app also send icon (base64 data: URL of a png, svg, webp or ico, at most
+        256 KB), themeColor (#rgb or #rrggbb) and standalone (open without the address bar where the host
+        supports it). isolated true creates a profile named app-<name> (-2, -3 on a clash) and uses it; it
+        cannot be combined with profile. The response includes icon, themeColor and standalone.
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:
@@ -101,6 +127,9 @@ paths:
       - $ref: '#/components/parameters/Id'
     patch:
       summary: Update an existing shortcut
+      description: >-
+        Accepts the same fields as creation. icon and themeColor accept null to clear them; isolated true moves
+        the shortcut to a new profile of its own.
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:
@@ -238,6 +267,20 @@ components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   schemas:
+    AppInspection:
+      type: object
+      required: [url, name, startUrl, hasManifest]
+      properties:
+        url: { type: string, description: The page URL after redirects }
+        name: { type: string, description: Manifest name, else short name, else page title, else host }
+        shortName: { type: [string, 'null'] }
+        startUrl: { type: string, description: Manifest start_url resolved against the manifest URL; the page URL without a manifest }
+        scope: { type: [string, 'null'] }
+        display: { type: [string, 'null'], description: 'Manifest display value, lower-cased (standalone, minimal-ui, fullscreen, browser)' }
+        themeColor: { type: [string, 'null'], description: '#rgb or #rrggbb; other color syntaxes are dropped' }
+        backgroundColor: { type: [string, 'null'] }
+        icon: { type: [string, 'null'], description: Best icon as a base64 data URL (png, svg, webp or ico) }
+        hasManifest: { type: boolean }
     OpenWindowRequest:
       type: object
       required: [url]

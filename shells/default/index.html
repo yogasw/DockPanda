@@ -27,6 +27,7 @@
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
+      <symbol id="i-app" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     </defs>
   </svg>
@@ -37,6 +38,11 @@
         <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
         <button class="icon-btn" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
         <button class="icon-btn" id="reload" type="button" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg></button>
+      </div>
+      <div class="app-title" id="app-title" hidden>
+        <span class="app-title-icon" id="app-title-icon" aria-hidden="true"></span>
+        <span class="app-title-name" id="app-title-name"></span>
+        <button class="icon-btn" id="app-show-address" type="button" aria-label="Show address bar" title="Show address bar (Ctrl+L)"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></button>
       </div>
       <form class="address-form" id="address-form" role="search" novalidate>
         <label class="sr-only" for="address">Address</label>
@@ -121,8 +127,14 @@
       </div>
       <p class="hint" id="preset-hint" hidden>Wick is paired when you save, so its page can use this app’s local API. You can unpair it later in Local API.</p>
       <div class="field"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+      <div class="app-preview" id="app-preview" aria-live="polite" hidden>
+        <span class="app-preview-icon" id="app-preview-icon" aria-hidden="true"></span>
+        <span class="app-preview-text"><strong id="app-preview-name"></strong><small id="app-preview-note"></small></span>
+      </div>
       <div class="field"><label for="server-name">Name</label><input id="server-name" maxlength="128" autocomplete="off" required></div>
       <div class="field"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
+      <label class="switch-row" for="server-isolated"><span><strong>Separate profile</strong><small>Keeps its own cookies and sign-ins, so it never shares them with other sites.</small></span><input id="server-isolated" type="checkbox" role="switch"></label>
+      <label class="switch-row" for="server-standalone"><span><strong>Open as app (no address bar)</strong><small>Shows the site on its own, like an installed app. Press Ctrl+L to show the address bar.</small></span><input id="server-standalone" type="checkbox" role="switch"></label>
       <label class="switch-row" for="server-fullscreen"><span><strong>Open in fullscreen</strong><small>Hides the launcher chrome. Press Esc to leave.</small></span><input id="server-fullscreen" type="checkbox" role="switch"></label>
       <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>

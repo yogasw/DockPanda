@@ -3,6 +3,24 @@
 // window.__TAURI__ is missing. Add #seed to the URL for 20 sample servers.
 
 
+/** A small generated SVG icon, as the inspect command would return it. */
+function previewIcon(letter, fill) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${fill}"/><text x="32" y="44" font-family="sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#fff">${letter}</text></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+/** Mock of the inspect_app command: the host name picks a fixture. */
+function previewInspect(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw new Error("URL must use HTTP or HTTPS"); }
+  const host = url.hostname;
+  if (/fail|down/.test(host)) throw new Error("could not load the page: connection timed out");
+  if (/plain/.test(host)) return { url: url.href, name: `${host} — Home`, shortName: null, startUrl: url.href, scope: null, display: null, themeColor: null, backgroundColor: null, icon: previewIcon("P", "#64748b"), hasManifest: false };
+  if (/noicon/.test(host)) return { url: url.href, name: "Quiet Site", shortName: null, startUrl: url.href, scope: null, display: null, themeColor: null, backgroundColor: null, icon: null, hasManifest: false };
+  const letter = host[0].toUpperCase();
+  const browserTab = /tab/.test(host);
+  return { url: url.href, name: `${letter}${host.split(".")[0].slice(1)} Mail`, shortName: `${letter}${host.split(".")[0].slice(1)}`, startUrl: new URL("/inbox", url).href, scope: new URL("/", url).href, display: browserTab ? "browser" : "standalone", themeColor: "#e8710a", backgroundColor: "#ffffff", icon: previewIcon(letter, "#e8710a"), hasManifest: true };
+}
+
 export function previewStore() {
   try { const saved = JSON.parse(localStorage.getItem("dockpanda-preview")); if (saved) return saved; } catch { /* fall through */ }
   const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], origins: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
@@ -10,6 +28,9 @@ export function previewStore() {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null }));
     seed.origins = ["https://wick.example.com"];
+    seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true };
+    seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
+    seed.shortcuts[5] = { ...seed.shortcuts[5], icon: previewIcon("G", "#16a34a"), themeColor: "#16a34a", standalone: false };
   }
   return seed;
 }
@@ -34,12 +55,21 @@ export async function previewInvoke(command, args = {}) {
       if (data.profiles.some((item) => item.name.toLowerCase() === args.name.toLowerCase())) throw new Error("profile already exists");
       const created = { id: `p${Date.now()}`, name: args.name }; data.profiles.push(created); previewSave(); return created;
     }
-    case "list_shortcuts": return data.shortcuts;
+    case "list_shortcuts": return [...data.shortcuts];
     case "create_shortcut": {
-      const profile = data.profiles.find((item) => item.name === args.profile) || data.profiles[0];
-      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null };
+      let profile = data.profiles.find((item) => item.name === args.profile) || data.profiles[0];
+      if (args.isolated) {
+        if (args.profile) throw new Error("isolated and profile cannot be used together");
+        const slug = args.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "app";
+        let name = `app-${slug}`;
+        for (let n = 2; data.profiles.some((item) => item.name === name); n += 1) name = `app-${slug}-${n}`;
+        profile = { id: `p${Date.now()}`, name };
+        data.profiles.push(profile);
+      }
+      const created = { id: `s${Date.now()}`, name: args.name, url: args.url, profileId: profile.id, fullscreen: Boolean(args.fullscreen), iconId: null, icon: args.icon ?? null, themeColor: args.themeColor ?? null, standalone: Boolean(args.standalone) };
       data.shortcuts.push(created); previewSave(); return created;
     }
+    case "inspect_app": return previewInspect(args.url);
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }
     case "open_web_window": return previewOpen(args.url);

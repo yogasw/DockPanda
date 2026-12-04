@@ -17,7 +17,7 @@ const mock = preview ? await import("./preview.js") : null;
 const invoke = preview ? mock.previewInvoke : (command, args) => tauri.core.invoke(command, args);
 const listen = preview ? mock.previewListen : (name, handler) => tauri.event.listen(name, handler);
 
-const state = { profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, preset: false, nameEdited: false };
+const state = { profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, preset: false, nameEdited: false, inspection: null, inspecting: null, standaloneTouched: false, app: null };
 
 /* ---------- helpers ---------- */
 
@@ -101,6 +101,7 @@ $("#address-form").addEventListener("submit", (event) => {
   let url;
   try { url = normalizeUrl(address.value); }
   catch (error) { showError(address.value.trim(), error, null); address.focus(); return; }
+  setAppMode(null);
   void run(url, () => invoke("open_web_window", { url, profile: currentProfile() }));
 });
 $("#error-retry").addEventListener("click", () => { if (state.retry) void state.retry(); });
@@ -232,6 +233,16 @@ const serverUrl = $("#server-url");
 const serverName = $("#server-name");
 const presetChip = $("#preset-wick");
 
+const safeColor = (value) => (typeof value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : "");
+const safeIcon = (value) => (typeof value === "string" && /^data:image\/(png|svg\+xml|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : "");
+const initialOf = (name) => (name.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
+/** The tile of a saved site: its real icon on its theme color, or a letter. */
+function tileFor(item) {
+  const src = safeIcon(item.icon);
+  const accent = safeColor(item.themeColor);
+  if (!src) return el("span", { class: "tile", "aria-hidden": "true", style: `--tile-h:${hueOf(item.name)}`, text: initialOf(item.name) });
+  return el("span", { class: "tile has-icon", "aria-hidden": "true", style: accent ? `--app-accent:${accent}` : "" }, el("img", { src, alt: "", decoding: "async" }));
+}
 function profileName(id) { const found = state.profiles.find((item) => item.id === id); return found ? found.name : "default"; }
 
 async function loadShortcuts() {
@@ -248,8 +259,10 @@ function renderShortcuts() {
   const cards = state.shortcuts.map((item) => {
     const badges = [el("span", { class: "badge", text: profileName(item.profileId), title: `Profile: ${profileName(item.profileId)}` })];
     if (item.fullscreen) badges.push(el("span", { class: "card-fs", title: "Opens in fullscreen" }, icon("expand")));
-    const open = el("button", { class: "card-open", type: "button", title: `${item.name} — ${item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => openShortcut(item, event.currentTarget) },
-      el("span", { class: "tile", "aria-hidden": "true", style: `--tile-h:${hueOf(item.name)}`, text: (item.name.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase() }),
+    if (item.standalone) badges.push(el("span", { class: "card-app", title: "Opens as an app, without the address bar" }, icon("app")));
+    const accent = safeColor(item.themeColor);
+    const open = el("button", { class: `card-open${accent ? " is-app" : ""}`, type: "button", style: accent ? `--app-accent:${accent}` : "", title: `${item.name} — ${item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => openShortcut(item, event.currentTarget) },
+      tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
     return el("li", { class: "card" }, open, remove);
@@ -259,12 +272,30 @@ function renderShortcuts() {
 }
 async function openShortcut(item, trigger) {
   address.value = item.url;
+  setAppMode(item.standalone ? item : null);
   await run(item.url, async () => {
     await invoke("open_shortcut", { id: item.id });
     if (item.fullscreen) await setFullscreen(true);
   });
-  if (state.view !== "panel") trigger?.focus?.();
+  if (state.view !== "panel") { setAppMode(null); trigger?.focus?.(); }
 }
+
+/* An installed app opens without the address bar: the toolbar keeps the same
+   height (the host places the page below it) but shows the app instead. */
+function setAppMode(item) {
+  state.app = item;
+  document.body.classList.toggle("is-app", Boolean(item));
+  $("#app-title").hidden = !item;
+  if (!item) { document.body.style.removeProperty("--app-accent"); return; }
+  const accent = safeColor(item.themeColor);
+  if (accent) document.body.style.setProperty("--app-accent", accent); else document.body.style.removeProperty("--app-accent");
+  $("#app-title-name").textContent = item.name;
+  const holder = $("#app-title-icon");
+  const src = safeIcon(item.icon);
+  holder.replaceChildren(src ? el("img", { src, alt: "" }) : document.createTextNode(initialOf(item.name)));
+}
+function showAddressBar() { setAppMode(null); address.focus(); address.select(); }
+$("#app-show-address").addEventListener("click", showAddressBar);
 async function removeShortcut(item) {
   try {
     await invoke("delete_shortcut", { id: item.id });
@@ -288,11 +319,94 @@ function openServerDialog(trigger) {
   setStatus($("#server-status"), "");
   fillProfiles($("#server-profile"), currentProfile());
   $("#server-fullscreen").checked = false;
+  serverIsolated.checked = false;
+  serverStandalone.checked = false;
+  state.standaloneTouched = false;
+  $("#server-profile").disabled = false;
+  resetInspection();
   void openDialog(serverDialog, trigger, serverUrl);
   if (address.value) {
-    try { serverUrl.value = normalizeUrl(address.value); prefillName(); } catch { /* keep empty */ }
+    try { serverUrl.value = normalizeUrl(address.value); prefillName(); void inspectServer(); } catch { /* keep empty */ }
   }
 }
+
+/* ---------- inspecting a site (manifest, icon, colors) ---------- */
+
+const serverIsolated = $("#server-isolated");
+const serverStandalone = $("#server-standalone");
+const appPreview = $("#app-preview");
+let inspectSeq = 0;
+const standaloneDisplays = ["standalone", "minimal-ui", "fullscreen"];
+
+function resetInspection() {
+  inspectSeq += 1;
+  state.inspection = null;
+  state.inspecting = null;
+  renderInspection();
+}
+function renderInspection(busy = false) {
+  const found = state.inspection && state.inspection.found;
+  appPreview.hidden = !busy && !state.inspection;
+  appPreview.classList.toggle("is-busy", busy);
+  const accent = found && safeColor(found.themeColor);
+  if (accent) appPreview.style.setProperty("--app-accent", accent); else appPreview.style.removeProperty("--app-accent");
+  const src = found && safeIcon(found.icon);
+  $("#app-preview-icon").replaceChildren(src ? el("img", { src, alt: "" }) : icon("globe"));
+  if (busy) { $("#app-preview-name").textContent = "Checking the site…"; $("#app-preview-note").textContent = "Looking for its name and icon."; return; }
+  if (!state.inspection) return;
+  if (!found) {
+    $("#app-preview-name").textContent = "Could not read the site";
+    $("#app-preview-note").textContent = `${state.inspection.error.replace(/\.?$/, ".")} You can still add it.`;
+  } else {
+    $("#app-preview-name").textContent = found.name;
+    $("#app-preview-note").textContent = found.hasManifest ? `Web app${found.display ? ` · ${found.display}` : ""}${src ? "" : " · no icon found"}` : `Plain website${src ? "" : " · no icon found"}`;
+  }
+}
+/** A bare site address opens at the app's own start page when it is on the same origin. */
+function appStartUrl(url, found) {
+  try {
+    const typed = new URL(url);
+    const start = found && found.startUrl ? new URL(found.startUrl) : null;
+    if (start && start.origin === typed.origin && typed.pathname === "/" && !typed.search && !typed.hash) return start.href;
+  } catch { /* keep what was typed */ }
+  return url;
+}
+async function inspectServer() {
+  let url;
+  try { url = normalizeUrl(serverUrl.value); } catch { return; }
+  if (state.inspection && state.inspection.requested === url) return;
+  const seq = ++inspectSeq;
+  renderInspection(true);
+  const task = (async () => {
+    let result;
+    try { result = { requested: url, found: await invoke("inspect_app", { url }) }; }
+    catch (error) { result = { requested: url, found: null, error: messageOf(error) }; }
+    if (seq !== inspectSeq) return;
+    state.inspection = result;
+    const found = result.found;
+    if (found) {
+      if (!state.nameEdited && found.name) serverName.value = found.name.slice(0, 128);
+      if (!state.standaloneTouched) serverStandalone.checked = standaloneDisplays.includes(found.display);
+    }
+    renderInspection();
+  })();
+  state.inspecting = task;
+  await task;
+  if (state.inspecting === task) state.inspecting = null;
+}
+serverUrl.addEventListener("blur", () => { void inspectServer(); });
+serverUrl.addEventListener("input", () => { if (state.inspection || state.inspecting) resetInspection(); });
+serverUrl.addEventListener("keydown", (event) => {
+  // First Enter looks the site up; Enter again (nothing changed) saves.
+  if (event.key !== "Enter" || event.isComposing) return;
+  let url;
+  try { url = normalizeUrl(serverUrl.value); } catch { return; }
+  if (state.inspection && state.inspection.requested === url) return;
+  event.preventDefault();
+  void inspectServer();
+});
+serverStandalone.addEventListener("change", () => { state.standaloneTouched = true; });
+serverIsolated.addEventListener("change", () => { $("#server-profile").disabled = serverIsolated.checked; });
 function prefillName() { if (!state.nameEdited) serverName.value = hostOf(serverUrl.value.includes("://") ? serverUrl.value : `https://${serverUrl.value}`); }
 serverUrl.addEventListener("input", prefillName);
 serverName.addEventListener("input", () => { state.nameEdited = serverName.value.trim() !== ""; });
@@ -311,8 +425,20 @@ $("#server-form").addEventListener("submit", async (event) => {
   const name = serverName.value.trim() || hostOf(url);
   buttons.forEach((button) => { button.disabled = true; });
   try {
-    const created = await invoke("create_shortcut", { name, url, profile: $("#server-profile").value, fullscreen: $("#server-fullscreen").checked });
+    if (state.inspecting) await state.inspecting;
+    const found = state.inspection && state.inspection.requested === url ? state.inspection.found : null;
+    const isolated = serverIsolated.checked;
+    const created = await invoke("create_shortcut", {
+      name, url: appStartUrl(url, found),
+      profile: isolated ? undefined : $("#server-profile").value,
+      fullscreen: $("#server-fullscreen").checked,
+      icon: found && found.icon ? found.icon : undefined,
+      themeColor: found && found.themeColor ? found.themeColor : undefined,
+      standalone: serverStandalone.checked,
+      isolated,
+    });
     state.shortcuts.push(created);
+    if (isolated) { state.profiles = await invoke("list_profiles"); refreshProfiles(); }
     if (state.preset) {
       const origin = new URL(url).origin;
       state.origins = await invoke("set_allowed_origins", { origins: [...new Set([...(await invoke("list_allowed_origins")), origin])] });
@@ -399,7 +525,7 @@ $("#origin-form").addEventListener("submit", async (event) => {
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") { event.preventDefault(); address.focus(); address.select(); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") { event.preventDefault(); showAddressBar(); }
   if (event.key === "Escape" && menu.hidden && !document.querySelector("dialog[open]") && state.fullscreen) void setFullscreen(false);
 });
 
