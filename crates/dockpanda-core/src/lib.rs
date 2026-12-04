@@ -1,11 +1,13 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
 mod deeplink;
+pub mod native;
 pub mod os_shortcut;
 mod store;
 pub mod update;
 
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
+pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
@@ -63,6 +65,21 @@ pub struct Shortcut {
     /// default: an installed app feels like an app, not a browser tab.
     #[serde(default)]
     pub show_address_bar: bool,
+    /// `web` opens `url` in a page panel; `native` embeds a desktop app's
+    /// window found through `native`. Saved state without a kind is `web`.
+    #[serde(default)]
+    pub kind: ShortcutKind,
+    /// What a `native` shortcut reopens. `url` stays empty for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeTarget>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ShortcutKind {
+    #[default]
+    Web,
+    Native,
 }
 
 /// Everything the launcher can set when it saves a site, in one place so the
@@ -147,6 +164,8 @@ pub enum DomainError {
     InvalidThemeColor,
     #[error("isolated and profile cannot be used together")]
     ProfileConflict,
+    #[error("native app target needs an executable path and an optional window title, without control characters")]
+    InvalidNativeTarget,
 }
 
 /// Checks a shortcut icon: a base64 `data:` URL with an allowed image type and
@@ -304,9 +323,33 @@ impl PersistedState {
                 theme_color: None,
                 standalone: false,
                 show_address_bar: false,
+                kind: ShortcutKind::Web,
+                native: None,
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
+    }
+
+    /// Saves a desktop app as a shortcut that reopens its window after a
+    /// restart. It uses the default profile; the profile does not apply to
+    /// native windows.
+    pub fn create_native_shortcut(
+        &mut self,
+        name: &str,
+        target: NativeTarget,
+    ) -> Result<&Shortcut, DomainError> {
+        target.validate()?;
+        let id = self
+            .create_shortcut(name, "https://native.invalid/", None)?
+            .id;
+        let record = self.shortcuts.get_mut(&id).expect("created shortcut");
+        record.url = String::new();
+        record.kind = ShortcutKind::Native;
+        record.native = Some(NativeTarget {
+            exe_path: target.exe_path.trim().to_owned(),
+            window_title: target.window_title,
+        });
+        Ok(self.shortcuts.get(&id).expect("created shortcut"))
     }
 
     /// Saves a site with its app fields. Nothing is changed when any field is
@@ -738,5 +781,45 @@ mod tests {
             state.create_profile("office"),
             Err(DomainError::DuplicateProfile)
         );
+    }
+
+    #[test]
+    fn native_shortcuts_round_trip_and_old_state_stays_web() {
+        let mut state = PersistedState::default();
+        let target = NativeTarget {
+            exe_path: " C:\\Tools\\Editor.exe ".into(),
+            window_title: Some("notes".into()),
+        };
+        let shortcut = state
+            .create_native_shortcut("Editor", target)
+            .unwrap()
+            .clone();
+        assert_eq!(shortcut.kind, ShortcutKind::Native);
+        assert!(shortcut.url.is_empty());
+        assert_eq!(
+            shortcut.native.as_ref().unwrap().exe_path,
+            "C:\\Tools\\Editor.exe"
+        );
+        let json = serde_json::to_string(&state).unwrap();
+        let back: PersistedState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state);
+        assert!(state
+            .create_native_shortcut(
+                "Bad",
+                NativeTarget {
+                    exe_path: String::new(),
+                    window_title: None
+                }
+            )
+            .is_err());
+        let web = state
+            .create_shortcut("Site", "https://a.example.com", None)
+            .unwrap()
+            .clone();
+        let mut value = serde_json::to_value(&web).unwrap();
+        value.as_object_mut().unwrap().remove("kind");
+        let old: Shortcut = serde_json::from_value(value).unwrap();
+        assert_eq!(old.kind, ShortcutKind::Web);
+        assert!(old.native.is_none());
     }
 }
