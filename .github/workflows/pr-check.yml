@@ -283,6 +283,8 @@ jobs:
         run: |
           set -euo pipefail
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/.github/gradle/central-mirror.gradle" "$HOME/.gradle/init.d/"
           # Gradle calls back into the CLI through `npm run tauri`, so the
           # CLI needs a local package.json here (created in CI only).
           printf '{"private":true,"scripts":{"tauri":"tauri"},"devDependencies":{"@tauri-apps/cli":"%s"}}\n' "$TAURI_CLI_VERSION" > package.json
