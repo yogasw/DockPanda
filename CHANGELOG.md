@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- The tasks page now links the evidence because features including pairing, deep links, batch releases, Pages, Gemini notes, and the release APK have been shipped. ([#32](https://github.com/yogasw/DockPanda/pull/32))
-- This update introduces an app-first shell featuring a dedicated app rail, per-app profiles and menus, hidden address bars, desktop shortcuts, enhanced update options, and improved touch and mobile navigation. ([#29](https://github.com/yogasw/DockPanda/pull/29))
-- The repository standardized its text to English, updated release-note summaries and changelog entries accordingly, and configured the changelog bot to automatically merge its own pull requests. ([#28](https://github.com/yogasw/DockPanda/pull/28))
-- To fix HTTP 429 errors from Maven Central, CI runners now use a Gradle init script to prioritize Google's Maven Central mirror for all builds. ([#26](https://github.com/yogasw/DockPanda/pull/26))
-- Documentation updates include a live landing page mock, a new agent skill, and instructions for installing the SDK directly from the GitHub Release tarball without using npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- Connect a site or app with Allow / Deny (no token copying), SDK DockPanda.connect(), plan in English ([#35](https://github.com/yogasw/DockPanda/pull/35))
+- Released features like pairing, deep links, batch releases, Pages, Gemini notes, and the release APK are now marked as done with links to their evidence on the tasks page. ([#32](https://github.com/yogasw/DockPanda/pull/32))
+- The update introduces a redesigned app-first shell with a dedicated app rail, per-app profiles, a hidden-by-default address bar, desktop shortcuts for servers, and enhanced update and navigation controls. ([#29](https://github.com/yogasw/DockPanda/pull/29))
+- chore: English-only repository text and auto-merged changelog ([#28](https://github.com/yogasw/DockPanda/pull/28))
+- To prevent HTTP 429 errors on runners, a CI-only Gradle init script now prioritizes Google's Maven Central mirror for all builds. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The documentation was updated to introduce a live landing app mock, a new agent skill alongside an llms.txt file, and a method for installing the SDK directly from a GitHub Release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
 
 ## v0.3.0 (2026-12-04)
 
