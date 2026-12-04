@@ -2,19 +2,19 @@
 
 ## Unreleased
 
-- Penambahan skrip inisialisasi Gradle khusus CI yang memprioritaskan cermin Maven Central milik Google berhasil mengatasi masalah galat HTTP 429 dari repositori utama. ([#26](https://github.com/yogasw/DockPanda/pull/26))
-- Perubahan mencakup peluncuran tiruan aplikasi halaman utama yang interaktif, penambahan keterampilan agen dan file llms.txt, serta instalasi SDK langsung dari tarball Rilis GitHub tanpa akun npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
-- Perubahan versi 0.3.0 meliputi penambahan fitur instal situs sebagai aplikasi, pembaru dalam aplikasi, APK pada rilis, berkas target pembuatan, serta rahasia opsional. ([#21](https://github.com/yogasw/DockPanda/pull/21))
-- Pembaruan ini menambahkan fitur pemeriksa pembaruan otomatis di aplikasi yang memverifikasi dan mengunduh penginstal terbaru dari rilis GitHub di berbagai platform. ([#19](https://github.com/yogasw/DockPanda/pull/19))
+- CI resolves Android Gradle dependencies from Google's Maven Central mirror first, which stops the HTTP 429 failures from the main repository. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The landing page app mock is animated, an agent skill and llms.txt are added, and the SDK installs straight from the GitHub Release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- Version 0.3.0: install sites as apps, in-app updater, APK in releases, build-targets file and optional secrets. ([#21](https://github.com/yogasw/DockPanda/pull/21))
+- An in-app updater checks GitHub Releases, downloads the installer for the platform and verifies it against the release checksums. ([#19](https://github.com/yogasw/DockPanda/pull/19))
 - CI: build targets file, APK in releases, optional secrets ([#17](https://github.com/yogasw/DockPanda/pull/17))
-- Pembaruan ini menambahkan fitur instalasi situs sebagai aplikasi mandiri dengan dukungan manifes, ikon, profil khusus, serta pembaruan pada SDK dan dokumentasi. ([#15](https://github.com/yogasw/DockPanda/pull/15))
+- Sites can be installed as standalone apps using their manifest, icon and an optional profile of their own, with SDK and docs updates. ([#15](https://github.com/yogasw/DockPanda/pull/15))
 
 ## v0.2.0 (2026-12-04)
 
 - chore: release 0.2.0 ([#12](https://github.com/yogasw/DockPanda/pull/12))
 - In-app browser API: tabs, navigation, new windows, dashboard bridge ([#10](https://github.com/yogasw/DockPanda/pull/10))
 
-[Bandingkan perubahan](https://github.com/yogasw/DockPanda/compare/v0.1.1...v0.2.0)
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.1.1...v0.2.0)
 
 
 ## v0.1.1 (2026-12-04)
