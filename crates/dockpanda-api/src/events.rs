@@ -27,6 +27,7 @@ struct PanelEvent {
 pub struct EventBus {
     recent: Mutex<VecDeque<PanelEvent>>,
     live: broadcast::Sender<PanelEvent>,
+    last_window: Mutex<Option<super::WindowState>>,
 }
 
 impl EventBus {
@@ -34,6 +35,7 @@ impl EventBus {
         Self {
             recent: Mutex::new(VecDeque::with_capacity(RETAINED_EVENTS)),
             live: broadcast::channel(RETAINED_EVENTS).0,
+            last_window: Mutex::new(None),
         }
     }
 
@@ -108,6 +110,27 @@ impl EventBus {
         }
         recent.push_back(event.clone());
         let _ = self.live.send(event);
+    }
+
+    /// The launcher window changed (`window.state`). It belongs to no panel.
+    pub fn window_state(&self, window: &super::WindowState) {
+        if let Ok(mut last) = self.last_window.lock() {
+            *last = Some(*window);
+        }
+        let payload = serde_json::to_value(window).unwrap_or_default();
+        self.emit("", Uuid::nil(), "window.state", payload);
+    }
+
+    /// Like [`EventBus::window_state`], but silent when nothing changed since
+    /// the last event.
+    pub fn window_state_if_changed(&self, window: &super::WindowState) {
+        let unchanged = self
+            .last_window
+            .lock()
+            .is_ok_and(|last| last.as_ref() == Some(window));
+        if !unchanged {
+            self.window_state(window);
+        }
     }
 
     /// A pairing request is waiting for the user (`connect.requested`).

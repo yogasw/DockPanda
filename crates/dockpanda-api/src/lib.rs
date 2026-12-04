@@ -5,11 +5,13 @@ mod events;
 mod inspect;
 mod panels;
 pub mod update;
+mod window;
 pub use connect::{ConnectPrompt, GrantView};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
 pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem, PanelPlacement};
+pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
     body::Bytes,
@@ -90,6 +92,32 @@ pub trait WindowOpener: Send + Sync + 'static {
     fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
         Err("Fullscreen is unavailable".into())
     }
+
+    /// True when the backend has a window of its own to control.
+    fn supports_window_control(&self) -> bool {
+        false
+    }
+    fn window_state(&self) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    /// Performs the action and returns the window as it is afterwards.
+    fn window_action(&self, _action: WindowAction) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_always_on_top(&self, _enabled: bool) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_window_size(&self, _size: WindowSize) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_window_position(&self, _position: WindowPosition) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    /// Writes the OS shortcut for a saved app and returns the file's path. A
+    /// backend without OS shortcuts answers `desktop_shortcut_unsupported`.
+    fn create_desktop_shortcut(&self, _shortcut_id: Uuid) -> Result<String, String> {
+        Err("desktop_shortcut_unsupported".into())
+    }
 }
 
 #[derive(Clone)]
@@ -141,6 +169,12 @@ impl ApiServer {
     /// host uses it to decide whether a new window becomes an event or a panel.
     pub fn has_event_subscribers(&self) -> bool {
         self.events.has_subscribers()
+    }
+
+    /// The launcher window changed on its own (the user resized, minimized or
+    /// focused it). Repeated identical states are dropped.
+    pub fn emit_window_state(&self, window: &WindowState) {
+        self.events.window_state_if_changed(window);
     }
 
     /// A panel committed a navigation (`panel.navigated`).
@@ -217,6 +251,25 @@ impl ApiServer {
             .route(
                 "/v1/window/fullscreen",
                 axum::routing::put(panels::set_fullscreen),
+            )
+            .route("/v1/window", get(window::get_window))
+            .route("/v1/window/actions", post(window::window_action))
+            .route(
+                "/v1/window/always-on-top",
+                axum::routing::put(window::set_always_on_top),
+            )
+            .route("/v1/window/size", axum::routing::put(window::set_size))
+            .route(
+                "/v1/window/position",
+                axum::routing::put(window::set_position),
+            )
+            .route(
+                "/v1/settings",
+                get(window::get_settings).put(window::put_settings),
+            )
+            .route(
+                "/v1/shortcuts/{id}/desktop-shortcut",
+                post(window::create_desktop_shortcut),
             )
             .route("/v1/apps/inspect", post(inspect_site))
             .route("/v1/apps", get(panels::unsupported_operation))
@@ -421,6 +474,16 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             Capability {
                 available,
                 reason: (!available).then_some("Panel management is unavailable on this backend"),
+            },
+        );
+    }
+    let window_available = state.opener.supports_window_control();
+    for name in ["window", "settings"] {
+        features.insert(
+            name,
+            Capability {
+                available: window_available,
+                reason: (!window_available).then_some("This backend has no desktop window"),
             },
         );
     }
@@ -2324,5 +2387,446 @@ mod tests {
         let grants = server.list_grants().unwrap();
         assert!(grants.iter().any(|g| g.local && g.name == "Tool"));
         assert!(server.revoke_grant("local:tool").unwrap());
+    }
+
+    /// A desktop-like backend whose window is a plain value.
+    #[derive(Default)]
+    struct WindowStub {
+        window: Mutex<WindowState>,
+        shortcut_calls: Mutex<Vec<Uuid>>,
+    }
+    impl WindowOpener for WindowStub {
+        fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
+            Ok("win-stub".into())
+        }
+        fn supports_window_control(&self) -> bool {
+            true
+        }
+        fn window_state(&self) -> Result<WindowState, String> {
+            Ok(*self.window.lock().unwrap())
+        }
+        fn window_action(&self, action: WindowAction) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            match action {
+                WindowAction::Minimize => window.minimized = true,
+                WindowAction::Maximize => window.maximized = true,
+                WindowAction::Unmaximize => window.maximized = false,
+                WindowAction::Restore => {
+                    window.minimized = false;
+                    window.maximized = false;
+                    window.visible = true;
+                }
+                WindowAction::Hide => window.visible = false,
+                WindowAction::Show => window.visible = true,
+                WindowAction::Focus => window.focused = true,
+                WindowAction::Close | WindowAction::Quit => return Err("closing".into()),
+            }
+            Ok(*window)
+        }
+        fn set_always_on_top(&self, enabled: bool) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.always_on_top = enabled;
+            Ok(*window)
+        }
+        fn set_window_size(&self, size: WindowSize) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.size = size;
+            Ok(*window)
+        }
+        fn set_window_position(&self, position: WindowPosition) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.position = position;
+            Ok(*window)
+        }
+        fn create_desktop_shortcut(&self, id: Uuid) -> Result<String, String> {
+            self.shortcut_calls.lock().unwrap().push(id);
+            Ok(format!("/home/user/Desktop/{id}.desktop"))
+        }
+    }
+
+    fn window_router(dir: &std::path::Path) -> (ApiServer, Router, Arc<WindowStub>) {
+        let store = Store::new(dir.join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into());
+        let stub = Arc::new(WindowStub::default());
+        let router = server.router(store, stub.clone());
+        (server, router, stub)
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_read_and_change_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let denied = call(&router, "GET", "/v1/window", &[], "").await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let initial = json_body(call(&router, "GET", "/v1/window", &[auth], "").await).await;
+        assert_eq!(initial["fullscreen"], false);
+        assert_eq!(initial["size"]["width"], 0.0);
+        assert!(initial["alwaysOnTop"].is_boolean());
+        let after = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/window/actions",
+                &[auth],
+                r#"{"action":"maximize"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(after["maximized"], true);
+        let top = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/always-on-top",
+                &[auth],
+                r#"{"enabled":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(top["alwaysOnTop"], true);
+        let sized = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/size",
+                &[auth],
+                r#"{"width":1024,"height":700.5}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sized["size"]["width"], 1024.0);
+        assert_eq!(sized["size"]["height"], 700.5);
+        let moved = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/position",
+                &[auth],
+                r#"{"x":-20,"y":40}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(moved["position"]["x"], -20.0);
+        let read = json_body(call(&router, "GET", "/v1/window", &[auth], "").await).await;
+        assert_eq!(read["maximized"], true);
+        assert_eq!(read["size"]["width"], 1024.0);
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_reject_bad_input_and_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        for (method, path, body) in [
+            ("POST", "/v1/window/actions", r#"{"action":"explode"}"#),
+            ("POST", "/v1/window/actions", "{}"),
+            ("PUT", "/v1/window/always-on-top", r#"{"enabled":"yes"}"#),
+            ("PUT", "/v1/window/size", r#"{"width":0,"height":100}"#),
+            ("PUT", "/v1/window/size", r#"{"width":100,"height":99999}"#),
+            ("PUT", "/v1/window/size", r#"{"width":100}"#),
+            ("PUT", "/v1/window/position", r#"{"x":"a","y":1}"#),
+            ("PUT", "/v1/window/position", r#"{"x":1e9,"y":1}"#),
+        ] {
+            let response = call(&router, method, path, &[auth], body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "invalid_request".to_owned()),
+                "{path} {body}"
+            );
+        }
+        let failed = call(
+            &router,
+            "POST",
+            "/v1/window/actions",
+            &[auth],
+            r#"{"action":"quit"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(failed).await,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "window_failed".to_owned()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_are_unavailable_without_a_desktop_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let auth = ("authorization", "Bearer secret");
+        for (method, path, body) in [
+            ("GET", "/v1/window", ""),
+            ("POST", "/v1/window/actions", r#"{"action":"hide"}"#),
+            ("PUT", "/v1/settings", r#"{"closeToTray":true}"#),
+        ] {
+            let response = call(&router, method, path, &[auth], body).await;
+            assert_eq!(
+                post_code(response).await,
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "unsupported_capability".to_owned()
+                ),
+                "{path}"
+            );
+        }
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["window"]["available"], false);
+        assert_eq!(caps["features"]["settings"]["available"], false);
+    }
+
+    #[tokio::test]
+    async fn capabilities_report_window_control_on_a_desktop_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["window"]["available"], true);
+        assert_eq!(caps["features"]["settings"]["available"], true);
+    }
+
+    #[tokio::test]
+    async fn grant_tokens_may_control_the_window_but_other_origins_may_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        let origin = ("origin", "https://app.example.com");
+        let ok = call(
+            &router,
+            "GET",
+            "/v1/window",
+            &[("authorization", "Bearer site-token"), origin],
+            "",
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let other = call(
+            &router,
+            "GET",
+            "/v1/window",
+            &[
+                ("authorization", "Bearer site-token"),
+                ("origin", "https://other.example.com"),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(other.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn settings_persist_partial_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let initial = json_body(call(&router, "GET", "/v1/settings", &[auth], "").await).await;
+        assert_eq!(initial["closeToTray"], false);
+        assert_eq!(initial["startMinimized"], false);
+        let first = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/settings",
+                &[auth],
+                r#"{"closeToTray":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(first["closeToTray"], true);
+        assert_eq!(first["startMinimized"], false);
+        let second = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/settings",
+                &[auth],
+                r#"{"startMinimized":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(second["closeToTray"], true);
+        assert_eq!(second["startMinimized"], true);
+        let saved = Store::new(dir.path().join("state.json")).load().unwrap();
+        assert!(saved.settings.close_to_tray && saved.settings.start_minimized);
+        for body in [
+            r#"{"closeToTray":"yes"}"#,
+            r#"{"launchAtLogin":true}"#,
+            "[]",
+        ] {
+            let response = call(&router, "PUT", "/v1/settings", &[auth], body).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn window_changes_become_window_state_events() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router, _stub) = window_router(dir.path());
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/events")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let auth = ("authorization", "Bearer secret");
+        call(
+            &router,
+            "POST",
+            "/v1/window/actions",
+            &[auth],
+            r#"{"action":"minimize"}"#,
+        )
+        .await;
+        let mut changed = WindowState::default();
+        changed.size = WindowSize {
+            width: 800.0,
+            height: 600.0,
+        };
+        server.emit_window_state(&changed);
+        server.emit_window_state(&changed);
+        let mut seen = String::new();
+        for _ in 0..2 {
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            seen.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        assert_eq!(seen.matches("event: window.state").count(), 2);
+        assert!(seen.contains(r#""minimized":true"#));
+        assert!(seen.contains(r#""width":800.0"#));
+        // The repeated identical state is dropped.
+        let more = tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
+        assert!(more.is_err());
+    }
+
+    #[tokio::test]
+    async fn shortcuts_accept_every_app_option_in_one_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let created = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        call(
+            &router,
+            "POST",
+            "/v1/profiles",
+            &[auth],
+            r#"{"name":"work"}"#,
+        )
+        .await;
+        let patched = json_body(
+            call(
+                &router,
+                "PATCH",
+                &format!("/v1/shortcuts/{id}"),
+                &[auth],
+                &format!(
+                    r#"{{"name":"Desk","showAddressBar":true,"standalone":true,"fullscreen":true,"profile":"work","icon":"{TINY_PNG}"}}"#
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(patched["name"], "Desk");
+        assert_eq!(patched["showAddressBar"], true);
+        assert_eq!(patched["standalone"], true);
+        assert_eq!(patched["fullscreen"], true);
+        assert_eq!(patched["icon"], TINY_PNG);
+    }
+
+    #[tokio::test]
+    async fn desktop_shortcut_endpoint_writes_through_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let created = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        let path = format!("/v1/shortcuts/{id}/desktop-shortcut");
+        let denied = call(&router, "POST", &path, &[], "").await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let ok = call(&router, "POST", &path, &[auth], "").await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+        let body = json_body(ok).await;
+        assert_eq!(body["path"], format!("/home/user/Desktop/{id}.desktop"));
+        assert_eq!(stub.shortcut_calls.lock().unwrap().len(), 1);
+        let missing = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{}/desktop-shortcut", Uuid::new_v4()),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(
+            post_code(missing).await,
+            (StatusCode::NOT_FOUND, "shortcut_not_found".to_owned())
+        );
+        let plain_dir = tempfile::tempdir().unwrap();
+        let store = Store::new(plain_dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let created = json_body(
+            call(
+                &plain,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let path = format!(
+            "/v1/shortcuts/{}/desktop-shortcut",
+            created["id"].as_str().unwrap()
+        );
+        let unsupported = call(&plain, "POST", &path, &[auth], "").await;
+        assert_eq!(
+            post_code(unsupported).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".to_owned()
+            )
+        );
     }
 }
