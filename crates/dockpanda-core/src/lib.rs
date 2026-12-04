@@ -33,6 +33,10 @@ pub struct Shortcut {
     pub fullscreen: bool,
     #[serde(default)]
     pub icon_id: Option<String>,
+    /// Opens the page with the dashboard bridge (`window.__DOCKPANDA__`) when
+    /// its origin is a paired website.
+    #[serde(default)]
+    pub dashboard: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -176,6 +180,7 @@ impl PersistedState {
                 profile_id,
                 fullscreen: false,
                 icon_id: None,
+                dashboard: false,
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
@@ -195,6 +200,13 @@ impl PersistedState {
         }
         self.allowed_origins = out;
         Ok(&self.allowed_origins)
+    }
+
+    /// Initialization script for a dashboard page. It defines
+    /// `window.__DOCKPANDA__` only when the page's own origin is one of the
+    /// paired websites, so no other page ever sees the token.
+    pub fn dashboard_bridge_script(&self, endpoint: &str, token: &str, version: &str) -> String {
+        dashboard_bridge_script(&self.allowed_origins, endpoint, token, version)
     }
 
     pub fn origin_allowed(&self, origin: &str) -> bool {
@@ -222,9 +234,56 @@ impl PersistedState {
     }
 }
 
+/// Builds the script behind [`PersistedState::dashboard_bridge_script`]. Every
+/// value is embedded as a JSON literal; the origin test runs inside the script,
+/// before anything is defined, and the object is frozen and not enumerable.
+pub fn dashboard_bridge_script(
+    origins: &[String],
+    endpoint: &str,
+    token: &str,
+    version: &str,
+) -> String {
+    let literal = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
+    let origins = serde_json::to_string(origins).unwrap_or_else(|_| "[]".into());
+    format!(
+        "(function(){{\
+var paired={origins};\
+if(window.top!==window||paired.indexOf(location.origin)===-1)return;\
+if(Object.prototype.hasOwnProperty.call(window,'__DOCKPANDA__'))return;\
+Object.defineProperty(window,'__DOCKPANDA__',{{value:Object.freeze({{endpoint:{endpoint},token:{token},version:{version}}}),enumerable:false,configurable:false,writable:false}});\
+}})();",
+        endpoint = literal(endpoint),
+        token = literal(token),
+        version = literal(version),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_shortcuts_default_to_off_and_the_bridge_checks_the_origin_first() {
+        let old: Shortcut = serde_json::from_str(
+            r#"{"id":"00000000-0000-0000-0000-000000000001","name":"a","url":"https://example.com/","profileId":"00000000-0000-0000-0000-000000000002"}"#,
+        )
+        .unwrap();
+        assert!(!old.dashboard);
+        let mut state = PersistedState::default();
+        state
+            .set_allowed_origins(&["https://wick.example.com".to_owned()])
+            .unwrap();
+        let script =
+            state.dashboard_bridge_script("http://127.0.0.1:19340/v1", "tok\"</script>", "0.2.0");
+        let check = script.find("paired.indexOf(location.origin)").unwrap();
+        let define = script.find("defineProperty").unwrap();
+        assert!(check < define);
+        assert!(script.contains(r#"["https://wick.example.com"]"#));
+        assert!(script.contains("Object.freeze"));
+        assert!(script.contains("enumerable:false"));
+        assert!(script.contains(r#""tok\"</script>""#));
+        assert!(!script.contains('\n'));
+    }
 
     #[test]
     fn accepts_only_absolute_http_urls() {

@@ -3,13 +3,18 @@ export interface OpenedWindow { windowId: string; profile: string }
 export interface Profile { id: string; name: string }
 export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
-export interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string }
-export interface Shortcut { id: string; name: string; url: string; profileId: string; fullscreen: boolean; iconId: string | null }
+export interface ShortcutInput { name: string; url: string; profile?: string; fullscreen?: boolean; iconId?: string; dashboard?: boolean }
+export interface Shortcut { id: string; name: string; url: string; profileId: string; fullscreen: boolean; iconId: string | null; dashboard: boolean }
 export type PanelTarget =
   | { type: "web"; url: string }
   | { type: "native"; appId: string; nativeWindowId?: string };
-export interface OpenPanelRequest { target: PanelTarget; profile?: string; slotId?: string }
-export interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean }
+/** Where a new panel goes, in logical pixels inside the launcher window. x, y, width and height go together. */
+export interface PanelPlacement { x?: number; y?: number; width?: number; height?: number; visible?: boolean }
+export interface OpenPanelRequest extends PanelPlacement { target: PanelTarget; profile?: string; slotId?: string }
+export interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string }
+export interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean; title: string }
+/** What `window.__DOCKPANDA__` holds on a dashboard page opened by DockPanda. */
+export interface DockPandaBridge { readonly endpoint: string; readonly token: string; readonly version: string }
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
@@ -18,17 +23,33 @@ export interface NativeWindow { id: string; title: string; actions: string[] }
 export interface NativeApp { id: string; name: string; iconId: string }
 export type NotificationPermission = "granted" | "denied" | "prompt";
 export type NotificationDelivery = "os" | "dashboard" | "silent";
-export interface DockPandaEvent {
+interface EventBase<Type extends string, Payload> {
   id: string;
-  type: string;
+  type: Type;
   timestamp: number;
   profileId: string;
-  panelId?: string;
-  payload: unknown;
+  panelId: string;
+  payload: Payload;
 }
+export type PanelChangedEvent = EventBase<"panel.changed", { action: string }>;
+export type PanelClosedEvent = EventBase<"panel.closed", { action: "closed" }>;
+/** A panel committed a navigation (not sent for history.pushState changes). */
+export type PanelNavigatedEvent = EventBase<"panel.navigated", { url: string }>;
+/** A panel's document title changed. */
+export type PanelTitleEvent = EventBase<"panel.title", { title: string }>;
+/** A page asked for a new window; open it as a tab. DockPanda has already denied the native popup. */
+export type PanelNewWindowEvent = EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+export type DockPandaEvent =
+  | PanelChangedEvent
+  | PanelClosedEvent
+  | PanelNavigatedEvent
+  | PanelTitleEvent
+  | PanelNewWindowEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
 export declare class DockPandaClient {
+  /** Builds a client from the bridge on a dashboard page; throws when `scope.__DOCKPANDA__` is missing. */
+  static fromWindow(scope?: { __DOCKPANDA__?: DockPandaBridge }, options?: { fetch?: typeof fetch }): DockPandaClient;
   constructor(options: { baseUrl?: string; token: string; fetch?: typeof fetch });
   open(request: OpenWindowRequest): Promise<OpenedWindow>;
   listProfiles(): Promise<Profile[]>;
@@ -49,6 +70,12 @@ export declare class DockPandaClient {
   windows: { listNative(appId: string): Promise<NativeWindow[]> };
   panels: {
     list(): Promise<Panel[]>;
+    open(options: OpenWebPanelOptions): Promise<Panel>;
+    navigate(id: string, url: string): Promise<Panel>;
+    back(id: string): Promise<Panel>;
+    forward(id: string): Promise<Panel>;
+    reload(id: string): Promise<Panel>;
+    stop(id: string): Promise<Panel>;
     getLayout(): Promise<Layout>;
     setLayout(layout: Layout): Promise<Layout>;
     focus(id: string): Promise<Panel>;
