@@ -3,6 +3,8 @@
 use dockpanda_api::WindowOpener;
 use tauri::Manager;
 
+mod extensions;
+
 fn main() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("DockPanda {}", env!("DOCKPANDA_VERSION"));
@@ -10,14 +12,12 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            use tauri::Manager;
             if let Some(window) = app.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
         .setup(|app| {
-            use tauri::Manager;
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let store = dockpanda_core::Store::new(root.join("state.json"));
@@ -57,7 +57,6 @@ async fn open_web_window(
     url: String,
     profile: Option<String>,
 ) -> Result<String, String> {
-    use tauri::Manager;
     ensure_trusted_shell(&window)?;
     let opener = AppWindowOpener::new(app.clone());
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -78,7 +77,6 @@ fn open_profile_window(
     existing_label: Option<String>,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
-    use tauri::Manager;
     use tauri::{Emitter, LogicalPosition, LogicalSize, WebviewBuilder, WindowEvent};
     let parsed = validate_web_url(url).map_err(|e| e.to_string())?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -114,6 +112,7 @@ fn open_profile_window(
             }
             allowed
         });
+    let builder = extensions::configure(builder, &root, profile.id)?;
     let webview = main
         .add_child(
             builder,
@@ -123,15 +122,29 @@ fn open_profile_window(
         .map_err(|e| e.to_string())?;
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
     let resize_handle = webview.clone();
+    let resize_app = app.clone();
+    let resize_label = label.clone();
     let parent = main.clone();
     main.on_window_event(move |event| {
         if let WindowEvent::Resized(size) = event {
             let scale = parent.scale_factor().unwrap_or(1.0);
-            let width = f64::from(size.width) / scale;
-            let height = (f64::from(size.height) / scale - 58.0).max(1.0);
+            let default_width = f64::from(size.width) / scale;
+            let default_height = (f64::from(size.height) / scale - 58.0).max(1.0);
+            let item = resize_app
+                .try_state::<PanelRegistry>()
+                .and_then(|registry| {
+                    registry
+                        .state
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.layout.get(&resize_label).cloned())
+                });
+            let (x, y, width, height) = item
+                .map(|item| (item.x, item.y, item.width, item.height))
+                .unwrap_or((0.0, 0.0, default_width, default_height));
             if let Ok(webview) = resize_handle.lock() {
                 let bounds = tauri::Rect {
-                    position: LogicalPosition::new(0.0, 58.0).into(),
+                    position: LogicalPosition::new(x, y + 58.0).into(),
                     size: LogicalSize::new(width, height).into(),
                 };
                 let _ = webview.set_bounds(bounds);
@@ -140,14 +153,26 @@ fn open_profile_window(
     });
     activate_webview(app, &label)?;
     if let Some(registry) = app.try_state::<PanelRegistry>() {
-        if let Ok(mut panels) = registry.0.lock() {
-            panels.insert(
+        if let Ok(mut state) = registry.state.lock() {
+            state.panels.insert(
                 label.clone(),
                 dockpanda_api::PanelDescriptor {
                     panel_id: label.clone(),
                     url: parsed.to_string(),
                     profile_id: profile.id,
                     profile: profile.name.clone(),
+                    visible: true,
+                },
+            );
+            state.layout.insert(
+                label.clone(),
+                dockpanda_api::PanelLayoutItem {
+                    id: label.clone(),
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                    z: 0,
                     visible: true,
                 },
             );
@@ -165,15 +190,21 @@ fn open_profile_window(
 struct ActivePanel(std::sync::Mutex<Option<String>>);
 
 #[derive(Default)]
-struct PanelRegistry(
-    std::sync::Mutex<std::collections::HashMap<String, dockpanda_api::PanelDescriptor>>,
-);
+struct PanelRegistry {
+    state: std::sync::Mutex<PanelRegistryState>,
+}
+
+#[derive(Default)]
+struct PanelRegistryState {
+    panels: std::collections::HashMap<String, dockpanda_api::PanelDescriptor>,
+    layout: std::collections::HashMap<String, dockpanda_api::PanelLayoutItem>,
+    revision: u64,
+}
 
 fn active_webview(
     app: &tauri::AppHandle,
     window: &tauri::Webview,
 ) -> Result<tauri::Webview, String> {
-    use tauri::Manager;
     ensure_trusted_shell(window)?;
     let label = app
         .state::<ActivePanel>()
@@ -187,22 +218,34 @@ fn active_webview(
 }
 
 fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
-    use tauri::Manager;
     let active = app.state::<ActivePanel>();
     let mut active = active
         .0
         .lock()
         .map_err(|_| "Active panel lock poisoned".to_owned())?;
-    if let Some(previous) = active.as_deref().filter(|previous| *previous != label) {
-        if let Some(webview) = app.get_webview(previous) {
-            let _ = webview.hide();
-        }
-        if let Some(registry) = app.try_state::<PanelRegistry>() {
-            if let Ok(mut panels) = registry.0.lock() {
-                if let Some(panel) = panels.get_mut(previous) {
+    if let Some(registry) = app.try_state::<PanelRegistry>() {
+        if let Ok(mut state) = registry.state.lock() {
+            let visible = state
+                .panels
+                .iter()
+                .filter(|(id, panel)| id.as_str() != label && panel.visible)
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
+            for id in visible {
+                if let Some(webview) = app.get_webview(&id) {
+                    let _ = webview.hide();
+                }
+                if let Some(panel) = state.panels.get_mut(&id) {
                     panel.visible = false;
                 }
+                if let Some(item) = state.layout.get_mut(&id) {
+                    item.visible = false;
+                }
             }
+        }
+    } else if let Some(previous) = active.as_deref().filter(|previous| *previous != label) {
+        if let Some(webview) = app.get_webview(previous) {
+            let _ = webview.hide();
         }
     }
     let webview = app
@@ -211,9 +254,12 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
     webview.show().map_err(|e| e.to_string())?;
     webview.set_focus().map_err(|e| e.to_string())?;
     if let Some(registry) = app.try_state::<PanelRegistry>() {
-        if let Ok(mut panels) = registry.0.lock() {
-            if let Some(panel) = panels.get_mut(label) {
+        if let Ok(mut state) = registry.state.lock() {
+            if let Some(panel) = state.panels.get_mut(label) {
                 panel.visible = true;
+            }
+            if let Some(item) = state.layout.get_mut(label) {
+                item.visible = true;
             }
         }
     }
@@ -256,9 +302,12 @@ fn hide_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<()
             webview.hide().map_err(|e| e.to_string())?;
         }
         if let Some(registry) = app.try_state::<PanelRegistry>() {
-            if let Ok(mut panels) = registry.0.lock() {
-                if let Some(panel) = panels.get_mut(&label) {
+            if let Ok(mut state) = registry.state.lock() {
+                if let Some(panel) = state.panels.get_mut(&label) {
                     panel.visible = false;
+                }
+                if let Some(item) = state.layout.get_mut(&label) {
+                    item.visible = false;
                 }
             }
         }
@@ -286,7 +335,6 @@ fn list_profiles(
     app: tauri::AppHandle,
     window: tauri::Webview,
 ) -> Result<Vec<dockpanda_core::Profile>, String> {
-    use tauri::Manager;
     ensure_trusted_shell(&window)?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let state = dockpanda_core::Store::new(root.join("state.json"))
@@ -301,7 +349,6 @@ fn create_profile(
     window: tauri::Webview,
     name: String,
 ) -> Result<dockpanda_core::Profile, String> {
-    use tauri::Manager;
     ensure_trusted_shell(&window)?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = dockpanda_core::Store::new(root.join("state.json"));
@@ -333,7 +380,6 @@ impl AppWindowOpener {
         &self,
         task: impl FnOnce(tauri::AppHandle) -> Result<R, String> + Send + 'static,
     ) -> Result<R, String> {
-        use tauri::Manager;
         let app = self.app.clone();
         let app_for_ui = app.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
@@ -409,13 +455,13 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
     }
 
     fn list_panels(&self) -> Result<Vec<dockpanda_api::PanelDescriptor>, String> {
-        use tauri::Manager;
         let registry = self.app.state::<PanelRegistry>();
-        let panels = registry
-            .0
+        let state = registry
+            .state
             .lock()
             .map_err(|_| "Panel registry lock poisoned".to_owned())?;
-        Ok(panels
+        Ok(state
+            .panels
             .values()
             .filter(|panel| self.app.get_webview(&panel.panel_id).is_some())
             .cloned()
@@ -433,13 +479,178 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
 
     fn set_fullscreen(&self, enabled: bool) -> Result<bool, String> {
         self.dispatch(move |app| {
-            use tauri::Manager;
             let window = app
                 .get_window("main")
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
             window.set_fullscreen(enabled).map_err(|e| e.to_string())?;
             window.is_fullscreen().map_err(|e| e.to_string())
         })
+    }
+
+    fn supports_panel_layout(&self) -> bool {
+        true
+    }
+
+    fn set_layout(
+        &self,
+        layout: dockpanda_api::PanelLayout,
+    ) -> Result<dockpanda_api::PanelLayout, String> {
+        self.dispatch(move |app| apply_panel_layout(&app, layout))
+    }
+}
+
+fn apply_panel_layout(
+    app: &tauri::AppHandle,
+    layout: dockpanda_api::PanelLayout,
+) -> Result<dockpanda_api::PanelLayout, String> {
+    layout.validate().map_err(str::to_owned)?;
+    let registry = app.state::<PanelRegistry>();
+    let (previous_revision, previous_items, descriptors) = {
+        let state = registry
+            .state
+            .lock()
+            .map_err(|_| "Panel registry lock poisoned".to_owned())?;
+        let expected = state.revision.saturating_add(1);
+        if layout.revision != expected {
+            return Err("layout_revision_conflict".into());
+        }
+        if layout.items.len() != state.panels.len()
+            || layout
+                .items
+                .iter()
+                .any(|item| !state.panels.contains_key(&item.id))
+        {
+            return Err("layout_invalid:must_include_every_panel_once".into());
+        }
+        let previous = state
+            .layout
+            .values()
+            .cloned()
+            .collect::<Vec<dockpanda_api::PanelLayoutItem>>();
+        if previous.len() != state.panels.len() {
+            return Err("layout_invalid:workspace_state_incomplete".into());
+        }
+        (state.revision, previous, state.panels.clone())
+    };
+    for item in &layout.items {
+        if app.get_webview(&item.id).is_none() || !descriptors.contains_key(&item.id) {
+            return Err("panel_not_found".into());
+        }
+    }
+
+    let restore = |items: &[dockpanda_api::PanelLayoutItem]| -> Result<(), String> {
+        let mut failures = Vec::new();
+        for item in items {
+            if let Some(webview) = app.get_webview(&item.id) {
+                let bounds = layout_bounds(item);
+                if let Err(error) = webview.set_bounds(bounds) {
+                    failures.push(error.to_string());
+                }
+                let result = if item.visible {
+                    webview.show()
+                } else {
+                    webview.hide()
+                };
+                if let Err(error) = result {
+                    failures.push(error.to_string());
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
+    };
+
+    let mut apply_error = None;
+    for item in &layout.items {
+        let Some(webview) = app.get_webview(&item.id) else {
+            apply_error = Some("Page panel is unavailable".to_owned());
+            break;
+        };
+        if let Err(error) = webview.set_bounds(layout_bounds(item)) {
+            apply_error = Some(error.to_string());
+            break;
+        }
+        let result = if item.visible {
+            webview.show()
+        } else {
+            webview.hide()
+        };
+        if let Err(error) = result {
+            apply_error = Some(error.to_string());
+            break;
+        }
+    }
+    if let Some(error) = apply_error {
+        return match restore(&previous_items) {
+            Ok(()) => Err(format!("layout_apply_failed:{error}")),
+            Err(rollback) => Err(format!(
+                "layout_apply_failed:{error}; rollback_failed:{rollback}"
+            )),
+        };
+    }
+
+    let active_state = app.state::<ActivePanel>();
+    let mut active = match active_state.0.lock() {
+        Ok(active) => active,
+        Err(_) => {
+            return match restore(&previous_items) {
+                Ok(()) => Err("layout_apply_failed:active_panel_lock_poisoned".into()),
+                Err(error) => Err(format!(
+                    "layout_apply_failed:active_panel_lock_poisoned; rollback_failed:{error}"
+                )),
+            }
+        }
+    };
+    let mut state = match registry.state.lock() {
+        Ok(state) => state,
+        Err(_) => {
+            drop(active);
+            return match restore(&previous_items) {
+                Ok(()) => Err("layout_apply_failed:panel_registry_lock_poisoned".into()),
+                Err(error) => Err(format!(
+                    "layout_apply_failed:panel_registry_lock_poisoned; rollback_failed:{error}"
+                )),
+            };
+        }
+    };
+    if state.revision != previous_revision {
+        drop(state);
+        drop(active);
+        let rollback = restore(&previous_items);
+        return match rollback {
+            Ok(()) => Err("layout_revision_conflict".into()),
+            Err(error) => Err(format!("layout_revision_conflict; rollback_failed:{error}")),
+        };
+    }
+    for item in &layout.items {
+        if let Some(descriptor) = state.panels.get_mut(&item.id) {
+            descriptor.visible = item.visible;
+        }
+        state.layout.insert(item.id.clone(), item.clone());
+    }
+    state.revision = layout.revision;
+    if !active.as_ref().is_some_and(|id| {
+        layout
+            .items
+            .iter()
+            .any(|item| item.id == *id && item.visible)
+    }) {
+        *active = layout
+            .items
+            .iter()
+            .find(|item| item.visible)
+            .map(|item| item.id.clone());
+    }
+    Ok(layout)
+}
+
+fn layout_bounds(item: &dockpanda_api::PanelLayoutItem) -> tauri::Rect {
+    tauri::Rect {
+        position: tauri::LogicalPosition::new(item.x, item.y + 58.0).into(),
+        size: tauri::LogicalSize::new(item.width, item.height).into(),
     }
 }
 
@@ -448,12 +659,12 @@ fn apply_panel_action(
     id: &str,
     action: dockpanda_api::PanelAction,
 ) -> Result<dockpanda_api::PanelDescriptor, String> {
-    use tauri::Manager;
     let Some(mut descriptor) = app
         .state::<PanelRegistry>()
-        .0
+        .state
         .lock()
         .map_err(|_| "Panel registry lock poisoned".to_owned())?
+        .panels
         .get(id)
         .cloned()
     else {
@@ -506,14 +717,18 @@ fn apply_panel_action(
         }
     }
     let registry = app.state::<PanelRegistry>();
-    let mut panels = registry
-        .0
+    let mut state = registry
+        .state
         .lock()
         .map_err(|_| "Panel registry lock poisoned".to_owned())?;
     if action == dockpanda_api::PanelAction::Close {
-        panels.remove(id);
+        state.panels.remove(id);
+        state.layout.remove(id);
     } else {
-        panels.insert(id.to_owned(), descriptor.clone());
+        state.panels.insert(id.to_owned(), descriptor.clone());
+        if let Some(item) = state.layout.get_mut(id) {
+            item.visible = descriptor.visible;
+        }
     }
     Ok(descriptor)
 }
@@ -542,7 +757,6 @@ fn rotate_api_token(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
 ) -> Result<ApiInfo, String> {
-    use tauri::Manager;
     ensure_trusted_shell(&window)?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let token = new_token();

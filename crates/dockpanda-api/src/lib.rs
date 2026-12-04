@@ -2,7 +2,7 @@
 
 mod events;
 mod panels;
-pub use panels::{PanelAction, PanelDescriptor};
+pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem};
 
 use axum::{
     body::Bytes,
@@ -43,6 +43,12 @@ pub trait WindowOpener: Send + Sync + 'static {
     }
     fn panel_action(&self, _id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
         Err("Panel management is unavailable".into())
+    }
+    fn supports_panel_layout(&self) -> bool {
+        false
+    }
+    fn set_layout(&self, _layout: PanelLayout) -> Result<PanelLayout, String> {
+        Err("Panel layout is unavailable".into())
     }
     fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
         Err("Fullscreen is unavailable".into())
@@ -129,7 +135,7 @@ impl ApiServer {
             )
             .route(
                 "/v1/panels/layout",
-                axum::routing::patch(panels::unsupported_operation),
+                axum::routing::patch(panels::set_layout),
             )
             .route("/v1/panels/{id}/actions", post(panels::panel_action))
             .route(
@@ -210,7 +216,6 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
     for name in [
         "apps",
         "nativeWindows",
-        "panelLayout",
         "notifications",
         "audio",
         "recipes",
@@ -234,6 +239,14 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             },
         );
     }
+    let layout_available = state.opener.supports_panel_layout();
+    features.insert(
+        "panelLayout",
+        Capability {
+            available: layout_available,
+            reason: (!layout_available).then_some("Panel layout is unavailable on this backend"),
+        },
+    );
     (
         StatusCode::OK,
         Json(Capabilities {
@@ -818,15 +831,31 @@ mod tests {
         ) -> Result<String, String> {
             Ok("win-test".into())
         }
+
+        fn supports_panel_layout(&self) -> bool {
+            true
+        }
+
+        fn set_layout(&self, layout: PanelLayout) -> Result<PanelLayout, String> {
+            if layout.revision != 1 {
+                return Err("layout_revision_conflict".into());
+            }
+            Ok(layout)
+        }
     }
 
-    async fn send(path: &str, auth: Option<&str>, body: &'static str) -> Response {
+    async fn send_method(
+        method: &str,
+        path: &str,
+        auth: Option<&str>,
+        body: &'static str,
+    ) -> Response {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
         let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
         let mut builder = Request::builder()
-            .method("POST")
+            .method(method)
             .uri(path)
             .header(CONTENT_TYPE, "application/json");
         if let Some(value) = auth {
@@ -838,6 +867,10 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
         let result = router.oneshot(request).await.unwrap();
         result
+    }
+
+    async fn send(path: &str, auth: Option<&str>, body: &'static str) -> Response {
+        send_method("POST", path, auth, body).await
     }
 
     async fn post_code(response: Response) -> (StatusCode, String) {
@@ -982,6 +1015,55 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "unsupported_capability".into()
             ),
+        );
+    }
+
+    #[tokio::test]
+    async fn layout_accepts_current_revision_and_returns_snapshot() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"win-test","x":0,"y":0,"width":640,"height":480,"z":0,"visible":true}]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["revision"], 1);
+        assert_eq!(json["items"][0]["id"], "win-test");
+    }
+
+    #[tokio::test]
+    async fn layout_rejects_stale_revision_with_conflict() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":2,"items":[]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::CONFLICT, "revision_conflict".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn layout_rejects_visible_overlap_as_unsupported() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":100,"height":100,"z":0,"visible":true},{"id":"b","x":50,"y":50,"width":100,"height":100,"z":1,"visible":true}]}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "layout_overlap_unsupported".into()
+            )
         );
     }
 }

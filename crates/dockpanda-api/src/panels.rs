@@ -20,6 +20,64 @@ pub struct PanelDescriptor {
     pub visible: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelLayoutItem {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub z: i32,
+    pub visible: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PanelLayout {
+    pub revision: u64,
+    pub items: Vec<PanelLayoutItem>,
+}
+
+impl PanelLayout {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.items.len() > 128 {
+            return Err("layout_invalid:too_many_items");
+        }
+        let mut ids = std::collections::HashSet::new();
+        for item in &self.items {
+            if item.id.is_empty() || !ids.insert(&item.id) {
+                return Err("layout_invalid:duplicate_or_empty_id");
+            }
+            if ![item.x, item.y, item.width, item.height]
+                .into_iter()
+                .all(f64::is_finite)
+                || item.x < 0.0
+                || item.y < 0.0
+                || item.width <= 0.0
+                || item.height <= 0.0
+                || item.x + item.width > 16_384.0
+                || item.y + item.height > 16_384.0
+            {
+                return Err("layout_invalid:geometry_out_of_range");
+            }
+        }
+        for (index, a) in self.items.iter().enumerate() {
+            for b in self.items.iter().skip(index + 1) {
+                if a.visible
+                    && b.visible
+                    && a.x < b.x + b.width
+                    && a.x + a.width > b.x
+                    && a.y < b.y + b.height
+                    && a.y + a.height > b.y
+                {
+                    return Err("layout_overlap_unsupported");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PanelAction {
@@ -132,6 +190,70 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
             StatusCode::INTERNAL_SERVER_ERROR,
             "panel_list_failed",
             message,
+        ),
+    }
+}
+
+pub async fn set_layout(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state.token) {
+        return unauthorized();
+    }
+    if !state.opener.supports_panel_layout() {
+        return unsupported("Panel layout is unavailable on this backend");
+    }
+    let layout: PanelLayout = match serde_json::from_slice(&body) {
+        Ok(layout) => layout,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Invalid panel layout",
+            )
+        }
+    };
+    if let Err(code) = layout.validate() {
+        let (status, message) = match code {
+            "layout_overlap_unsupported" => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Overlapping visible panels are not supported by this backend",
+            ),
+            _ => (StatusCode::BAD_REQUEST, "Invalid panel layout geometry"),
+        };
+        let stable_code = if code == "layout_overlap_unsupported" {
+            code
+        } else {
+            "layout_invalid"
+        };
+        return error(status, stable_code, message);
+    }
+    match state.opener.set_layout(layout) {
+        Ok(layout) => Json(layout).into_response(),
+        Err(message) if message == "layout_revision_conflict" => error(
+            StatusCode::CONFLICT,
+            "revision_conflict",
+            "The panel layout revision is stale",
+        ),
+        Err(message) if message == "panel_not_found" => error(
+            StatusCode::NOT_FOUND,
+            "panel_not_found",
+            "A panel in the layout does not exist",
+        ),
+        Err(message) if message == "layout_overlap_unsupported" => {
+            unsupported("Overlapping visible panels are not supported by this backend")
+        }
+        Err(message) if message.starts_with("layout_invalid:") => error(
+            StatusCode::BAD_REQUEST,
+            "invalid_layout",
+            "The panel layout does not match the current workspace",
+        ),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "layout_apply_failed",
+            "The panel layout could not be applied",
         ),
     }
 }

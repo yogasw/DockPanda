@@ -125,6 +125,26 @@ paths:
       responses:
         '201': { description: Opened panel descriptor }
         '422': { $ref: '#/components/responses/Unsupported' }
+  /panels/layout:
+    patch:
+      summary: Apply an atomic, revisioned panel layout
+      description: Coordinates are logical pixels relative to the workspace content area. Visible rectangles must not overlap.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PanelLayout' }
+      responses:
+        '200':
+          description: Applied layout snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PanelLayout' }
+        '400': { description: Invalid geometry or workspace snapshot }
+        '401': { description: Missing or invalid bearer token }
+        '404': { description: A panel in the layout no longer exists }
+        '409': { description: Stale layout revision }
+        '422': { $ref: '#/components/responses/Unsupported' }
   /panels/{id}/actions:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -178,6 +198,25 @@ components:
       properties:
         windowId: { type: string }
         profile: { type: string }
+    PanelLayout:
+      type: object
+      required: [revision, items]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        items:
+          type: array
+          maxItems: 128
+          items:
+            type: object
+            required: [id, x, y, width, height, z, visible]
+            properties:
+              id: { type: string, minLength: 1 }
+              x: { type: number, minimum: 0 }
+              y: { type: number, minimum: 0 }
+              width: { type: number, exclusiveMinimum: 0 }
+              height: { type: number, exclusiveMinimum: 0 }
+              z: { type: integer }
+              visible: { type: boolean }
     ApiError:
       type: object
       required: [error]

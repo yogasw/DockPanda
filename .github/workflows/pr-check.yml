@@ -164,10 +164,18 @@ jobs:
           test -f "${packages[0]}"
           sudo apt-get install -y "$PWD/${packages[0]}"
           dockpanda --version | grep -F -- "$(cat VERSION)"
-          xvfb-run --auto-servernum dockpanda &
+          dbus-run-session -- xvfb-run --auto-servernum env NO_AT_BRIDGE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 dockpanda > "$RUNNER_TEMP/dockpanda-linux.log" 2>&1 &
           launcher=$!
           trap 'kill "$launcher" 2>/dev/null || true' EXIT
-          curl --fail --silent --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:19340/health
+          for attempt in {1..45}; do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:19340/health; then
+              exit 0
+            fi
+            kill -0 "$launcher" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/dockpanda-linux.log"
+          exit 1
       - name: Mount and launch macOS package
         if: matrix.target == 'macos'
         shell: bash

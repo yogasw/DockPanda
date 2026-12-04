@@ -33,28 +33,30 @@ try {
         throw "Expected executable version $Version"
     }
 
-    $process = Start-Process $path.FullName -PassThru
-    Start-Sleep -Seconds 8
-    $process.Refresh()
-    if ($process.HasExited) { throw "DockPanda exited during startup with code $($process.ExitCode)" }
-    if ($process.MainWindowHandle -eq 0) { throw 'DockPanda did not create its main window' }
     $api = 'http://127.0.0.1:19340'
     $profileRoot = Join-Path $env:APPDATA 'com.dockpanda.desktop'
     $tokenFile = Join-Path $profileRoot 'api-token'
-    $ready = $false
-    for ($attempt = 0; $attempt -lt 15; $attempt++) {
-        try {
-            $health = Invoke-WebRequest "$api/health" -TimeoutSec 2
-            if (($health.StatusCode -eq 204) -and (Test-Path $tokenFile)) {
-                $ready = $true
-                break
+    function Wait-LauncherReady($launcher) {
+        for ($attempt = 0; $attempt -lt 25; $attempt++) {
+            $launcher.Refresh()
+            if ($launcher.HasExited) {
+                throw "DockPanda exited during startup with code $($launcher.ExitCode)"
             }
-        }
-        catch {
+            if ($launcher.MainWindowHandle -ne 0 -and (Test-Path $tokenFile)) {
+                try {
+                    $health = Invoke-WebRequest "$api/health" -TimeoutSec 2
+                    if ($health.StatusCode -eq 204) { return }
+                }
+                catch {
+                    # The desktop host starts its local API on a background task.
+                }
+            }
             Start-Sleep -Seconds 1
         }
+        throw 'The installed launcher failed to create a window and respond on its local API'
     }
-    if (!$ready) { throw 'The installed launcher did not start its local API' }
+    $process = Start-Process $path.FullName -PassThru
+    Wait-LauncherReady $process
 
     $headers = @{ Authorization = "Bearer $((Get-Content $tokenFile -Raw).Trim())" }
     $fixtureUrl = 'http://127.0.0.1:19341'
@@ -64,7 +66,8 @@ try {
     Start-Sleep -Seconds 2
     Invoke-WebRequest "$fixtureUrl/health" -TimeoutSec 5 | Out-Null
 
-    function Open-TestPage($name, $phase) {
+    function Open-TestPage($name, $phase, $expected) {
+        if (!$expected) { $expected = $name }
         $url = "$fixtureUrl/$phase/$name"
         $profileName = "smoke-$name"
         $window = Invoke-RestMethod "$api/v1/windows" -Method Post -Headers $headers `
@@ -76,8 +79,8 @@ try {
             Start-Sleep -Milliseconds 500
         }
         if (!(Test-Path $proof)) { throw "The WebView never reached $url" }
-        if ($phase -ne 'seed' -and (Get-Content $proof -Raw) -ne $name) {
-            throw "Profile $profileName did not retain its own cookie during $phase"
+        if ($phase -ne 'seed' -and (Get-Content $proof -Raw) -ne $expected) {
+            throw "Profile $profileName did not return the expected result during $phase"
         }
         return $window.windowId
     }
@@ -101,9 +104,19 @@ try {
         throw 'The installed launcher did not shut down cleanly'
     }
     $process = Start-Process $path.FullName -PassThru
-    Start-Sleep -Seconds 8
+    Wait-LauncherReady $process
     foreach ($name in 'personal', 'work') { Open-TestPage $name 'restart' | Out-Null }
     Write-Host "Installed DockPanda $Version and verified two isolated profile cookies across restart"
+
+    $extensionRoot = Join-Path $profileRoot "profile-extensions\$($profiles[1])"
+    New-Item -Force -ItemType Directory -Path $extensionRoot | Out-Null
+    $extensionSource = Join-Path (Split-Path $PSScriptRoot -Parent) 'examples\mv3-local-witness'
+    Copy-Item $extensionSource -Destination $extensionRoot -Recurse
+    Open-TestPage 'work' 'seed' | Out-Null
+    Start-Sleep -Seconds 2
+    Open-TestPage 'work' 'extension' 'present' | Out-Null
+    Open-TestPage 'personal' 'extension' 'absent' | Out-Null
+    Write-Host 'Verified unpacked Manifest V3 content script only loaded in the opted-in profile'
 }
 finally {
     if ($fixture -and !$fixture.HasExited) { Stop-Process -Id $fixture.Id -Force }
