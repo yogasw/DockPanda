@@ -4,10 +4,13 @@ mod events;
 mod inspect;
 mod panels;
 pub mod update;
+pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
-pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem, PanelPlacement};
+pub use panels::{
+    PanelAction, PanelDescriptor, PanelKind, PanelLayout, PanelLayoutItem, PanelPlacement,
+};
 
 use axum::{
     body::Bytes,
@@ -87,6 +90,38 @@ pub trait WindowOpener: Send + Sync + 'static {
     }
     fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
         Err("Fullscreen is unavailable".into())
+    }
+
+    /// `None` when this backend can embed desktop app windows, otherwise why
+    /// not (shown to clients as the capability reason).
+    fn native_unavailable_reason(&self) -> Option<&'static str> {
+        Some("This backend capability is not implemented yet")
+    }
+    /// Running apps with embeddable windows.
+    fn list_native_apps(&self) -> Result<Vec<NativeApp>, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// The windows of one app; `app_not_found` when it is not running.
+    fn list_native_windows(&self, _app_id: &str) -> Result<Vec<NativeWindow>, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// Embeds a listed window as a panel. Errors `native_window_not_found` and
+    /// `native_window_already_embedded` get their own HTTP answers.
+    fn open_native_panel(
+        &self,
+        _window_id: &str,
+        _placement: &PanelPlacement,
+    ) -> Result<PanelDescriptor, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// Opens a saved native shortcut: shows its panel, or finds (and starts the
+    /// app if needed) and embeds its window.
+    fn open_native_shortcut(
+        &self,
+        _shortcut_id: Uuid,
+        _target: &NativeTarget,
+    ) -> Result<PanelDescriptor, String> {
+        Err("Native app panels are unavailable".into())
     }
 }
 
@@ -207,8 +242,8 @@ impl ApiServer {
                 axum::routing::put(panels::set_fullscreen),
             )
             .route("/v1/apps/inspect", post(inspect_site))
-            .route("/v1/apps", get(panels::unsupported_operation))
-            .route("/v1/apps/{id}/windows", get(panels::unsupported_operation))
+            .route("/v1/apps", get(panels::list_apps))
+            .route("/v1/apps/{id}/windows", get(panels::list_app_windows))
             .route(
                 "/v1/panels/{id}/notification-permission",
                 get(panels::unsupported_operation).post(panels::unsupported_operation),
@@ -395,19 +430,22 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             },
         );
     }
-    for name in [
-        "apps",
-        "nativeWindows",
-        "notifications",
-        "audio",
-        "recipes",
-        "extensions",
-    ] {
+    for name in ["notifications", "audio", "recipes", "extensions"] {
         features.insert(
             name,
             Capability {
                 available: false,
                 reason: Some("This backend capability is not implemented yet"),
+            },
+        );
+    }
+    let native = state.opener.native_unavailable_reason();
+    for name in ["apps", "nativeWindows"] {
+        features.insert(
+            name,
+            Capability {
+                available: native.is_none(),
+                reason: native,
             },
         );
     }
@@ -633,7 +671,13 @@ async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Re
 #[serde(rename_all = "camelCase")]
 struct CreateShortcut {
     name: String,
+    #[serde(default)]
     url: String,
+    /// `web` (default) or `native`.
+    #[serde(default)]
+    kind: dockpanda_core::ShortcutKind,
+    /// The program and window a `native` shortcut reopens.
+    native: Option<NativeTarget>,
     profile: Option<String>,
     #[serde(default)]
     fullscreen: bool,
@@ -739,6 +783,16 @@ async fn create_shortcut(
         Ok(data) => data,
         Err(e) => return store_error(e),
     };
+    if input.kind == dockpanda_core::ShortcutKind::Native {
+        return create_native_shortcut(&state, &store, data, input);
+    }
+    if input.native.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "native is only valid for kind native",
+        );
+    }
     let mut profile = input.profile.clone();
     if input.isolated {
         match data.create_app_profile(&input.name) {
@@ -780,6 +834,57 @@ async fn create_shortcut(
         Json(data.shortcuts.get(&shortcut).expect("created shortcut")),
     )
         .into_response()
+}
+
+/// Saves a desktop app as a shortcut that reopens its window after a restart.
+fn create_native_shortcut(
+    state: &ApiState,
+    store: &Store,
+    mut data: PersistedState,
+    input: CreateShortcut,
+) -> Response {
+    if let Some(reason) = state.opener.native_unavailable_reason() {
+        return unsupported_native(reason);
+    }
+    let Some(target) = input.native else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut needs native.exePath",
+        );
+    };
+    if !input.url.is_empty() || input.profile.is_some() || input.isolated || input.dashboard {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut has no url, profile or dashboard option",
+        );
+    }
+    let id = match data.create_native_shortcut(&input.name, target) {
+        Ok(shortcut) => shortcut.id,
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+    };
+    let record = data.shortcuts.get_mut(&id).expect("created shortcut");
+    record.fullscreen = input.fullscreen;
+    record.icon_id = input.icon_id;
+    record.icon = input.icon;
+    record.standalone = input.standalone;
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::CREATED,
+        Json(data.shortcuts.get(&id).expect("created shortcut")),
+    )
+        .into_response()
+}
+
+fn unsupported_native(message: &'static str) -> Response {
+    error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unsupported_capability",
+        message,
+    )
 }
 
 #[derive(Deserialize, Default)]
@@ -896,6 +1001,13 @@ async fn update_shortcut(
             );
         }
         shortcut.name = name.to_owned();
+    }
+    if changes.url.is_some() && shortcut.kind == dockpanda_core::ShortcutKind::Native {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut has no url",
+        );
     }
     if let Some(url) = changes.url {
         shortcut.url = match validate_web_url(&url) {
@@ -1079,6 +1191,32 @@ async fn open_shortcut(
             "Shortcut references a missing profile",
         );
     };
+    if shortcut.kind == dockpanda_core::ShortcutKind::Native {
+        let Some(target) = shortcut.native.as_ref() else {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "Native shortcut has no target",
+            );
+        };
+        if let Some(reason) = state.opener.native_unavailable_reason() {
+            return unsupported_native(reason);
+        }
+        return match state.opener.open_native_shortcut(id, target) {
+            Ok(panel) => {
+                state.events.opened(&panel.panel_id, panel.profile_id);
+                (
+                    StatusCode::OK,
+                    Json(OpenedWindow {
+                        window_id: panel.panel_id,
+                        profile: profile.name.clone(),
+                    }),
+                )
+                    .into_response()
+            }
+            Err(message) => panels::native_error(&message, "window_open_failed"),
+        };
+    }
     let url = overrides.url.as_deref().unwrap_or(&shortcut.url);
     let url = match validate_web_url(url) {
         Ok(url) => url,
@@ -1214,6 +1352,8 @@ mod tests {
     fn descriptor(id: &str, url: &str) -> PanelDescriptor {
         PanelDescriptor {
             panel_id: id.into(),
+            kind: PanelKind::Web,
+            native_window: None,
             url: url.into(),
             profile_id: Uuid::nil(),
             profile: "default".into(),
@@ -2069,5 +2209,240 @@ mod tests {
             router.oneshot(request("second")).await.unwrap().status(),
             StatusCode::OK
         );
+    }
+
+    /// A backend with two fake apps, one of which has two windows.
+    struct NativeOpener {
+        embedded: std::sync::Mutex<Vec<String>>,
+    }
+    impl NativeOpener {
+        fn new() -> Self {
+            Self {
+                embedded: Default::default(),
+            }
+        }
+        fn window(id: &str, title: &str) -> NativeWindow {
+            NativeWindow {
+                id: id.into(),
+                title: title.into(),
+                class_name: "Edit".into(),
+                rect: NativeRect {
+                    x: 1,
+                    y: 2,
+                    width: 300,
+                    height: 200,
+                },
+            }
+        }
+    }
+    impl WindowOpener for NativeOpener {
+        fn supports_panel_management(&self) -> bool {
+            true
+        }
+        fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
+            Ok("win-native-test".into())
+        }
+        fn native_unavailable_reason(&self) -> Option<&'static str> {
+            None
+        }
+        fn list_native_apps(&self) -> Result<Vec<NativeApp>, String> {
+            Ok(vec![NativeApp {
+                id: "app-1".into(),
+                name: "editor.exe".into(),
+                exe_path: "C:\\Tools\\editor.exe".into(),
+                window_count: 2,
+            }])
+        }
+        fn list_native_windows(&self, app_id: &str) -> Result<Vec<NativeWindow>, String> {
+            if app_id == "app-1" {
+                Ok(vec![
+                    Self::window("11", "notes"),
+                    Self::window("12", "todo"),
+                ])
+            } else {
+                Err("app_not_found".into())
+            }
+        }
+        fn open_native_panel(
+            &self,
+            window_id: &str,
+            placement: &PanelPlacement,
+        ) -> Result<PanelDescriptor, String> {
+            if !matches!(window_id, "11" | "12") {
+                return Err("native_window_not_found".into());
+            }
+            let mut embedded = self.embedded.lock().unwrap();
+            if embedded.iter().any(|id| id == window_id) {
+                return Err("native_window_already_embedded".into());
+            }
+            embedded.push(window_id.to_owned());
+            Ok(PanelDescriptor {
+                panel_id: format!("native-{window_id}"),
+                kind: PanelKind::Native,
+                native_window: Some(window_id.to_owned()),
+                url: String::new(),
+                profile_id: Uuid::nil(),
+                profile: String::new(),
+                visible: placement.visible.unwrap_or(true),
+                title: "notes".into(),
+            })
+        }
+        fn open_native_shortcut(
+            &self,
+            _: Uuid,
+            target: &NativeTarget,
+        ) -> Result<PanelDescriptor, String> {
+            assert!(target.exe_path.ends_with("editor.exe"));
+            self.open_native_panel("11", &PanelPlacement::default())
+        }
+    }
+
+    async fn native_router() -> (Router, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(NativeOpener::new()));
+        (router, dir)
+    }
+
+    async fn json_of(response: Response) -> serde_json::Value {
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn native_capabilities_follow_the_backend() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let json = json_of(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(json["features"]["apps"]["available"], true);
+        assert_eq!(json["features"]["nativeWindows"]["available"], true);
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let json = json_of(call(&plain, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(json["features"]["apps"]["available"], false);
+        assert!(json["features"]["nativeWindows"]["reason"].is_string());
+        for path in ["/v1/apps", "/v1/apps/app-1/windows"] {
+            let response = call(&plain, "GET", path, &[auth], "").await;
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn apps_and_windows_are_listed_and_need_auth() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        assert_eq!(
+            call(&router, "GET", "/v1/apps", &[], "").await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let apps = json_of(call(&router, "GET", "/v1/apps", &[auth], "").await).await;
+        assert_eq!(apps[0]["name"], "editor.exe");
+        assert_eq!(apps[0]["windowCount"], 2);
+        assert_eq!(apps[0]["exePath"], "C:\\Tools\\editor.exe");
+        let windows =
+            json_of(call(&router, "GET", "/v1/apps/app-1/windows", &[auth], "").await).await;
+        assert_eq!(windows[1]["id"], "12");
+        assert_eq!(windows[0]["class"], "Edit");
+        assert_eq!(windows[0]["rect"]["width"], 300);
+        let missing = call(&router, "GET", "/v1/apps/nope/windows", &[auth], "").await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn native_panels_open_with_placement_and_report_conflicts() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let body =
+            r#"{"nativeWindow":"11","x":10,"y":20,"width":640,"height":480,"visible":false}"#;
+        let response = call(&router, "POST", "/v1/panels", &[auth], body).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let panel = json_of(response).await;
+        assert_eq!(panel["kind"], "native");
+        assert_eq!(panel["nativeWindow"], "11");
+        assert_eq!(panel["visible"], false);
+
+        let again = call(&router, "POST", "/v1/panels", &[auth], body).await;
+        assert_eq!(again.status(), StatusCode::CONFLICT);
+        let gone = call(
+            &router,
+            "POST",
+            "/v1/panels",
+            &[auth],
+            r#"{"nativeWindow":"99"}"#,
+        )
+        .await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+        for bad in [
+            r#"{"nativeWindow":""}"#,
+            r#"{}"#,
+            r#"{"nativeWindow":"11","target":{"type":"web","url":"https://example.com"}}"#,
+            r#"{"nativeWindow":"12","x":1}"#,
+        ] {
+            let response = call(&router, "POST", "/v1/panels", &[auth], bad).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        // The older target form still reaches the same path.
+        let target = r#"{"target":{"type":"native","nativeWindow":"12"}}"#;
+        let response = call(&router, "POST", "/v1/panels", &[auth], target).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn native_shortcuts_are_saved_and_reopen_through_the_backend() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let body = r#"{"name":"Editor","kind":"native","native":{"exePath":"C:\\Tools\\editor.exe","windowTitle":"notes"}}"#;
+        let created = call(&router, "POST", "/v1/shortcuts", &[auth], body).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let shortcut = json_of(created).await;
+        assert_eq!(shortcut["kind"], "native");
+        assert_eq!(shortcut["url"], "");
+        assert_eq!(shortcut["native"]["windowTitle"], "notes");
+        let id = shortcut["id"].as_str().unwrap().to_owned();
+
+        let listed = json_of(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        assert_eq!(listed[0]["native"]["exePath"], "C:\\Tools\\editor.exe");
+
+        let opened = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/open"),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(opened.status(), StatusCode::OK);
+        assert_eq!(json_of(opened).await["windowId"], "native-11");
+
+        let url_patch = call(
+            &router,
+            "PATCH",
+            &format!("/v1/shortcuts/{id}"),
+            &[auth],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(url_patch.status(), StatusCode::BAD_REQUEST);
+
+        for bad in [
+            r#"{"name":"X","kind":"native"}"#,
+            r#"{"name":"X","kind":"native","native":{"exePath":" "}}"#,
+            r#"{"name":"X","kind":"native","url":"https://example.com","native":{"exePath":"a.exe"}}"#,
+            r#"{"name":"X","url":"https://example.com","native":{"exePath":"a.exe"}}"#,
+        ] {
+            let response = call(&router, "POST", "/v1/shortcuts", &[auth], bad).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let refused = call(&plain, "POST", "/v1/shortcuts", &[auth], body).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
