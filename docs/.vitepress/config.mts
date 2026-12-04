@@ -53,7 +53,8 @@ export default defineConfig({
             { text: 'Build an in-app browser', link: '/guide/build-a-browser' },
             { text: 'Deep links', link: '/guide/deep-links' },
             { text: 'Android and iOS', link: '/guide/mobile' },
-            { text: 'Build your own launcher', link: '/guide/build-your-own' }
+            { text: 'Build your own launcher', link: '/guide/build-your-own' },
+            { text: 'Use with AI agents', link: '/guide/ai-agents' }
           ]
         }
       ],
