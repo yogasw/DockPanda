@@ -5,7 +5,7 @@ Download installers from [GitHub Releases](https://github.com/yogasw/DockPanda/r
 | Platform | Package | Notes |
 |---|---|---|
 | Windows (x64) | `.msi` or `.exe` (NSIS) | Uses the system WebView2 runtime. |
-| macOS | `.dmg` | Drag `DockPanda.app` to Applications. |
+| macOS | `.dmg` | Drag `DockPanda.app` to Applications. The app is ad-hoc signed, not notarized: see [macOS says the app is damaged](#macos-says-the-app-is-damaged). |
 | Linux | `.deb` or `.AppImage` | Uses WebKitGTK. Tested on X11 and Wayland sessions. |
 | Android | `.apk` (debug build from CI) | Single-page mode. See [Android and iOS](./mobile). |
 | iOS | not installable yet | CI only compiles the library. See [Android and iOS](./mobile). |
@@ -84,3 +84,13 @@ The installers register the `dockpanda://` scheme on Windows, macOS and Linux (A
 See [Build your own launcher](./build-your-own) for the Rust and Tauri prerequisites.
 
 After the first install DockPanda can update itself; see [Updates](./updates).
+
+## macOS says the app is damaged
+
+DockPanda is signed ad hoc (no Apple Developer ID), so Gatekeeper does not trust it. On first launch macOS may block it. Either right-click the app, choose **Open**, then **Open** again, or clear the download quarantine once:
+
+```sh
+xattr -cr /Applications/DockPanda.app
+```
+
+Releases before 0.4.4 were not signed at all, and on Apple Silicon macOS reports those as "damaged and can't be opened". Clear the quarantine as above, or install 0.4.4 or newer.
