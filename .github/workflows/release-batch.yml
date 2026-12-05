@@ -46,9 +46,14 @@ jobs:
           git fetch origin develop
           git merge-base --is-ancestor "$develop_head" origin/develop || { echo "::error::Candidate is not on develop."; exit 1; }
           branch="promote/v$version"
-          existing=$(gh pr list --base master --head "$branch" --state open --json url --jq '.[0].url // empty')
+          existing=$(gh pr list --base master --head "$branch" --state open --json url,body,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0] // empty')
           if [[ -n $existing ]]; then
-            echo "$existing"
+            recorded=$(jq -r .body <<<"$existing" | sed -n 's/^Develop-Head: \([0-9a-f]\{40\}\)$/\1/p' | head -1)
+            [[ "$recorded" == "$develop_head" ]] || {
+              echo "::error::An existing promotion PR targets a different develop snapshot. Resolve it before retrying."
+              exit 1
+            }
+            jq -r .url <<<"$existing"
             exit 0
           fi
           master_version=$(git show origin/master:VERSION 2>/dev/null || true)
