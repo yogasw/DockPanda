@@ -283,34 +283,13 @@ listen("shortcut-unread", ({ payload }) => {
 
 /* ---------- theme: set by a connected app (theme-changed) or from the menu ---------- */
 
-// The host validates every theme before it is stored. The shell still treats it as data:
-// a mode attribute, inline custom properties and one <style> element (textContent only).
-const themeRoot = document.documentElement;
-let themeTokens = [];
-function isCustomTheme(theme) { return theme.mode !== "system" || Object.keys(theme.tokens).length > 0 || Boolean(theme.css); }
+// theme-boot.js (loaded in <head>) applied the cached theme before the first paint and owns
+// the apply logic. Here the host's stored theme is applied and the menu is brought in step.
 function applyTheme(value) {
-  const input = value && typeof value === "object" ? value : {};
-  const theme = {
-    mode: input.mode === "light" || input.mode === "dark" ? input.mode : "system",
-    tokens: input.tokens && typeof input.tokens === "object" ? input.tokens : {},
-    css: typeof input.css === "string" ? input.css : "",
-  };
-  if (theme.mode === "system") themeRoot.removeAttribute("data-theme");
-  else themeRoot.dataset.theme = theme.mode;
-  for (const name of themeTokens) themeRoot.style.removeProperty(name);
-  themeTokens = [];
-  for (const [name, token] of Object.entries(theme.tokens)) {
-    if (!/^--[a-z0-9-]{1,48}$/.test(name) || typeof token !== "string") continue;
-    themeRoot.style.setProperty(name, token);
-    themeTokens.push(name);
-  }
-  let style = document.getElementById("custom-theme");
-  if (theme.css) {
-    if (!style) { style = document.createElement("style"); style.id = "custom-theme"; document.head.append(style); }
-    style.textContent = theme.css;
-  } else if (style) style.remove();
+  const theme = window.dockpandaTheme.apply(value);
   for (const button of document.querySelectorAll("#theme-modes [data-theme-mode]")) button.setAttribute("aria-checked", String(button.dataset.themeMode === theme.mode));
-  $("#theme-reset").disabled = !isCustomTheme(theme);
+  $("#theme-reset").disabled = !window.dockpandaTheme.isCustom(theme);
+  return theme;
 }
 listen("theme-changed", ({ payload }) => applyTheme(payload));
 // The host may still be starting its local API: ask again a few times before giving up.
