@@ -56,7 +56,15 @@ Source: [`CONTRIBUTING.md`](https://github.com/yogasw/DockPanda/blob/develop/CON
 
 ## Choose what CI builds
 
-`.github/build-targets` lists the platforms pull requests build and releases publish, one per line: `windows`, `linux`, `macos`, `android`, `ios`. Delete a line, or put `#` in front of it, to skip that platform. Without the file, everything is built. The SDK always ships.
+Set these in GitHub under **Settings → Secrets and variables → Actions → Variables**. No file edit and no commit is needed; the next run picks them up.
+
+| Variable | Used for | Example |
+|---|---|---|
+| `DOCKPANDA_PR_TARGETS` | Platforms a pull request builds | `all !ios` |
+| `DOCKPANDA_RELEASE_TARGETS` | Platforms release and candidate builds produce and publish | `windows linux macos android` |
+| `DOCKPANDA_CI_SCOPE` | `full` turns the changed-files scoping off (see [CI scope](./ci-scope)); empty or `auto` keeps it | `full` |
+
+Words are separated by spaces or commas: `windows`, `linux`, `macos`, `android`, `ios`, `emulator` (the Android emulator smoke test), `all`, and `!name` to remove one. A list of only `!name` words starts from everything. A variable that is empty falls back to `.github/build-targets` (one platform per line, `#` skips a line), and without that file everything is built. `emulator` follows `android` when the list comes from the file or the default, but must be listed itself (or come from `all`) in a variable. The SDK always ships. Release targets must stay the same between the release pull request build and the merge that publishes it.
 
 ## Secrets are optional
 

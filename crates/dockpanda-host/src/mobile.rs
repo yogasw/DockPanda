@@ -330,6 +330,12 @@ fn revoke_grant(
 }
 
 /// Desktop-only controls answer harmlessly so the shared shell keeps working.
+/// Mobile apps are closed by the system, not by the app.
+#[tauri::command]
+fn shell_exit() -> Result<(), String> {
+    Err("Exit is not available on mobile".to_owned())
+}
+
 #[tauri::command]
 fn shell_fullscreen(enabled: Option<bool>) -> Result<bool, String> {
     let _ = enabled;
@@ -391,6 +397,7 @@ pub fn run() {
             navigate_forward,
             reload_active,
             shell_fullscreen,
+            shell_exit,
             hide_active_panel,
             show_active_panel,
             list_profiles,

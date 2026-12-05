@@ -149,6 +149,7 @@ function renderChrome() {
   avatar.style.setProperty("--tile-h", hueOf(name));
   profileChip.title = app ? `${app.name} uses the profile “${name}”` : `Profile for websites you open: ${name}`;
   profileChip.setAttribute("aria-label", `Profile: ${name}`);
+  $("#menu-profile-name").textContent = name;
 
   const showAddress = browsing || Boolean(app && app.showAddressBar);
   $("#address-form").hidden = !showAddress;
@@ -233,8 +234,9 @@ async function setFullscreen(enabled) {
   } catch (error) { announce(messageOf(error)); return; }
   const item = $("#fullscreen");
   item.setAttribute("aria-checked", String(state.fullscreen));
-  $("#fullscreen-state").textContent = state.fullscreen ? "On" : "";
+  $("#fullscreen-state").textContent = state.fullscreen ? "On" : "Off";
 }
+$("#menu-exit").addEventListener("click", () => { closePopovers(false); void invoke("shell_exit").catch(() => {}); });
 $("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
 
 /* Settings: window behavior that needs the desktop host and its tray icon. */
@@ -319,6 +321,12 @@ profileChip.addEventListener("click", () => {
   if (openPop && openPop.el === profilePop) { closePopovers(false, true); return; }
   renderProfileList();
   openPopover(profilePop, profileChip, "start");
+});
+// The profile is picked from the menu, next to the three dots, not from a header chip.
+$("#menu-profile-switch").addEventListener("click", () => {
+  closePopovers(false, true);
+  renderProfileList();
+  openPopover(profilePop, menuButton, "end");
 });
 for (const pop of [menu, profilePop]) {
   pop.addEventListener("keydown", (event) => {
