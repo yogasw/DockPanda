@@ -1,5 +1,6 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+pub mod apps;
 pub mod chrome;
 mod connect;
 mod deeplink;
@@ -11,9 +12,10 @@ pub mod theme;
 pub mod update;
 
 pub use connect::{
-    hash_token, local_origin, new_grant_token, unix_now, validate_connect_name, ConnectBroker,
-    ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant, DENY_COOLDOWN_SECS,
-    LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+    hash_token, local_origin, new_grant_token, normalize_scopes, unix_now, validate_connect_name,
+    ConnectBroker, ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant,
+    DENY_COOLDOWN_SECS, KNOWN_SCOPES, LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+    SCOPE_APPS_LAUNCH,
 };
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 pub use manifest::{
@@ -202,6 +204,8 @@ pub enum DomainError {
     TooManyGrants,
     #[error("app name must be 1 to 64 characters without control characters")]
     InvalidConnectName,
+    #[error("unknown permission scope")]
+    InvalidScope,
     #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
