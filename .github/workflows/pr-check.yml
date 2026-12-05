@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # What a pull request touches decides what runs (table: docs/project/ci-scope.md).
-      #   docs   only docs and markdown                       -> nothing
+      #   docs   only docs, any *.md and LICENSE               -> nothing
       #   ci     only workflow files                          -> workflow YAML is parsed, nothing builds
       #   light  shell, SDK, tests, examples, skills, contracts, docs, CI  -> verify only
       #   full   anything else (crates, Cargo, scripts, config) -> verify and every platform build
@@ -63,9 +63,9 @@ jobs:
           if [[ -z "$CANDIDATE_REF" && -n "$BASE_SHA" ]]; then
             changed=$(git diff --name-only "$BASE_SHA" HEAD)
             only() { [[ -n "$changed" ]] && ! grep -qEv "$1" <<< "$changed"; }
-            docs='^(docs/.+|README\.md|CONTRIBUTING\.md|AGENTS\.md|CHANGELOG\.md)$'
+            docs='^(docs/.+|.+\.md|LICENSE)$'
             ci='^\.github/workflows/[^/]+\.ya?ml$'
-            lightre="$docs|$ci|^(shells/.+|sdk/.+|tests/.+|examples/.+|skills/.+|contracts/.+|\.gitignore|LICENSE)$"
+            lightre="$docs|$ci|^(shells/.+|sdk/.+|tests/.+|examples/.+|skills/.+|contracts/.+|\.gitignore)$"
             if only "$docs"; then docs_only=true; scope=docs
             elif only "$docs|$ci"; then docs_only=true; scope=ci
             elif only "$lightre"; then light=true; scope=light

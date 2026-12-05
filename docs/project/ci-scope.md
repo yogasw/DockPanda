@@ -4,9 +4,9 @@ A pull request only runs the checks its changes can affect. The `changes` job in
 
 | Scope | Changed files (all of them must match) | What runs |
 |---|---|---|
-| `docs` | `docs/**`, `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CHANGELOG.md` | Nothing |
+| `docs` | `docs/**`, any `*.md` file anywhere, `LICENSE` | Nothing |
 | `ci` | the above plus `.github/workflows/*.yml` | Workflow YAML is parsed; nothing builds |
-| `light` | the above plus `shells/**`, `sdk/**`, `tests/**`, `examples/**`, `skills/**`, `contracts/**`, `.gitignore`, `LICENSE` | `verify` only: Rust unit tests, clippy, SDK tests, shell UX tests |
+| `light` | the above plus `shells/**`, `sdk/**`, `tests/**`, `examples/**`, `skills/**`, `contracts/**`, `.gitignore` | `verify` only: Rust unit tests, clippy, SDK tests, shell UX tests |
 | `full` | anything else: `crates/**`, `xtask/**`, `Cargo.*`, `VERSION`, `scripts/**`, `.github/build-targets`, `.github/gradle/**`, config files | `verify` and every platform build listed in `.github/build-targets` |
 
 One file outside a scope's list moves the whole pull request to the next wider scope. The log of the `changes` job prints the chosen scope (`Scope: light`).
