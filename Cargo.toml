@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dockpanda-core", "crates/dockpanda-api", "crates/dockpanda-host", "xtask"]
+members = ["crates/dockpanda-core", "crates/dockpanda-api", "crates/dockpanda-native", "crates/dockpanda-host", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

@@ -5,13 +5,17 @@
 
 use crate::{validate_web_url, DomainError};
 use url::Url;
+use uuid::Uuid;
 
 pub const LINK_SCHEME: &str = "dockpanda";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenLink {
-    pub url: Url,
-    pub profile: Option<String>,
+pub enum OpenLink {
+    /// `dockpanda://open?url=…`: any web address.
+    Web { url: Url, profile: Option<String> },
+    /// `dockpanda://open?shortcut=<id>`: a saved app. OS shortcuts use this,
+    /// so renaming the app or changing its address never breaks them.
+    Shortcut { id: Uuid },
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -20,13 +24,16 @@ pub enum LinkError {
     NotALink,
     #[error("unknown link action; only dockpanda://open is supported")]
     UnknownAction,
-    #[error("the link needs a url parameter")]
+    #[error("the link needs a url or shortcut parameter")]
     MissingUrl,
+    #[error("the shortcut parameter is not a valid id")]
+    InvalidShortcut,
     #[error(transparent)]
     Invalid(#[from] DomainError),
 }
 
-/// Parses `dockpanda://open?url=<absolute http(s) url>[&profile=<name>]`.
+/// Parses `dockpanda://open?url=<absolute http(s) url>[&profile=<name>]` or
+/// `dockpanda://open?shortcut=<uuid>`.
 /// `dockpanda:open?…` and `dockpanda:///open?…` are accepted too, since OSes
 /// differ in how they pass custom-scheme URLs.
 pub fn parse_open_link(raw: &str) -> Result<OpenLink, LinkError> {
@@ -43,15 +50,21 @@ pub fn parse_open_link(raw: &str) -> Result<OpenLink, LinkError> {
     }
     let mut url = None;
     let mut profile = None;
+    let mut shortcut = None;
     for (k, v) in link.query_pairs() {
         match k.as_ref() {
             "url" => url = Some(v.into_owned()),
+            "shortcut" => shortcut = Some(v.into_owned()),
             "profile" if !v.trim().is_empty() => profile = Some(v.trim().to_owned()),
             _ => {}
         }
     }
+    if let Some(shortcut) = shortcut {
+        let id = Uuid::parse_str(shortcut.trim()).map_err(|_| LinkError::InvalidShortcut)?;
+        return Ok(OpenLink::Shortcut { id });
+    }
     let url = validate_web_url(&url.ok_or(LinkError::MissingUrl)?)?;
-    Ok(OpenLink { url, profile })
+    Ok(OpenLink::Web { url, profile })
 }
 
 /// Finds the first open link among process arguments (Windows and Linux pass
@@ -82,12 +95,43 @@ mod tests {
             "dockpanda:///open?url=https://wick.example.com/chat&profile=work",
             "DOCKPANDA://OPEN?url=https://wick.example.com/chat&profile=work",
         ] {
-            let link = parse_open_link(raw).unwrap();
-            assert_eq!(link.url.as_str(), "https://wick.example.com/chat", "{raw}");
-            assert_eq!(link.profile.as_deref(), Some("work"));
+            let OpenLink::Web { url, profile } = parse_open_link(raw).unwrap() else {
+                panic!("{raw} should be a web link");
+            };
+            assert_eq!(url.as_str(), "https://wick.example.com/chat", "{raw}");
+            assert_eq!(profile.as_deref(), Some("work"));
         }
-        let plain = parse_open_link("dockpanda://open?url=https://example.com").unwrap();
-        assert_eq!(plain.profile, None);
+        let OpenLink::Web { profile, .. } =
+            parse_open_link("dockpanda://open?url=https://example.com").unwrap()
+        else {
+            panic!("a plain link is a web link");
+        };
+        assert_eq!(profile, None);
+    }
+
+    #[test]
+    fn parses_shortcut_links_in_every_os_shape() {
+        let id = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+        let expected = OpenLink::Shortcut {
+            id: Uuid::parse_str(id).unwrap(),
+        };
+        for raw in [
+            format!("dockpanda://open?shortcut={id}"),
+            format!("dockpanda:open?shortcut={id}"),
+            format!("dockpanda:///open?shortcut={id}"),
+            format!("DOCKPANDA://OPEN?shortcut={id}"),
+            // The shortcut wins over a url parameter: the saved app is the source of truth.
+            format!("dockpanda://open?url=https://example.com&shortcut={id}"),
+        ] {
+            assert_eq!(parse_open_link(&raw).unwrap(), expected, "{raw}");
+        }
+        for bad in ["", "abc", "123", "6f1c2d3e-4a5b-4c6d-8e7f"] {
+            assert_eq!(
+                parse_open_link(&format!("dockpanda://open?shortcut={bad}")),
+                Err(LinkError::InvalidShortcut),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
@@ -121,8 +165,10 @@ mod tests {
             "--flag",
             "dockpanda://open?url=https://example.com",
         ];
-        let link = link_from_args(args).unwrap().unwrap();
-        assert_eq!(link.url.as_str(), "https://example.com/");
+        let OpenLink::Web { url, .. } = link_from_args(args).unwrap().unwrap() else {
+            panic!("a web link");
+        };
+        assert_eq!(url.as_str(), "https://example.com/");
         assert!(link_from_args(["dockpanda.exe"]).is_none());
     }
 }

@@ -18,6 +18,11 @@ use tauri::{Emitter, Manager};
 
 /// Repository the updater reads. `cargo xtask` sets `DOCKPANDA_UPDATE_REPO`
 /// from `[update] repo` in `launcher.toml`; without it this is DockPanda's own.
+/// The release page of this build's repository (the About panel's links).
+pub(crate) fn repo_url() -> String {
+    format!("https://github.com/{}", repo())
+}
+
 fn repo() -> &'static str {
     option_env!("DOCKPANDA_UPDATE_REPO")
         .filter(|repo| validate_repo(repo).is_ok())
@@ -146,7 +151,10 @@ struct Progress {
 
 /// Downloads, verifies and hands over the installer. `update-progress`
 /// events carry `{received, total}`.
-pub(crate) async fn install(app: tauri::AppHandle) -> Result<InstallOutcome, String> {
+pub(crate) async fn install(
+    app: tauri::AppHandle,
+    reinstall: bool,
+) -> Result<InstallOutcome, String> {
     let platform = platform().ok_or_else(unavailable)?;
     if platform == Platform::Android {
         // Opening an APK needs the system package installer, which this app
@@ -160,15 +168,21 @@ pub(crate) async fn install(app: tauri::AppHandle) -> Result<InstallOutcome, Str
         return Err("An update is already being installed".into());
     }
     let worker = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || install_blocking(&worker, platform))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|result| result);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        install_blocking(&worker, platform, reinstall)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|result| result);
     state.installing.store(false, Ordering::SeqCst);
     result
 }
 
-fn install_blocking(app: &tauri::AppHandle, platform: Platform) -> Result<InstallOutcome, String> {
+fn install_blocking(
+    app: &tauri::AppHandle,
+    platform: Platform,
+    reinstall: bool,
+) -> Result<InstallOutcome, String> {
     let dir = app
         .path()
         .app_cache_dir()
@@ -177,19 +191,32 @@ fn install_blocking(app: &tauri::AppHandle, platform: Platform) -> Result<Instal
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
-    let prepared = dockpanda_api::update::prepare(
-        &dockpanda_api::update::UreqSource::default(),
-        repo(),
-        current_version(),
-        platform,
-        &dir,
-        &mut |received, total| {
-            if received == total || last_emit.elapsed() >= Duration::from_millis(100) {
-                last_emit = Instant::now();
-                let _ = app.emit_to("main", "update-progress", Progress { received, total });
-            }
-        },
-    )?;
+    let mut progress = |received, total| {
+        if received == total || last_emit.elapsed() >= Duration::from_millis(100) {
+            last_emit = Instant::now();
+            let _ = app.emit_to("main", "update-progress", Progress { received, total });
+        }
+    };
+    let source = dockpanda_api::update::UreqSource::default();
+    let prepared = if reinstall {
+        dockpanda_api::update::prepare_reinstall(
+            &source,
+            repo(),
+            current_version(),
+            platform,
+            &dir,
+            &mut progress,
+        )?
+    } else {
+        dockpanda_api::update::prepare(
+            &source,
+            repo(),
+            current_version(),
+            platform,
+            &dir,
+            &mut progress,
+        )?
+    };
     hand_over(app, platform, &prepared.path)
 }
 

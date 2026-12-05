@@ -25,7 +25,7 @@ if staged != source:
 lock = root / "Cargo.lock"
 source = lock.read_text()
 staged = re.sub(
-    r'(?m)^(\[\[package\]\]\nname = "(?:dockpanda-core|dockpanda-api|dockpanda-host|xtask)"\nversion = ")[^"]+(")',
+    r'(?m)^(\[\[package\]\]\nname = "(?:dockpanda-core|dockpanda-api|dockpanda-native|dockpanda-host|xtask)"\nversion = ")[^"]+(")',
     lambda match: f"{match[1]}{version}{match[2]}",
     source,
 )

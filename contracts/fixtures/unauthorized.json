@@ -1,0 +1,11 @@
+{
+  "description": "A request without a valid bearer token is rejected before anything runs.",
+  "steps": [
+    {
+      "auth": "none",
+      "sdk": { "call": "capabilities.get", "args": [] },
+      "request": { "method": "GET", "path": "/v1/capabilities" },
+      "response": { "status": 401, "body": { "error": { "code": "unauthorized", "message": "$string" } } }
+    }
+  ]
+}

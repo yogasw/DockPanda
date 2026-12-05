@@ -7,3 +7,4 @@
 - Use a feature branch and open a PR into develop. Run core/API tests, SDK tests, formatting, and the platform checks relevant to the change. Report what was verified on real platform runners.
 - Stable dependency and toolchain versions must be pinned and tested. Commit lockfiles with dependency changes.
 - Only a release batch promotes changes to master. Preserve the Develop-Head trailer and squash the batch into one commit.
+- English only, everywhere in this repository: code, comments, UI text, docs, CHANGELOG, release notes, commit messages, PR titles and bodies, and planning documents. Do not write Indonesian (or any other language) here, even when the request was written in another language.

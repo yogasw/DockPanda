@@ -49,11 +49,12 @@ export default defineConfig({
           text: 'Integrate',
           items: [
             { text: 'Use with wick', link: '/guide/wick' },
-            { text: 'Pair a website', link: '/guide/pair-a-website' },
+            { text: 'Connect a site or app', link: '/guide/connect-a-site' },
             { text: 'Build an in-app browser', link: '/guide/build-a-browser' },
             { text: 'Deep links', link: '/guide/deep-links' },
             { text: 'Android and iOS', link: '/guide/mobile' },
-            { text: 'Build your own launcher', link: '/guide/build-your-own' }
+            { text: 'Build your own launcher', link: '/guide/build-your-own' },
+            { text: 'Use with AI agents', link: '/guide/ai-agents' }
           ]
         }
       ],
@@ -78,6 +79,8 @@ export default defineConfig({
           text: 'Project',
           items: [
             { text: 'Tasks & roadmap', link: '/project/tasks' },
+            { text: 'CI measurements', link: '/project/ci-measurements' },
+            { text: 'CI cache', link: '/project/ci-cache' },
             { text: 'Contributing', link: '/project/contributing' },
             { text: 'Changelog', link: '/project/changelog' }
           ]

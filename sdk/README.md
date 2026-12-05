@@ -25,4 +25,4 @@ if (features.events?.available) {
 
 Check capabilities before calling backend-dependent operations. Native targets, overlapping layout, notifications and audio may return `unsupported_capability`. Errors expose the API code and HTTP status. For reconnects, obtain a fresh panel list and pass the last processed event ID when subscribing again. Recent replay is bounded and event timestamps use Unix milliseconds.
 
-Install a site as an app: `client.apps.inspect(url)` reads the site's manifest, title and icon, and `client.shortcuts.create({ name, url, icon, themeColor, standalone: true, isolated: true })` saves it with its own profile.
+Install a site as an app: `client.apps.inspect(url)` reads the site's manifest, title and icon, and `client.shortcuts.create({ name, url, icon, themeColor, standalone: true, isolated: true })` saves it with its own profile. `showAddressBar: true` shows the address bar for that app in the built-in shell (off by default).

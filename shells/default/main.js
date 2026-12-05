@@ -1,15 +1,19 @@
 // DockPanda built-in shell. This page is local: remote web content never
 // receives the Tauri command bridge, and the shell never fetches the loopback
-// API (its origin is not paired) — everything goes through Tauri commands.
+// API (its origin has no grant) — everything goes through Tauri commands.
+//
+// Layout: an app rail (apps on top), a header with the focused app and its
+// profile, and the page panel below. Home is the start page.
 
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
 const address = $("#address");
-const profileSelect = $("#profile");
-const profileMenuSelect = $("#profile-menu");
+const homeAddress = $("#home-address");
 const live = $("#status");
 const menu = $("#menu");
 const menuButton = $("#menu-button");
+const profileChip = $("#profile-chip");
+const profilePop = $("#profile-pop");
 
 const tauri = window.__TAURI__;
 const preview = !(tauri && tauri.core && typeof tauri.core.invoke === "function");
@@ -17,7 +21,13 @@ const mock = preview ? await import("./preview.js") : null;
 const invoke = preview ? mock.previewInvoke : (command, args) => tauri.core.invoke(command, args);
 const listen = preview ? mock.previewListen : (name, handler) => tauri.event.listen(name, handler);
 
-const state = { profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, preset: false, nameEdited: false, inspection: null, inspecting: null, standaloneTouched: false, app: null };
+const state = {
+  profiles: [], shortcuts: [], grants: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
+  preset: false, nameEdited: false, inspection: null, inspecting: null,
+  app: null, // the focused app (a saved shortcut), or null on Home and when browsing
+  browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
+  mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
+};
 
 /* ---------- helpers ---------- */
 
@@ -32,9 +42,9 @@ function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
-function icon(name) {
+function icon(name, extra = "") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "icon");
+  svg.setAttribute("class", `icon${extra ? ` ${extra}` : ""}`);
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
   use.setAttribute("href", `#i-${name}`);
@@ -57,14 +67,28 @@ function normalizeUrl(value) {
 }
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
 function hueOf(text) { let hash = 0; for (const ch of text) hash = (hash * 31 + ch.codePointAt(0)) >>> 0; return [215, 265, 160, 25, 340, 190, 95, 300][hash % 8]; }
+const safeColor = (value) => (typeof value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : "");
+const safeIcon = (value) => (typeof value === "string" && /^data:image\/(png|svg\+xml|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : "");
+const initialOf = (name) => (name.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
+/** The tile of a saved site: its real icon on its theme color, or a letter. */
+function tileFor(item) {
+  const src = safeIcon(item.icon);
+  const accent = safeColor(item.themeColor);
+  if (!src) return el("span", { class: "tile", "aria-hidden": "true", style: `--tile-h:${hueOf(item.name)}`, text: initialOf(item.name) });
+  return el("span", { class: "tile has-icon", "aria-hidden": "true", style: accent ? `--app-accent:${accent}` : "" }, el("img", { src, alt: "", decoding: "async" }));
+}
+function profileName(id) { const found = state.profiles.find((item) => item.id === id); return found ? found.name : "default"; }
+const currentProfileName = () => (state.app ? profileName(state.app.profileId) : state.browseProfile);
+const dialogOpen = () => Boolean(document.querySelector("dialog[open]"));
 
-/* ---------- view state ---------- */
+/* ---------- view state and header ---------- */
 
 function setView(view) {
   state.view = view;
   stage.dataset.view = view;
   $("#error-state").hidden = view !== "error";
-  $("#panel-preview").hidden = !(view === "panel" && preview);
+  $("#panel-preview").hidden = view !== "panel";
+  renderChrome();
 }
 function setLoading(on) {
   document.body.classList.toggle("is-loading", on);
@@ -83,34 +107,121 @@ function showError(url, error, retry) {
 }
 async function run(url, task) {
   setLoading(true);
+  state.opening = true;
   try {
     await task();
-    if (state.view === "error") setView("panel");
+    setView("panel");
     announce("Page opened.");
   } catch (error) {
     showError(url, error, () => run(url, task));
   } finally {
+    state.opening = false;
     setLoading(false);
   }
 }
 
+/** Header, rail and menu follow the focused app. Home and the browse view show no app. */
+function renderChrome() {
+  const app = state.app;
+  const browsing = !app && state.view !== "start";
+  const mode = app ? "app" : browsing ? "browse" : "home";
+  document.body.dataset.mode = mode;
+  const accent = app && safeColor(app.themeColor);
+  if (accent) document.body.style.setProperty("--app-accent", accent); else document.body.style.removeProperty("--app-accent");
+
+  const holder = $("#identity-icon");
+  holder.classList.toggle("has-icon", Boolean(app && safeIcon(app.icon)));
+  if (app) {
+    const src = safeIcon(app.icon);
+    holder.style.background = src ? "" : `hsl(${hueOf(app.name)} 55% 42%)`;
+    holder.replaceChildren(src ? el("img", { src, alt: "" }) : document.createTextNode(initialOf(app.name)));
+    $("#identity-name").textContent = app.name;
+  } else {
+    holder.style.background = "";
+    holder.replaceChildren(browsing ? icon("globe") : document.createTextNode("D"));
+    $("#identity-name").textContent = browsing ? "Browsing" : "Home";
+  }
+
+  const name = currentProfileName();
+  $("#profile-label").textContent = name;
+  const avatar = $("#profile-avatar");
+  avatar.textContent = initialOf(name);
+  avatar.style.setProperty("--tile-h", hueOf(name));
+  profileChip.title = app ? `${app.name} uses the profile “${name}”` : `Profile for websites you open: ${name}`;
+  profileChip.setAttribute("aria-label", `Profile: ${name}`);
+
+  const showAddress = browsing || Boolean(app && app.showAddressBar);
+  $("#address-form").hidden = !showAddress;
+  document.body.classList.toggle("show-address", showAddress);
+  $("#toolbar-spacer").hidden = showAddress;
+  const onHome = mode === "home";
+  for (const id of ["back", "forward", "reload"]) $(`#${id}`).disabled = onHome || state.view === "error";
+
+  $("#menu-app-group").hidden = !app;
+  if (app) {
+    $("#menu-app-label").textContent = app.name;
+    $("#menu-address").setAttribute("aria-checked", String(Boolean(app.showAddressBar)));
+    $("#menu-address-state").textContent = app.showAddressBar ? "On" : "Off";
+    $("#menu-desktop").hidden = state.mobile;
+  }
+  renderBackdrop();
+  renderRail();
+}
+function renderBackdrop() {
+  const app = state.app;
+  const name = app ? app.name : "Browsing";
+  const holder = $("#backdrop-icon");
+  const src = app && safeIcon(app.icon);
+  holder.classList.toggle("letter", !src);
+  holder.style.setProperty("--tile-h", hueOf(name));
+  holder.replaceChildren(src ? el("img", { src, alt: "" }) : app ? document.createTextNode(initialOf(name)) : icon("globe"));
+  $("#backdrop-name").textContent = name;
+  $("#backdrop-note").textContent = preview ? "Preview mode: the page would be shown here." : "";
+}
+function renderRail() {
+  $("#rail-home").setAttribute("aria-current", !state.app && state.view === "start" ? "page" : "false");
+  const buttons = state.shortcuts.map((item) => {
+    const active = state.app && state.app.id === item.id;
+    const accent = safeColor(item.themeColor);
+    const label = `${item.name} — ${profileName(item.profileId)}`;
+    const button = el("button", { class: "rail-btn", type: "button", "data-label": item.name, title: label, "aria-label": `${item.name}, profile ${profileName(item.profileId)}`, "aria-current": active ? "true" : "false", style: accent ? `--app-accent:${accent}` : "", onclick: (event) => void focusApp(item, event.currentTarget) },
+      tileFor(item));
+    if (state.unread.has(item.id)) button.append(el("span", { class: "unread", title: "New activity" }));
+    return el("li", {}, button);
+  });
+  $("#rail-apps").replaceChildren(...buttons);
+}
+
 /* ---------- opening pages ---------- */
 
-$("#address-form").addEventListener("submit", (event) => {
-  event.preventDefault();
+async function openAddress(raw, field) {
   let url;
-  try { url = normalizeUrl(address.value); }
-  catch (error) { showError(address.value.trim(), error, null); address.focus(); return; }
-  setAppMode(null);
-  void run(url, () => invoke("open_web_window", { url, profile: currentProfile() }));
-});
+  try { url = normalizeUrl(raw); }
+  catch (error) { showError(raw.trim(), error, null); field.focus(); return; }
+  closePopovers(true);
+  state.app = null;
+  address.value = url;
+  await run(url, () => invoke("open_web_window", { url, profile: state.browseProfile }));
+  if (state.view === "panel") address.blur();
+}
+$("#address-form").addEventListener("submit", (event) => { event.preventDefault(); void openAddress(address.value, address); });
+$("#home-form").addEventListener("submit", (event) => { event.preventDefault(); void openAddress(homeAddress.value, homeAddress); });
 $("#error-retry").addEventListener("click", () => { if (state.retry) void state.retry(); });
 $("#error-dismiss").addEventListener("click", () => { setView("panel"); void safe("show_active_panel"); });
 
-const navCommands = { back: "navigate_back", forward: "navigate_forward", reload: "reload_active" };
-for (const [id, action] of [["back", "back"], ["forward", "forward"], ["reload", "reload"]]) {
-  $(`#${id}`).addEventListener("click", () => navigate(action));
+/** Home is the start page: it never closes anything, it only hides the active panel. */
+function goHome() {
+  closePopovers(true);
+  state.app = null;
+  setView("start");
+  void safe("hide_active_panel");
+  if (window.matchMedia("(pointer: fine)").matches) homeAddress.focus();
 }
+$("#rail-home").addEventListener("click", goHome);
+$("#rail-add").addEventListener("click", (event) => openServerDialog(event.currentTarget));
+
+const navCommands = { back: "navigate_back", forward: "navigate_forward", reload: "reload_active" };
+for (const id of ["back", "forward", "reload"]) $(`#${id}`).addEventListener("click", () => navigate(id));
 async function navigate(action) {
   try { await invoke(navCommands[action]); } catch (error) { toast(messageOf(error)); }
 }
@@ -124,66 +235,155 @@ async function setFullscreen(enabled) {
   item.setAttribute("aria-checked", String(state.fullscreen));
   $("#fullscreen-state").textContent = state.fullscreen ? "On" : "";
 }
-$("#fullscreen").addEventListener("click", () => { closeMenu(); void setFullscreen(null); });
+$("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
+
+/* Settings: window behavior that needs the desktop host and its tray icon. */
+const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"] };
+function showSettings(settings) {
+  for (const [key, [button, label]] of Object.entries(settingRows)) {
+    $(button).setAttribute("aria-checked", String(Boolean(settings[key])));
+    $(label).textContent = settings[key] ? "On" : "Off";
+  }
+}
+async function loadSettings() {
+  $("#menu-settings-group").hidden = state.mobile;
+  if (state.mobile) return;
+  try { showSettings(await invoke("get_settings")); } catch { $("#menu-settings-group").hidden = true; }
+}
+async function toggleSetting(key) {
+  const [button] = settingRows[key];
+  const next = $(button).getAttribute("aria-checked") !== "true";
+  try {
+    showSettings(await invoke("set_settings", { closeToTray: key === "closeToTray" ? next : undefined, startMinimized: key === "startMinimized" ? next : undefined }));
+  } catch (error) { toast(messageOf(error)); }
+}
+for (const key of Object.keys(settingRows)) $(settingRows[key][0]).addEventListener("click", () => { void toggleSetting(key); });
+void loadSettings();
 
 listen("panel-opened", ({ payload }) => {
   state.hadPanel = true;
-  address.value = payload.url;
+  address.value = payload.url ?? "";
+  // A page opened by something else (the API, a link) is not one of our apps
+  // until a shortcut-opened event says so.
+  if (!state.opening) state.app = null;
   setView("panel");
   address.blur();
 });
+listen("shortcut-opened", ({ payload }) => {
+  const item = state.shortcuts.find((other) => other.id === payload.id);
+  if (item) { state.app = item; renderChrome(); }
+});
 listen("panel-navigated", ({ payload }) => { address.value = payload; });
+listen("shortcut-unread", ({ payload }) => {
+  if (payload.unread && !(state.app && state.app.id === payload.id)) state.unread.add(payload.id); else state.unread.delete(payload.id);
+  renderRail();
+});
+
+/* ---------- popovers (menu and profile): custom, keyboard friendly ---------- */
+
+let openPop = null; // { el, anchor }
+const popItems = (pop) => [...pop.querySelectorAll('[role^="menuitem"]')].filter((item) => item.offsetParent !== null && !item.disabled);
+function placePopover(pop, anchor, align) {
+  const rect = anchor.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const left = align === "end" ? rect.right - width : rect.left;
+  pop.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+  pop.style.top = `${rect.bottom + 6}px`;
+}
+function openPopover(pop, anchor, align) {
+  closePopovers(true);
+  pop.hidden = false;
+  placePopover(pop, anchor, align);
+  anchor.setAttribute("aria-expanded", "true");
+  openPop = { el: pop, anchor, align };
+  // Native panels sit above this page, so hide the active one while a popover is open.
+  void safe("hide_active_panel");
+  const items = popItems(pop);
+  const checked = items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
+  (checked || items[0])?.focus();
+}
+/** keepHidden: a dialog or another view opens next, so the panel stays hidden. */
+function closePopovers(keepHidden = false, restoreFocus = false) {
+  if (!openPop) return;
+  const { el: pop, anchor } = openPop;
+  openPop = null;
+  pop.hidden = true;
+  anchor.setAttribute("aria-expanded", "false");
+  if (!keepHidden) restorePanel();
+  if (restoreFocus) anchor.focus();
+}
+const closeMenu = () => closePopovers(true);
+function restorePanel() { if (state.view === "panel" && !openPop && !dialogOpen()) void safe("show_active_panel"); }
+menuButton.addEventListener("click", () => (openPop && openPop.el === menu ? closePopovers(false, true) : openPopover(menu, menuButton, "end")));
+profileChip.addEventListener("click", () => {
+  if (openPop && openPop.el === profilePop) { closePopovers(false, true); return; }
+  renderProfileList();
+  openPopover(profilePop, profileChip, "start");
+});
+for (const pop of [menu, profilePop]) {
+  pop.addEventListener("keydown", (event) => {
+    const items = popItems(pop);
+    const index = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") { event.preventDefault(); items[(index + 1) % items.length].focus(); }
+    else if (event.key === "ArrowUp") { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
+    else if (event.key === "Home") { event.preventDefault(); items[0].focus(); }
+    else if (event.key === "End") { event.preventDefault(); items[items.length - 1].focus(); }
+    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePopovers(false, true); }
+    else if (event.key === "Tab") closePopovers(false);
+  });
+}
+document.addEventListener("pointerdown", (event) => {
+  if (openPop && !openPop.el.contains(event.target) && !openPop.anchor.contains(event.target)) closePopovers(false);
+});
+window.addEventListener("resize", () => { if (openPop) placePopover(openPop.el, openPop.anchor, openPop.align); });
+
+/* menu actions */
+$("#menu-home").addEventListener("click", goHome);
+$("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
+$("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton, null); });
+$("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
+$("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
+$("#menu-desktop").addEventListener("click", () => { closePopovers(false); if (state.app) void createDesktopShortcut(state.app); });
+$("#menu-about").addEventListener("click", () => { closeMenu(); void openAboutDialog(false); });
+$("#about-close").addEventListener("click", () => $("#about-dialog").close());
 
 /* ---------- profiles ---------- */
 
-const currentProfile = () => profileSelect.value || "default";
-function fillProfiles(select, selected) {
-  const keep = selected ?? select.value;
-  select.replaceChildren(...state.profiles.map((item) => el("option", { value: item.name, text: item.name })));
-  if ([...select.options].some((option) => option.value === keep)) select.value = keep;
+function renderProfileList() {
+  const chosen = currentProfileName();
+  $("#profile-pop-label").textContent = state.app ? `Profile for ${state.app.name}` : "Profile for websites";
+  $("#profile-list").replaceChildren(...state.profiles.map((profile) => {
+    const uses = state.shortcuts.filter((item) => item.profileId === profile.id).length;
+    return el("button", { class: "menu-item", role: "menuitemradio", type: "button", "aria-checked": String(profile.name === chosen), onclick: () => void chooseProfile(profile.name) },
+      el("span", { class: "avatar", style: `--tile-h:${hueOf(profile.name)}`, text: initialOf(profile.name) }),
+      el("span", { text: profile.name }),
+      profile.name === chosen ? icon("check", "check") : el("span", { class: "menu-meta", text: uses ? `${uses} app${uses === 1 ? "" : "s"}` : "" }));
+  }));
 }
-function refreshProfiles(selected) {
-  const keep = selected ?? currentProfile();
-  fillProfiles(profileSelect, keep);
-  fillProfiles(profileMenuSelect, profileSelect.value);
+/** The profile of the focused app (saved on the app), or of the websites you open by address. */
+async function chooseProfile(name) {
+  closePopovers(true);
+  if (!state.app) { state.browseProfile = name; renderChrome(); restorePanel(); return; }
+  if (profileName(state.app.profileId) === name) { renderChrome(); restorePanel(); return; }
+  try {
+    const updated = await invoke("update_shortcut", { id: state.app.id, profile: name });
+    state.shortcuts = state.shortcuts.map((item) => (item.id === updated.id ? updated : item));
+    state.app = updated;
+  } catch (error) { toast(messageOf(error)); restorePanel(); return; }
+  renderShortcuts();
+  announce(`${state.app.name} now uses the profile ${name}.`);
+  await focusApp(state.app, null);
 }
-profileSelect.addEventListener("change", () => { profileMenuSelect.value = profileSelect.value; });
-profileMenuSelect.addEventListener("change", () => { profileSelect.value = profileMenuSelect.value; });
-
-/* ---------- menu ---------- */
-
-function menuItems() { return [...menu.querySelectorAll('[role^="menuitem"]')].filter((item) => item.offsetParent !== null); }
-function openMenu() {
-  menu.hidden = false;
-  menuButton.setAttribute("aria-expanded", "true");
-  void safe("hide_active_panel");
-  const items = menuItems();
-  if (items.length) items[0].focus();
-}
-function closeMenu({ restoreFocus = false } = {}) {
-  if (menu.hidden) return;
-  menu.hidden = true;
-  menuButton.setAttribute("aria-expanded", "false");
-  restorePanel();
-  if (restoreFocus) menuButton.focus();
-}
-function restorePanel() { if (state.view === "panel" && !document.querySelector("dialog[open]")) void safe("show_active_panel"); }
-menuButton.addEventListener("click", () => (menu.hidden ? openMenu() : closeMenu({ restoreFocus: true })));
-menu.addEventListener("keydown", (event) => {
-  const items = menuItems();
-  const index = items.indexOf(document.activeElement);
-  if (event.key === "ArrowDown") { event.preventDefault(); items[(index + 1) % items.length].focus(); }
-  else if (event.key === "ArrowUp") { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
-  else if (event.key === "Home") { event.preventDefault(); items[0].focus(); }
-  else if (event.key === "End") { event.preventDefault(); items[items.length - 1].focus(); }
-  else if (event.key === "Escape") { event.preventDefault(); closeMenu({ restoreFocus: true }); }
-  else if (event.key === "Tab") closeMenu();
-});
-document.addEventListener("pointerdown", (event) => {
-  if (!menu.hidden && !menu.contains(event.target) && !menuButton.contains(event.target)) closeMenu();
-});
-for (const item of menu.querySelectorAll("[data-nav]")) {
-  item.addEventListener("click", () => { closeMenu(); void navigate(item.dataset.nav); });
+async function setAddressBar(on) {
+  if (!state.app) return;
+  try {
+    const updated = await invoke("update_shortcut", { id: state.app.id, showAddressBar: on });
+    state.shortcuts = state.shortcuts.map((item) => (item.id === updated.id ? updated : item));
+    state.app = updated;
+  } catch (error) { toast(messageOf(error)); return; }
+  renderShortcuts();
+  if (on) { address.focus(); address.select(); }
+  announce(on ? "Address bar shown for this app." : "Address bar hidden for this app.");
 }
 
 /* ---------- dialogs ---------- */
@@ -202,17 +402,25 @@ for (const dialog of document.querySelectorAll("dialog")) {
     else menuButton.focus();
   });
   // Tapping the backdrop closes the dialog (useful for bottom sheets).
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "connect-dialog") dialog.close(); });
 }
 
-/* profile dialog */
+/* profiles dialog: list and create; from the profile popover a new profile is also applied */
 const profileDialog = $("#profile-dialog");
-function openProfileDialog(trigger) {
+function renderProfileRows() {
+  $("#profile-rows").replaceChildren(...state.profiles.map((profile) => {
+    const uses = state.shortcuts.filter((item) => item.profileId === profile.id).length;
+    return el("li", {}, el("span", { class: "avatar", style: `--tile-h:${hueOf(profile.name)}`, text: initialOf(profile.name) }), el("strong", { text: profile.name }), el("small", { text: uses ? `${uses} app${uses === 1 ? "" : "s"}` : "no apps" }));
+  }));
+}
+function openProfileDialog(trigger, target) {
+  state.profileTarget = target;
   $("#profile-name").value = "";
   setStatus($("#profile-status"), "");
+  renderProfileRows();
   void openDialog(profileDialog, trigger, $("#profile-name"));
 }
-$("#menu-add-profile").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton); });
+$("#profile-new").addEventListener("click", () => { closeMenu(); openProfileDialog(profileChip, "apply"); });
 $("#profile-cancel").addEventListener("click", () => profileDialog.close());
 $("#profile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -221,29 +429,18 @@ $("#profile-form").addEventListener("submit", async (event) => {
   try {
     const created = await invoke("create_profile", { name });
     state.profiles.push(created);
-    refreshProfiles(created.name);
+    const apply = state.profileTarget === "apply";
     profileDialog.close();
+    if (apply) await chooseProfile(created.name); else renderChrome();
   } catch (error) { setStatus($("#profile-status"), messageOf(error), true); }
 });
 
-/* ---------- servers (shortcuts) ---------- */
+/* ---------- servers (apps) ---------- */
 
 const serverDialog = $("#server-dialog");
 const serverUrl = $("#server-url");
 const serverName = $("#server-name");
 const presetChip = $("#preset-wick");
-
-const safeColor = (value) => (typeof value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value) ? value : "");
-const safeIcon = (value) => (typeof value === "string" && /^data:image\/(png|svg\+xml|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : "");
-const initialOf = (name) => (name.match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
-/** The tile of a saved site: its real icon on its theme color, or a letter. */
-function tileFor(item) {
-  const src = safeIcon(item.icon);
-  const accent = safeColor(item.themeColor);
-  if (!src) return el("span", { class: "tile", "aria-hidden": "true", style: `--tile-h:${hueOf(item.name)}`, text: initialOf(item.name) });
-  return el("span", { class: "tile has-icon", "aria-hidden": "true", style: accent ? `--app-accent:${accent}` : "" }, el("img", { src, alt: "", decoding: "async" }));
-}
-function profileName(id) { const found = state.profiles.find((item) => item.id === id); return found ? found.name : "default"; }
 
 async function loadShortcuts() {
   try { state.shortcuts = await invoke("list_shortcuts"); }
@@ -251,6 +448,7 @@ async function loadShortcuts() {
   renderShortcuts();
 }
 function renderShortcuts() {
+  if (state.app) state.app = state.shortcuts.find((item) => item.id === state.app.id) || null;
   const grid = $("#shortcuts");
   const count = $("#shortcut-count");
   count.hidden = state.shortcuts.length === 0;
@@ -259,9 +457,8 @@ function renderShortcuts() {
   const cards = state.shortcuts.map((item) => {
     const badges = [el("span", { class: "badge", text: profileName(item.profileId), title: `Profile: ${profileName(item.profileId)}` })];
     if (item.fullscreen) badges.push(el("span", { class: "card-fs", title: "Opens in fullscreen" }, icon("expand")));
-    if (item.standalone) badges.push(el("span", { class: "card-app", title: "Opens as an app, without the address bar" }, icon("app")));
     const accent = safeColor(item.themeColor);
-    const open = el("button", { class: `card-open${accent ? " is-app" : ""}`, type: "button", style: accent ? `--app-accent:${accent}` : "", title: `${item.name} — ${item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => openShortcut(item, event.currentTarget) },
+    const open = el("button", { class: `card-open${accent ? " is-app" : ""}`, type: "button", style: accent ? `--app-accent:${accent}` : "", title: `${item.name} — ${item.kind === "native" && item.native ? item.native.exePath : item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => void focusApp(item, event.currentTarget) },
       tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
@@ -269,33 +466,23 @@ function renderShortcuts() {
   });
   const add = el("button", { class: "card-open", type: "button", onclick: (event) => openServerDialog(event.currentTarget) }, icon("plus"), el("span", { text: "Add server" }));
   grid.replaceChildren(...cards, el("li", { class: "card card-add" }, add));
+  renderChrome();
 }
-async function openShortcut(item, trigger) {
+/** Focuses an app: its existing panel when it has one, never a duplicate. */
+async function focusApp(item, trigger) {
+  closePopovers(true);
+  const before = state.app;
+  state.app = item;
+  state.unread.delete(item.id);
   address.value = item.url;
-  setAppMode(item.standalone ? item : null);
-  await run(item.url, async () => {
+  setLoading(true);
+  renderChrome();
+  await run(item.url || item.name, async () => {
     await invoke("open_shortcut", { id: item.id });
     if (item.fullscreen) await setFullscreen(true);
   });
-  if (state.view !== "panel") { setAppMode(null); trigger?.focus?.(); }
+  if (state.view !== "panel" && state.view !== "error") { state.app = before; renderChrome(); trigger?.focus?.(); }
 }
-
-/* An installed app opens without the address bar: the toolbar keeps the same
-   height (the host places the page below it) but shows the app instead. */
-function setAppMode(item) {
-  state.app = item;
-  document.body.classList.toggle("is-app", Boolean(item));
-  $("#app-title").hidden = !item;
-  if (!item) { document.body.style.removeProperty("--app-accent"); return; }
-  const accent = safeColor(item.themeColor);
-  if (accent) document.body.style.setProperty("--app-accent", accent); else document.body.style.removeProperty("--app-accent");
-  $("#app-title-name").textContent = item.name;
-  const holder = $("#app-title-icon");
-  const src = safeIcon(item.icon);
-  holder.replaceChildren(src ? el("img", { src, alt: "" }) : document.createTextNode(initialOf(item.name)));
-}
-function showAddressBar() { setAppMode(null); address.focus(); address.select(); }
-$("#app-show-address").addEventListener("click", showAddressBar);
 async function removeShortcut(item) {
   try {
     await invoke("delete_shortcut", { id: item.id });
@@ -303,6 +490,13 @@ async function removeShortcut(item) {
     renderShortcuts();
     announce(`${item.name} removed.`);
   } catch (error) { announce(`Could not remove ${item.name}: ${messageOf(error)}`); }
+}
+/** Writes an OS shortcut that launches DockPanda straight into this app. */
+async function createDesktopShortcut(item) {
+  try {
+    const where = await invoke("create_desktop_shortcut", { id: item.id });
+    toast(typeof where === "string" && where ? where : "Desktop shortcut created.", "ok");
+  } catch (error) { toast(messageOf(error)); }
 }
 
 function setPreset(on) {
@@ -312,31 +506,102 @@ function setPreset(on) {
   serverUrl.placeholder = on ? "https://wick.example.com" : "https://example.com";
   if (on) { serverName.value = "wick"; state.nameEdited = true; serverUrl.focus(); }
 }
+/* ---------- Add server: Desktop app tab ---------- */
+
+state.serverTab = "web";
+state.native = { apps: [], app: null, window: null };
+function setServerTab(tab) {
+  state.serverTab = tab;
+  for (const button of document.querySelectorAll("#server-tabs .seg-btn")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+  for (const pane of document.querySelectorAll("#server-form [data-pane]")) {
+    // The preset hint and desktop-shortcut row keep their own visibility rules.
+    pane.hidden = pane.dataset.pane !== tab || (tab === "web" && pane.id === "preset-hint" && !state.preset) || (pane.id === "server-desktop-row" && state.mobile);
+  }
+  $("#server-save-open").dataset.mode = "open";
+  if (tab === "native") void loadNativeApps();
+}
+$("#server-tabs").addEventListener("click", (event) => {
+  const button = event.target.closest(".seg-btn");
+  if (button) setServerTab(button.dataset.tab);
+});
+$("#native-refresh").addEventListener("click", () => void loadNativeApps());
+function pickItem(title, note, selected, onclick) {
+  return el("button", { class: "pick", type: "button", role: "option", "aria-selected": String(selected), onclick }, el("strong", { text: title }), el("small", { text: note }));
+}
+async function loadNativeApps() {
+  const status = $("#native-status");
+  state.native = { apps: [], app: null, window: null };
+  $("#native-apps").replaceChildren();
+  $("#native-windows").replaceChildren();
+  $("#native-windows-head").hidden = true;
+  $("#native-title-field").hidden = true;
+  setStatus(status, "Looking for running apps…");
+  try {
+    const apps = await invoke("list_native_apps");
+    state.native.apps = apps;
+    setStatus(status, apps.length ? "" : "No running desktop apps with a window were found. Start one and press Refresh.");
+    renderNativeApps();
+  } catch (error) { setStatus(status, messageOf(error), true); }
+}
+function renderNativeApps() {
+  $("#native-apps").replaceChildren(...state.native.apps.map((app) => pickItem(
+    app.name, `${app.windowCount} window${app.windowCount === 1 ? "" : "s"} · ${app.exePath}`, state.native.app?.id === app.id,
+    () => void chooseNativeApp(app))));
+}
+async function chooseNativeApp(app) {
+  const status = $("#native-status");
+  state.native.app = app;
+  state.native.window = null;
+  renderNativeApps();
+  if (!state.nameEdited) serverName.value = app.name.replace(/\.exe$/i, "");
+  try {
+    const windows = await invoke("list_native_windows", { appId: app.id });
+    state.native.windows = windows;
+    state.native.window = windows[0] || null;
+    setStatus(status, "");
+    renderNativeWindows();
+  } catch (error) { setStatus(status, messageOf(error), true); }
+}
+function renderNativeWindows() {
+  const windows = state.native.windows || [];
+  $("#native-windows-head").hidden = windows.length === 0;
+  $("#native-title-field").hidden = windows.length === 0;
+  $("#native-windows").replaceChildren(...windows.map((window) => pickItem(
+    window.title || "(untitled)", window.class, state.native.window?.id === window.id,
+    () => { state.native.window = window; $("#native-title").value = windows.length > 1 ? window.title : ""; renderNativeWindows(); })));
+  $("#native-title").value = windows.length > 1 && state.native.window ? state.native.window.title : "";
+}
+
 function openServerDialog(trigger) {
+  closeMenu();
   $("#server-form").reset();
+  setServerTab("web");
   state.nameEdited = false;
   setPreset(false);
   setStatus($("#server-status"), "");
-  fillProfiles($("#server-profile"), currentProfile());
+  fillProfiles($("#server-profile"), state.browseProfile);
   $("#server-fullscreen").checked = false;
   serverIsolated.checked = false;
-  serverStandalone.checked = false;
-  state.standaloneTouched = false;
+  $("#server-desktop").checked = true;
+  $("#server-desktop-row").hidden = state.mobile;
+  $("#server-address").checked = false;
   $("#server-profile").disabled = false;
   resetInspection();
   void openDialog(serverDialog, trigger, serverUrl);
-  if (address.value) {
+  if (address.value && state.app === null && state.view === "panel") {
     try { serverUrl.value = normalizeUrl(address.value); prefillName(); void inspectServer(); } catch { /* keep empty */ }
   }
+}
+function fillProfiles(select, selected) {
+  select.replaceChildren(...state.profiles.map((item) => el("option", { value: item.name, text: item.name })));
+  if ([...select.options].some((option) => option.value === selected)) select.value = selected;
 }
 
 /* ---------- inspecting a site (manifest, icon, colors) ---------- */
 
 const serverIsolated = $("#server-isolated");
-const serverStandalone = $("#server-standalone");
 const appPreview = $("#app-preview");
 let inspectSeq = 0;
-const standaloneDisplays = ["standalone", "minimal-ui", "fullscreen"];
 
 function resetInspection() {
   inspectSeq += 1;
@@ -386,7 +651,6 @@ async function inspectServer() {
     const found = result.found;
     if (found) {
       if (!state.nameEdited && found.name) serverName.value = found.name.slice(0, 128);
-      if (!state.standaloneTouched) serverStandalone.checked = standaloneDisplays.includes(found.display);
     }
     renderInspection();
   })();
@@ -405,7 +669,6 @@ serverUrl.addEventListener("keydown", (event) => {
   event.preventDefault();
   void inspectServer();
 });
-serverStandalone.addEventListener("change", () => { state.standaloneTouched = true; });
 serverIsolated.addEventListener("change", () => { $("#server-profile").disabled = serverIsolated.checked; });
 function prefillName() { if (!state.nameEdited) serverName.value = hostOf(serverUrl.value.includes("://") ? serverUrl.value : `https://${serverUrl.value}`); }
 serverUrl.addEventListener("input", prefillName);
@@ -413,13 +676,31 @@ serverName.addEventListener("input", () => { state.nameEdited = serverName.value
 presetChip.addEventListener("click", () => setPreset(!state.preset));
 $("#server-cancel").addEventListener("click", () => serverDialog.close());
 $("#start-add").addEventListener("click", (event) => openServerDialog(event.currentTarget));
-$("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
 
 $("#server-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const status = $("#server-status");
   const buttons = [...document.querySelectorAll("#server-form .dlg-actions button")];
   const mode = (event.submitter && event.submitter.dataset.mode) || "open";
+  if (state.serverTab === "native") {
+    const picked = state.native.app;
+    if (!picked || !state.native.window) { setStatus($("#native-status"), "Pick a running app and a window first.", true); return; }
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      const created = await invoke("create_native_shortcut", {
+        name: serverName.value.trim() || picked.name,
+        exePath: picked.exePath,
+        windowTitle: $("#native-title").value.trim() || undefined,
+      });
+      state.shortcuts.push(created);
+      renderShortcuts();
+      serverDialog.close();
+      announce(`${created.name} saved.`);
+      if (mode === "open") await focusApp(created, null);
+    } catch (error) { setStatus($("#native-status"), messageOf(error), true); }
+    finally { buttons.forEach((button) => { button.disabled = false; }); }
+    return;
+  }
   let url;
   try { url = normalizeUrl(serverUrl.value); } catch (error) { setStatus(status, messageOf(error), true); serverUrl.focus(); return; }
   const name = serverName.value.trim() || hostOf(url);
@@ -434,19 +715,17 @@ $("#server-form").addEventListener("submit", async (event) => {
       fullscreen: $("#server-fullscreen").checked,
       icon: found && found.icon ? found.icon : undefined,
       themeColor: found && found.themeColor ? found.themeColor : undefined,
-      standalone: serverStandalone.checked,
+      standalone: true,
+      showAddressBar: $("#server-address").checked,
       isolated,
     });
     state.shortcuts.push(created);
-    if (isolated) { state.profiles = await invoke("list_profiles"); refreshProfiles(); }
-    if (state.preset) {
-      const origin = new URL(url).origin;
-      state.origins = await invoke("set_allowed_origins", { origins: [...new Set([...(await invoke("list_allowed_origins")), origin])] });
-    }
+    if (isolated) state.profiles = await invoke("list_profiles");
     renderShortcuts();
     serverDialog.close();
     announce(`${name} saved.`);
-    if (mode === "open") await openShortcut(created, null);
+    if ($("#server-desktop").checked && !state.mobile) await createDesktopShortcut(created);
+    if (mode === "open") await focusApp(created, null);
   } catch (error) { setStatus(status, messageOf(error), true); }
   finally { buttons.forEach((button) => { button.disabled = false; }); }
 });
@@ -462,36 +741,52 @@ async function refreshApiInfo(command = "get_api_info") {
   $("#api-endpoint").value = info.endpoint;
   apiToken.value = info.token;
 }
-function renderOrigins() {
-  $("#origin-empty").hidden = state.origins.length > 0;
-  $("#origin-list").replaceChildren(...state.origins.map((origin) => el("li", {}, el("code", { text: origin, title: origin }),
-    el("button", { class: "icon-btn", type: "button", "aria-label": `Remove ${origin}`, title: "Remove", onclick: () => saveOrigins(state.origins.filter((item) => item !== origin), `${origin} unpaired.`) }, icon("trash")))));
+const agoText = (seconds) => {
+  if (!seconds) return "never used";
+  const diff = Math.max(0, Date.now() / 1000 - seconds);
+  if (diff < 90) return "used just now";
+  if (diff < 5400) return `used ${Math.round(diff / 60)} min ago`;
+  if (diff < 129600) return `used ${Math.round(diff / 3600)} h ago`;
+  return `used ${Math.round(diff / 86400)} days ago`;
+};
+const grantWhere = (grant) => (grant.local ? "A program on this computer" : grant.origin);
+function renderGrants() {
+  $("#grant-empty").hidden = state.grants.length > 0;
+  $("#grant-list").replaceChildren(...state.grants.map((grant) => el("li", {},
+    el("span", { class: "avatar", style: `--tile-h:${hueOf(grant.origin)}`, text: initialOf(grant.name) }),
+    el("span", { class: "grant-info" },
+      el("strong", { text: grant.name }),
+      el("small", { text: grantWhere(grant), title: grant.origin }),
+      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" })),
+    el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Disconnect ${grant.name}`, onclick: () => revokeGrant(grant) }, "Disconnect"))));
 }
-async function saveOrigins(next, message) {
+async function revokeGrant(grant) {
   try {
-    state.origins = await invoke("set_allowed_origins", { origins: next });
-    renderOrigins();
-    setStatus(apiStatus, message);
-    return true;
-  } catch (error) { setStatus(apiStatus, messageOf(error), true); return false; }
+    await invoke("revoke_grant", { origin: grant.origin });
+    state.grants = await invoke("list_grants");
+    renderGrants();
+    setStatus(apiStatus, `${grant.name} disconnected.`);
+  } catch (error) { setStatus(apiStatus, messageOf(error), true); }
 }
 $("#api-settings").addEventListener("click", async () => {
   closeMenu();
   try {
     await refreshApiInfo();
-    state.origins = await invoke("list_allowed_origins");
-  } catch (error) { toast(`Local API is unavailable: ${messageOf(error)}`); return; }
-  renderOrigins();
+    state.grants = await invoke("list_grants");
+  } catch (error) { toast(`Connected apps are unavailable: ${messageOf(error)}`); return; }
+  renderGrants();
   setStatus(apiStatus, "");
   apiToken.type = "password";
   $("#toggle-token").setAttribute("aria-pressed", "false");
-  $("#origin-input").value = "";
+  $("#toggle-token").setAttribute("aria-label", "Show token");
+  $("#api-advanced").open = false;
   await openDialog(apiDialog, menuButton, $("#api-close"));
 });
 let toastTimer;
-function toast(text) {
+function toast(text, kind = "error") {
   const node = $("#toast");
   node.textContent = text;
+  node.classList.toggle("ok", kind === "ok");
   node.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { node.hidden = true; }, 6000);
@@ -513,23 +808,73 @@ $("#rotate-token").addEventListener("click", async () => {
   try { await refreshApiInfo("rotate_api_token"); setStatus(apiStatus, "Previous token revoked. Update apps that used it."); }
   catch (error) { setStatus(apiStatus, `Could not replace token: ${messageOf(error)}`, true); }
 });
-$("#origin-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const input = $("#origin-input");
-  const raw = input.value.trim();
-  if (!raw) { setStatus(apiStatus, "Enter the website address to pair.", true); input.focus(); return; }
-  const origin = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
-  if (await saveOrigins([...state.origins, origin], "Website paired.")) input.value = "";
-});
 
-/* ---------- updates ---------- */
+/* ---------- connect request: Allow or Deny ---------- */
 
-const updateDialog = $("#update-dialog");
+const connectDialog = $("#connect-dialog");
+const connectStatus = $("#connect-status");
+let connectRequest = null;
+let connectTimer;
+function showConnect(prompt) {
+  if (!prompt || (connectRequest && connectRequest.requestId === prompt.requestId)) return;
+  connectRequest = prompt;
+  const icon = $("#connect-icon");
+  icon.textContent = initialOf(prompt.name);
+  icon.style.setProperty("--tile-h", hueOf(prompt.origin));
+  $("#connect-title").textContent = `${prompt.name} wants to connect`;
+  $("#connect-origin").textContent = prompt.local ? "A program on this computer" : prompt.origin;
+  setStatus(connectStatus, "");
+  $("#connect-allow").disabled = false;
+  $("#connect-deny").disabled = false;
+  void openDialog(connectDialog, document.activeElement, $("#connect-deny"));
+  // The request expires on its own; close the card when it is no longer waiting.
+  clearInterval(connectTimer);
+  connectTimer = setInterval(async () => {
+    const current = await safe("pending_connect");
+    if (!current || current.requestId !== connectRequest?.requestId) closeConnect();
+  }, 3000);
+  announce(`${prompt.name} wants to connect. Choose Allow or Deny.`);
+}
+function closeConnect() {
+  clearInterval(connectTimer);
+  connectRequest = null;
+  if (connectDialog.open) connectDialog.close();
+}
+async function answerConnect(allow) {
+  if (!connectRequest) return;
+  const { name } = connectRequest;
+  $("#connect-allow").disabled = true;
+  $("#connect-deny").disabled = true;
+  try {
+    await invoke("resolve_connect", { requestId: connectRequest.requestId, allow });
+    closeConnect();
+    toast(allow ? `${name} is connected.` : `${name} was denied.`, allow ? "ok" : "error");
+  } catch (error) {
+    $("#connect-allow").disabled = false;
+    $("#connect-deny").disabled = false;
+    setStatus(connectStatus, messageOf(error), true);
+    if (/no longer waiting/.test(messageOf(error))) setTimeout(closeConnect, 1500);
+  }
+}
+$("#connect-allow").addEventListener("click", () => answerConnect(true));
+$("#connect-deny").addEventListener("click", () => answerConnect(false));
+// The card needs an answer: Escape and the backdrop do not dismiss it.
+connectDialog.addEventListener("cancel", (event) => event.preventDefault());
+listen("connect-requested", ({ payload }) => showConnect(payload));
+
+/* ---------- About and updates ---------- */
+
+const aboutDialog = $("#about-dialog");
 const updateStatus = $("#update-status");
 const installButton = $("#update-install");
+const checkButton = $("#update-check");
+const reinstallButton = $("#update-reinstall");
 const formatSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const osNames = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS" };
 let updateInfo = null;
 let installing = false;
+let appInfo = null;
+let reinstallTimer;
 
 function showUpdateDot(info) {
   updateInfo = info && info.available ? info : null;
@@ -537,6 +882,7 @@ function showUpdateDot(info) {
   $("#menu-button-dot").hidden = !on;
   $("#menu-update-dot").hidden = !on;
   $("#menu-update-label").textContent = on ? `Update to ${updateInfo.latest}` : "Check for updates";
+  if (on && aboutDialog.open && !installing) renderUpdate(updateInfo, `DockPanda ${updateInfo.latest} is ready. Your servers and profiles stay as they are.`);
 }
 function renderUpdate(info, message) {
   const available = Boolean(info && info.available);
@@ -555,12 +901,30 @@ function renderUpdate(info, message) {
   installButton.textContent = "Update now";
   $("#update-progress").hidden = true;
 }
-async function openUpdateDialog() {
-  closeMenu();
+function resetReinstall() {
+  clearTimeout(reinstallTimer);
+  reinstallButton.textContent = "Reinstall this version";
+  reinstallButton.dataset.armed = "false";
+}
+async function openAboutDialog(check) {
   installing = false;
+  resetReinstall();
+  setStatus(updateStatus, "");
+  appInfo = (await safe("app_info")) || appInfo;
+  $("#about-version").textContent = appInfo ? `Version ${appInfo.version}` : "A desktop launcher for your web apps";
+  $("#about-platform").textContent = appInfo ? [osNames[appInfo.os] || appInfo.os, appInfo.arch, appInfo.commit && `build ${appInfo.commit}`, appInfo.buildDate].filter(Boolean).join(" · ") : "";
+  const mobile = appInfo && ["android", "ios"].includes(appInfo.os);
+  reinstallButton.hidden = Boolean(mobile);
+  if (updateInfo) renderUpdate(updateInfo, `DockPanda ${updateInfo.latest} is ready. Your servers and profiles stay as they are.`);
+  else renderUpdate(null, "Check for updates to see if a newer version is out.");
+  await openDialog(aboutDialog, menuButton, check ? checkButton : $("#about-close"));
+  if (check) void checkForUpdates();
+}
+async function checkForUpdates() {
+  if (installing) return;
+  checkButton.disabled = true;
   setStatus(updateStatus, "");
   renderUpdate(null, "Checking for updates…");
-  await openDialog(updateDialog, menuButton, $("#update-close"));
   try {
     const info = await invoke("check_update");
     showUpdateDot(info);
@@ -570,18 +934,21 @@ async function openUpdateDialog() {
     renderUpdate(null, "Could not check for updates.");
     setStatus(updateStatus, messageOf(error), true);
   }
+  checkButton.disabled = false;
 }
-async function installUpdate() {
-  if (installing || !updateInfo) return;
+/** Downloads the verified installer. `reinstall` fetches the running version again instead of a newer one. */
+async function installUpdate(reinstall = false) {
+  if (installing || (!reinstall && !updateInfo)) return;
   installing = true;
-  installButton.disabled = true;
-  installButton.textContent = "Updating…";
+  resetReinstall();
+  for (const button of [installButton, checkButton, reinstallButton]) button.disabled = true;
+  if (!reinstall) installButton.textContent = "Updating…";
   $("#update-bar").removeAttribute("value");
   $("#update-progress-text").textContent = "Starting download…";
   $("#update-progress").hidden = false;
   setStatus(updateStatus, "");
   try {
-    const outcome = await invoke("install_update");
+    const outcome = await invoke("install_update", { reinstall });
     if (outcome.action === "restarting") {
       $("#update-message").textContent = "Installing. DockPanda will close and start again.";
     } else if (outcome.action === "installerOpened") {
@@ -590,22 +957,47 @@ async function installUpdate() {
     } else if (outcome.action === "openPage") {
       $("#update-message").textContent = "Opening the download page. Install the APK from there.";
       installButton.hidden = true;
-      updateDialog.close();
-      await invoke("open_web_window", { url: outcome.url, profile: currentProfile() });
+      aboutDialog.close();
+      await openAddress(outcome.url, address);
     }
     $("#update-progress").hidden = true;
   } catch (error) {
-    installButton.disabled = false;
-    installButton.textContent = "Try again";
+    installButton.textContent = reinstall ? "Update now" : "Try again";
     $("#update-progress").hidden = true;
     setStatus(updateStatus, messageOf(error), true);
   }
+  for (const button of [installButton, checkButton, reinstallButton]) button.disabled = false;
   installing = false;
 }
-$("#menu-update").addEventListener("click", () => void openUpdateDialog());
-installButton.addEventListener("click", () => void installUpdate());
-$("#update-close").addEventListener("click", () => updateDialog.close());
-$("#update-later").addEventListener("click", () => updateDialog.close());
+$("#menu-update").addEventListener("click", () => { closeMenu(); void openAboutDialog(true); });
+checkButton.addEventListener("click", () => void checkForUpdates());
+installButton.addEventListener("click", () => void installUpdate(false));
+// Reinstalling closes DockPanda, so it asks once more.
+reinstallButton.addEventListener("click", () => {
+  if (reinstallButton.dataset.armed !== "true") {
+    reinstallButton.dataset.armed = "true";
+    reinstallButton.textContent = "Click again to reinstall";
+    reinstallTimer = setTimeout(resetReinstall, 4000);
+    return;
+  }
+  void installUpdate(true);
+});
+for (const button of aboutDialog.querySelectorAll("[data-link]")) {
+  button.addEventListener("click", () => {
+    if (!appInfo) return;
+    const repo = appInfo.repoUrl;
+    const [, owner, name] = repo.match(/github\.com\/([^/]+)\/([^/]+)/) || [];
+    const targets = {
+      notes: `${repo}/releases/tag/v${appInfo.version}`,
+      docs: owner ? `https://${owner}.github.io/${name}/` : repo,
+      source: repo,
+    };
+    // Opens in a DockPanda page, never in this shell's own window.
+    aboutDialog.close();
+    void openAddress(targets[button.dataset.link], address);
+  });
+}
+aboutDialog.addEventListener("close", resetReinstall);
 listen("update-progress", ({ payload }) => {
   const { received, total } = payload;
   const bar = $("#update-bar");
@@ -614,12 +1006,18 @@ listen("update-progress", ({ payload }) => {
 });
 listen("update-available", ({ payload }) => showUpdateDot(payload));
 void safe("pending_update").then((info) => { if (info) showUpdateDot(info); });
+void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt); });
 
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") { event.preventDefault(); showAddressBar(); }
-  if (event.key === "Escape" && menu.hidden && !document.querySelector("dialog[open]") && state.fullscreen) void setFullscreen(false);
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+    event.preventDefault();
+    if (state.app && !state.app.showAddressBar) void setAddressBar(true);
+    else if (!$("#address-form").hidden) { address.focus(); address.select(); }
+    else { homeAddress.focus(); homeAddress.select(); }
+  }
+  if (event.key === "Escape" && !openPop && !dialogOpen() && state.fullscreen) void setFullscreen(false);
 });
 
 /* ---------- start ---------- */
@@ -627,6 +1025,6 @@ document.addEventListener("keydown", (event) => {
 if (preview) $("#preview-note").hidden = false;
 try { state.profiles = await invoke("list_profiles"); } catch { state.profiles = []; }
 if (!state.profiles.length) state.profiles = [{ id: "default", name: "default" }];
-refreshProfiles("default");
 await loadShortcuts();
-if (window.matchMedia("(pointer: fine)").matches) address.focus();
+setView("start");
+if (window.matchMedia("(pointer: fine)").matches) homeAddress.focus();

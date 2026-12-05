@@ -5,7 +5,12 @@ export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
 export interface ShortcutInput {
   name: string;
-  url: string;
+  /** Required for web shortcuts; leave out for `kind: "native"`. */
+  url?: string;
+  /** `"web"` (default) opens `url` in a page panel. `"native"` embeds a desktop app window found through `native` (Windows only). */
+  kind?: "web" | "native";
+  /** Which program and window a native shortcut reopens (launching the program when it is not running). */
+  native?: NativeTarget;
   profile?: string;
   fullscreen?: boolean;
   iconId?: string;
@@ -16,15 +21,22 @@ export interface ShortcutInput {
   themeColor?: string;
   /** Open as an installed app: no address bar where the host supports it. */
   standalone?: boolean;
+  /** Show the address bar for this app in the built-in shell. Default `false`: an app opens without one. */
+  showAddressBar?: boolean;
   /** Create a profile of its own (`app-<name>`) for this shortcut. Cannot be combined with `profile`. */
   isolated?: boolean;
 }
-/** On update, `icon` and `themeColor` also accept `null` to clear them, and `isolated: true` moves the shortcut to a new profile. */
+/** On update, `icon` and `themeColor` also accept `null` to clear them, `isolated: true` moves the shortcut to a new profile of its own and `profile` moves it to an existing one. */
 export type ShortcutUpdate = Omit<Partial<ShortcutInput>, "icon" | "themeColor"> & { icon?: string | null; themeColor?: string | null };
+/** The program a native shortcut reopens, and an optional part of the window title to tell its windows apart. */
+export interface NativeTarget { exePath: string; windowTitle?: string }
 export interface Shortcut {
   id: string;
   name: string;
+  /** Empty for native shortcuts. */
   url: string;
+  kind: "web" | "native";
+  native?: NativeTarget;
   profileId: string;
   fullscreen: boolean;
   iconId: string | null;
@@ -32,6 +44,7 @@ export interface Shortcut {
   icon: string | null;
   themeColor: string | null;
   standalone: boolean;
+  showAddressBar: boolean;
 }
 /** What `apps.inspect` found at a site. Without a manifest, `name` is the page title and `hasManifest` is false. */
 export interface AppInspection {
@@ -50,20 +63,36 @@ export interface AppInspection {
 }
 export type PanelTarget =
   | { type: "web"; url: string }
-  | { type: "native"; appId: string; nativeWindowId?: string };
+  | { type: "native"; nativeWindow: string };
 /** Where a new panel goes, in logical pixels inside the launcher window. x, y, width and height go together. */
 export interface PanelPlacement { x?: number; y?: number; width?: number; height?: number; visible?: boolean }
-export interface OpenPanelRequest extends PanelPlacement { target: PanelTarget; profile?: string; slotId?: string }
+/** Give `target` (a page) or `nativeWindow` (an app window id from `windows.listNative`). */
+export interface OpenPanelRequest extends PanelPlacement { target?: PanelTarget; nativeWindow?: string; profile?: string; slotId?: string }
 export interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string }
-export interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean; title: string }
+/** Embeds a desktop app window (Windows only). Closing the panel releases the window; the app keeps running. */
+export interface OpenNativePanelOptions extends PanelPlacement { nativeWindow: string }
+export interface Panel {
+  panelId: string;
+  /** `"native"` panels show a desktop app window; their `url` is empty. */
+  kind: "web" | "native";
+  /** The embedded window id (native panels). */
+  nativeWindow?: string;
+  url: string;
+  profileId: string;
+  profile: string;
+  visible: boolean;
+  title: string;
+}
 /** What `window.__DOCKPANDA__` holds on a dashboard page opened by DockPanda. */
 export interface DockPandaBridge { readonly endpoint: string; readonly token: string; readonly version: string }
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
 }
-export interface NativeWindow { id: string; title: string; actions: string[] }
-export interface NativeApp { id: string; name: string; iconId: string }
+/** A top-level window of a running app. Ids only live as long as the window. Rect is in physical screen pixels. */
+export interface NativeWindow { id: string; title: string; class: string; rect: { x: number; y: number; width: number; height: number } }
+/** A running program with at least one window that can be embedded. */
+export interface NativeApp { id: string; name: string; exePath: string; windowCount: number }
 export type NotificationPermission = "granted" | "denied" | "prompt";
 export type NotificationDelivery = "os" | "dashboard" | "silent";
 interface EventBase<Type extends string, Payload> {
@@ -74,6 +103,13 @@ interface EventBase<Type extends string, Payload> {
   panelId: string;
   payload: Payload;
 }
+/** Events about the launcher window or the backend carry no `profileId` or `panelId`. */
+interface GlobalEventBase<Type extends string, Payload> {
+  id: string;
+  type: Type;
+  timestamp: number;
+  payload: Payload;
+}
 export type PanelChangedEvent = EventBase<"panel.changed", { action: string }>;
 export type PanelClosedEvent = EventBase<"panel.closed", { action: "closed" }>;
 /** A panel committed a navigation (not sent for history.pushState changes). */
@@ -82,14 +118,85 @@ export type PanelNavigatedEvent = EventBase<"panel.navigated", { url: string }>;
 export type PanelTitleEvent = EventBase<"panel.title", { title: string }>;
 /** A page asked for a new window; open it as a tab. DockPanda has already denied the native popup. */
 export type PanelNewWindowEvent = EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+/** The launcher window. Sizes and positions are logical pixels. */
+export interface WindowState {
+  fullscreen: boolean;
+  maximized: boolean;
+  minimized: boolean;
+  visible: boolean;
+  focused: boolean;
+  alwaysOnTop: boolean;
+  size: { width: number; height: number };
+  position: { x: number; y: number };
+}
+export type WindowAction = "minimize" | "maximize" | "unmaximize" | "restore" | "hide" | "show" | "focus" | "close" | "quit";
+/** The window changed (resized, moved, focused, minimized, hidden). It belongs to no panel: `panelId` is empty. */
+export type WindowStateEvent = EventBase<"window.state", WindowState>;
+/** Desktop behavior of the launcher. Both options need the system tray icon. */
+export interface Settings {
+  /** Closing the main window hides it to the tray instead of quitting. */
+  closeToTray: boolean;
+  /** The window stays in the tray when DockPanda starts. */
+  startMinimized: boolean;
+}
+
+/** A panel's unread count changed. Taken from a title like `(3) Inbox` or `[3] Inbox`; 0 when the prefix is gone. Sent on change only. */
+export type PanelBadgeEvent = EventBase<"panel.badge", { count: number }>;
+/** A page in a panel showed a web `Notification`. The page still receives its own notification. */
+export type PanelNotificationEvent = EventBase<"panel.notification", { title: string; body: string }>;
+/** The launcher window entered or left fullscreen. `enabled` is the actual state. */
+export type WindowFullscreenEvent = GlobalEventBase<"window.fullscreen", { enabled: boolean }>;
+/** The feature set changed; call `capabilities.get()` again. */
+export type CapabilitiesChangedEvent = GlobalEventBase<"capabilities.changed", { reason: string }>;
 export type DockPandaEvent =
+  | WindowStateEvent
   | PanelChangedEvent
   | PanelClosedEvent
   | PanelNavigatedEvent
   | PanelTitleEvent
-  | PanelNewWindowEvent;
+  | PanelNewWindowEvent
+  | PanelBadgeEvent
+  | PanelNotificationEvent
+  | WindowFullscreenEvent
+  | CapabilitiesChangedEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
+/** A site or app the user allowed to use the API. The token itself is never listed. */
+export interface Grant {
+  origin: string;
+  name: string;
+  /** True for a local script (no browser origin). */
+  local: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  /** False for a website migrated from the old pairing list: it asks again on its next connect(). */
+  hasToken: boolean;
+}
+/** `error.code` values `DockPanda.connect` rejects with. */
+export type ConnectErrorCode = "denied" | "timeout" | "busy" | "unavailable" | "aborted";
+export interface ConnectOptions {
+  /** Shown to the user on the Allow / Deny card. 1 to 64 characters. */
+  name: string;
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** Where to look for `__DOCKPANDA__` and `localStorage`. Defaults to `globalThis`. */
+  scope?: object;
+  /** Keeps the grant token (key `dockpanda.grant`). Defaults to `localStorage`; pass one in Node to survive restarts. */
+  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
+  /** How long to wait for the user's answer. Default 180000. */
+  timeoutMs?: number;
+  /** Pause between polls when the server answers `pending`. Default 250. */
+  pollDelayMs?: number;
+  signal?: AbortSignal;
+}
+export declare class DockPanda {
+  /**
+   * Returns a ready client. Uses `window.__DOCKPANDA__` when DockPanda injected it, else a saved
+   * grant token (verified, and forgotten when revoked), else asks the user and waits for the answer.
+   * Rejects with an error whose `code` is a {@link ConnectErrorCode}.
+   */
+  static connect(options: ConnectOptions): Promise<DockPandaClient>;
+}
 export declare class DockPandaClient {
   /** Builds a client from the bridge on a dashboard page; throws when `scope.__DOCKPANDA__` is missing. */
   static fromWindow(scope?: { __DOCKPANDA__?: DockPandaBridge }, options?: { fetch?: typeof fetch }): DockPandaClient;
@@ -106,18 +213,26 @@ export declare class DockPandaClient {
     update(id: string, shortcut: ShortcutUpdate): Promise<Shortcut>;
     remove(id: string): Promise<void>;
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
+    /** Writes the OS shortcut that starts the app (desktop only). Resolves with the file's path. */
+    createDesktopShortcut(id: string): Promise<{ path: string }>;
   };
-  /** Websites allowed to call the API from a browser page (CORS). */
-  origins: { list(): Promise<{ origins: string[] }>; set(origins: string[]): Promise<{ origins: string[] }> };
+  /** Desktop only: `unsupported_capability` on mobile. Keys you leave out keep their value. */
+  settings: { get(): Promise<Settings>; set(settings: Partial<Settings>): Promise<Settings> };
+  /** Connected apps. Needs the master token; a connected app cannot manage grants. */
+  grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {
+    /** Running apps with embeddable windows (Windows only; other desktops reject with `unsupported_capability`). */
     list(): Promise<NativeApp[]>;
     /** Reads a site's Web App Manifest, title and icon (fetched by DockPanda, not the page). Rejects with `invalid_url` or `fetch_failed`. */
     inspect(url: string): Promise<AppInspection>;
   };
-  windows: { listNative(appId: string): Promise<NativeWindow[]> };
+  windows: {
+    /** The windows of one running app from `apps.list`. Rejects with `app_not_found` (404) when it is no longer running. */
+    listNative(appId: string): Promise<NativeWindow[]>;
+  };
   panels: {
     list(): Promise<Panel[]>;
-    open(options: OpenWebPanelOptions): Promise<Panel>;
+    open(options: OpenWebPanelOptions | OpenNativePanelOptions): Promise<Panel>;
     navigate(id: string, url: string): Promise<Panel>;
     back(id: string): Promise<Panel>;
     forward(id: string): Promise<Panel>;
@@ -131,7 +246,26 @@ export declare class DockPandaClient {
     maximize(id: string): Promise<Panel>;
     close(id: string): Promise<Panel>;
   };
-  window: { setFullscreen(enabled: boolean): Promise<{ enabled: boolean }> };
+  /** Control of the launcher's own window. Desktop only: `unsupported_capability` on mobile. */
+  window: {
+    get(): Promise<WindowState>;
+    minimize(): Promise<WindowState>;
+    maximize(): Promise<WindowState>;
+    unmaximize(): Promise<WindowState>;
+    /** Shows the window again if it is hidden or minimized, and focuses it. */
+    restore(): Promise<WindowState>;
+    hide(): Promise<WindowState>;
+    show(): Promise<WindowState>;
+    focus(): Promise<WindowState>;
+    /** Like the user clicking close: hides to the tray when `closeToTray` is on. */
+    close(): Promise<WindowState>;
+    /** Exits DockPanda. */
+    quit(): Promise<WindowState>;
+    setAlwaysOnTop(enabled: boolean): Promise<WindowState>;
+    setSize(width: number, height: number): Promise<WindowState>;
+    setPosition(x: number, y: number): Promise<WindowState>;
+    setFullscreen(enabled: boolean): Promise<{ enabled: boolean }>;
+  };
   notifications: {
     getPermission(id: string): Promise<{ permission: NotificationPermission }>;
     requestPermission(id: string): Promise<{ permission: NotificationPermission }>;

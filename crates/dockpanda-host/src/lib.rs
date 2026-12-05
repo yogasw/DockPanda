@@ -46,6 +46,54 @@ pub(crate) fn listen_for_links(app: &tauri::AppHandle) {
     });
 }
 
+/// What the About panel shows.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppInfo {
+    version: &'static str,
+    /// `windows`, `macos`, `linux`, `android` or `ios`.
+    os: &'static str,
+    arch: &'static str,
+    /// Short git commit of the build, when it was known at build time.
+    commit: Option<&'static str>,
+    /// UTC build date, `YYYY-MM-DD`.
+    build_date: Option<&'static str>,
+    /// The repository releases and docs are published from.
+    repo_url: String,
+}
+
+pub(crate) fn app_info() -> AppInfo {
+    AppInfo {
+        version: env!("DOCKPANDA_VERSION"),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        commit: option_env!("DOCKPANDA_COMMIT"),
+        build_date: option_env!("DOCKPANDA_BUILD_DATE"),
+        repo_url: updater::repo_url(),
+    }
+}
+
+/// Changes which profile an app uses and whether its address bar shows (the
+/// shell's profile popover and menu). Same validation as the API's PATCH.
+pub(crate) fn update_shortcut_view(
+    app: &tauri::AppHandle,
+    id: &str,
+    profile: Option<&str>,
+    show_address_bar: Option<bool>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    use tauri::Manager;
+    let id = uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let shortcut = state
+        .update_shortcut_view(id, profile, show_address_bar)
+        .map_err(|e| e.to_string())?
+        .clone();
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(shortcut)
+}
+
 fn open_link(app: &tauri::AppHandle, link: &dockpanda_core::OpenLink) -> Result<String, String> {
     #[cfg(desktop)]
     return desktop::open_link(app, link);
