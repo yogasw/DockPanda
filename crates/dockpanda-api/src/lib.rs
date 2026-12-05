@@ -5,8 +5,8 @@ mod events;
 mod inspect;
 mod panels;
 pub mod update;
-pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 pub use connect::{ConnectPrompt, GrantView};
+pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
