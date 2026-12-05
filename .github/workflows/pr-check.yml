@@ -36,6 +36,7 @@ jobs:
       windows: ${{ steps.targets.outputs.windows }}
       android: ${{ steps.targets.outputs.android }}
       ios: ${{ steps.targets.outputs.ios }}
+      emulator: ${{ steps.targets.outputs.emulator }}
       unix_matrix: ${{ steps.targets.outputs.unix_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +54,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          CI_SCOPE: ${{ vars.DOCKPANDA_CI_SCOPE }}
         run: |
           set -euo pipefail
           docs_only=false
@@ -75,18 +77,23 @@ jobs:
               done <<< "$changed"
             fi
           fi
+          # DOCKPANDA_CI_SCOPE=full turns the path scoping off.
+          if [[ "${CI_SCOPE:-auto}" == full ]]; then docs_only=false; light=false; scope=full; fi
           echo "Scope: $scope"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "light=$light" >> "$GITHUB_OUTPUT"
-      # .github/build-targets lists the platforms to build (all when missing).
+      # Platforms to build: scripts/ci-targets.sh (repository variables
+      # DOCKPANDA_PR_TARGETS / DOCKPANDA_RELEASE_TARGETS, else .github/build-targets).
       - id: targets
+        env:
+          DOCKPANDA_PR_TARGETS: ${{ vars.DOCKPANDA_PR_TARGETS }}
+          DOCKPANDA_RELEASE_TARGETS: ${{ vars.DOCKPANDA_RELEASE_TARGETS }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
         run: |
           set -euo pipefail
-          if [[ -f .github/build-targets ]]; then
-            list=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets | grep -v '^$' || true)
-          else
-            list=$'windows\nlinux\nmacos\nandroid\nios'
-          fi
+          if [[ -n "$CANDIDATE_REF" ]]; then mode=release; else mode=pr; fi
+          list=$(bash scripts/ci-targets.sh "$mode")
+          # A light change (shell, SDK, tests) builds no platform.
           if [[ "${{ steps.paths.outputs.light }}" == true ]]; then list=''; fi
           has() { grep -qx "$1" <<< "$list" && echo true || echo false; }
           unix='[]'
@@ -96,6 +103,7 @@ jobs:
             echo "windows=$(has windows)"
             echo "android=$(has android)"
             echo "ios=$(has ios)"
+            echo "emulator=$(has emulator)"
             echo "unix_matrix={\"include\":$unix}"
           } >> "$GITHUB_OUTPUT"
           echo "Building: $(tr '\n' ' ' <<< "$list")"
@@ -424,7 +432,7 @@ jobs:
 
   android-emulator:
     needs: changes
-    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.emulator == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

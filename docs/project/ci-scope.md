@@ -12,3 +12,7 @@ A pull request only runs the checks its changes can affect. The `changes` job in
 One file outside a scope's list moves the whole pull request to the next wider scope. The log of the `changes` job prints the chosen scope (`Scope: light`).
 
 Android jobs also run only for pull requests into `develop`, and a platform runs only if it is listed in `.github/build-targets`.
+
+## Settings
+
+What a build includes, and whether scoping applies at all, is set with repository variables; see [Choose what CI builds](./contributing#choose-what-ci-builds). `DOCKPANDA_CI_SCOPE=full` makes every pull request run the full set.
