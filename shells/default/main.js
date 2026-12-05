@@ -379,6 +379,7 @@ function openPopover(pop, anchor, align) {
   anchor.setAttribute("aria-expanded", "true");
   openPop = { el: pop, anchor, align, mode: carried };
   fitPanelToPopover();
+  if (pop === menu) void refreshZoomRow();
   const items = popItems(pop);
   const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
@@ -427,6 +428,15 @@ window.addEventListener("resize", () => { if (openPop) { placePopover(openPop.el
 window.addEventListener("blur", () => { if (openPop) closePopovers(false); });
 
 /* menu actions */
+/* Page zoom works like a browser's (manifest window.pinchZoom); the menu shows the way back to 100 %. */
+const resetZoomRow = $("#menu-reset-zoom");
+async function refreshZoomRow() {
+  const factor = state.app && !state.mobile ? await safe("active_panel_zoom") : null;
+  const zoomed = typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor - 1) > 0.005;
+  resetZoomRow.hidden = !zoomed;
+  if (zoomed) resetZoomRow.title = `The page is zoomed to ${Math.round(factor * 100)}%`;
+}
+resetZoomRow.addEventListener("click", () => { closePopovers(false); void panelCommand("reset_active_zoom"); });
 $("#menu-home").addEventListener("click", goHome);
 $("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
 $("#profile-manage").addEventListener("click", () => { closePopovers(true); openProfileDialog(menuButton, null); });

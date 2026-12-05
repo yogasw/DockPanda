@@ -72,6 +72,8 @@ pub fn run() {
             navigate_back,
             navigate_forward,
             reload_active,
+            active_panel_zoom,
+            reset_active_zoom,
             shell_fullscreen,
             shell_exit,
             hide_active_panel,
@@ -174,6 +176,8 @@ fn open_profile_window(
     let data_dir = base_data_dir;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let label = existing_label.unwrap_or_else(|| format!("panel-{}", uuid::Uuid::new_v4()));
+    // Page zoom follows the app's manifest (`window.pinchZoom`, on by default).
+    let pinch_zoom = state.pinch_zoom_for(parsed.as_str(), profile.id);
     let main = app
         .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
@@ -201,9 +205,9 @@ fn open_profile_window(
     let new_window_label = label.clone();
     let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
         .data_directory(data_dir)
-        // Page panels never zoom themselves (Windows: IsZoomControlEnabled), so
-        // ctrl+wheel and pinch reach the page, as in Chrome.
-        .zoom_hotkeys_enabled(false)
+        // On: the page zooms like in a browser (touchpad pinch, ctrl+wheel,
+        // ctrl+plus/minus, ctrl+0). Off: the page gets those gestures itself.
+        .zoom_hotkeys_enabled(pinch_zoom)
         .profile_identifier(*profile.id.as_bytes())
         .on_navigation(move |url| {
             let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
@@ -245,7 +249,7 @@ fn open_profile_window(
         )
         .map_err(|e| e.to_string())?;
     #[cfg(windows)]
-    page_zoom_off(&webview);
+    apply_page_settings(&webview, pinch_zoom);
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
     let resize_handle = webview.clone();
     let resize_app = app.clone();
@@ -344,13 +348,13 @@ fn open_profile_window(
     Ok(label)
 }
 
-/// WebView2 pinches and zooms the page itself (browser zoom and pinch zoom), so a touchpad pinch never
-/// reaches the site (maps, design tools, dashboards that handle it). A page
-/// panel hands pinch to the page (`zoom_hotkeys_enabled(false)` on the
-/// builder keeps ctrl+wheel and the hotkeys with the page too).
+/// WebView2 settings of a page panel. With `pinch_zoom` on, WebView2 zooms the
+/// page itself (touchpad pinch, ctrl+wheel and the zoom hotkeys, as in Edge);
+/// with it off, the page receives pinch and ctrl+wheel as events (maps, canvas
+/// editors) and the browser never zooms. DevTools stay enabled either way.
 #[cfg(windows)]
-fn page_zoom_off(webview: &tauri::Webview) {
-    let result = webview.with_webview(|platform| {
+fn apply_page_settings(webview: &tauri::Webview, pinch_zoom: bool) {
+    let result = webview.with_webview(move |platform| {
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
         use windows_core::Interface;
         // SAFETY: runs on the webview's UI thread with the live controller tauri gives us.
@@ -361,22 +365,66 @@ fn page_zoom_off(webview: &tauri::Webview) {
             let Ok(settings) = core.Settings() else {
                 return;
             };
-            // Browser zoom off as well: with the zoom control on, WebView2 turns
-            // ctrl+wheel and touchpad pinch into a page zoom before the page
-            // sees them, so a canvas that zooms itself (workflow editors,
-            // maps) never gets the gesture.
-            let _ = settings.SetIsZoomControlEnabled(false);
+            let _ = settings.SetIsZoomControlEnabled(pinch_zoom);
             // F12 / Ctrl+Shift+I / right-click Inspect work in a panel, so a page
             // that misbehaves here (realtime, console errors) can be debugged.
             let _ = settings.SetAreDevToolsEnabled(true);
             if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
-                let _ = settings5.SetIsPinchZoomEnabled(false);
+                let _ = settings5.SetIsPinchZoomEnabled(pinch_zoom);
             }
         }
     });
     if let Err(error) = result {
-        eprintln!("DockPanda could not turn off browser zoom for a panel: {error}");
+        eprintln!("DockPanda could not apply the page zoom setting to a panel: {error}");
     }
+}
+
+/// Page zoom is handled by the webview on the other platforms (tauri's zoom
+/// hotkeys); there is nothing to apply after the panel is created.
+#[cfg(not(windows))]
+fn apply_page_settings(_webview: &tauri::Webview, _pinch_zoom: bool) {}
+
+/// The page zoom factor of a panel (1.0 is 100 %), or `None` when the host
+/// cannot read it (only WebView2 exposes it).
+#[cfg(windows)]
+fn page_zoom_factor(webview: &tauri::Webview) -> Result<Option<f64>, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let mut zoom = 1.0_f64;
+            // SAFETY: runs on the webview's UI thread with the live controller tauri gives us.
+            let read = unsafe { platform.controller().ZoomFactor(&mut zoom) };
+            let _ = sender.send(read.ok().map(|()| zoom));
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(receiver
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .ok()
+        .flatten())
+}
+
+#[cfg(not(windows))]
+fn page_zoom_factor(_webview: &tauri::Webview) -> Result<Option<f64>, String> {
+    Ok(None)
+}
+
+/// The active page panel's zoom factor, for the menu's "Reset zoom" row: it
+/// shows when this is a number other than 1. `None` when the host cannot tell.
+/// Async so the webview thread can answer while the command waits.
+#[tauri::command]
+async fn active_panel_zoom(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+) -> Result<Option<f64>, String> {
+    page_zoom_factor(&active_webview(&app, &window)?)
+}
+
+/// Puts the active page panel back to 100 % (the menu's "Reset zoom", Ctrl+0).
+#[tauri::command]
+async fn reset_active_zoom(app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
+    active_webview(&app, &window)?
+        .set_zoom(1.0)
+        .map_err(|e| e.to_string())
 }
 
 // Space the built-in shell reserves around the page area, in logical pixels.
