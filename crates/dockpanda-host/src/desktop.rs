@@ -93,6 +93,7 @@ pub fn run() {
             shell_fullscreen,
             shell_window,
             shell_exit,
+            open_devtools,
             hide_active_panel,
             show_active_panel,
             inset_active_panel,
@@ -2038,6 +2039,16 @@ fn shell_window(
         maximized: main.is_maximized().map_err(failed)?,
         can_customize: cfg!(windows),
     })
+}
+
+/// Opens the web inspector of the shell's own window (the menu's Developer
+/// tools item). Only the trusted shell may call it. Needs the `devtools`
+/// feature, so it also works in release builds.
+#[tauri::command]
+fn open_devtools(window: tauri::Webview) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    window.open_devtools();
+    Ok(())
 }
 
 /// Quits DockPanda (the tray's Quit does the same).
