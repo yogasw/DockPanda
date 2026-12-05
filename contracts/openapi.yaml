@@ -100,6 +100,55 @@ paths:
                 items: { $ref: '#/components/schemas/NativeApp' }
         '401': { description: Missing or invalid bearer token }
         '422': { $ref: '#/components/responses/Unsupported' }
+  /installed-apps:
+    get:
+      summary: List the OS apps installed on this computer that can be launched
+      description: >-
+        Scanned from the Windows Start Menu and registered App Paths, macOS /Applications and
+        ~/Applications, or Linux .desktop files, and cached for about a minute. Needs the
+        apps.launch scope (the master token has it). `icon` is a small PNG data URL and is
+        omitted when the scan has none.
+      responses:
+        '200':
+          description: The launchable apps, sorted by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps:
+                    type: array
+                    items: { $ref: '#/components/schemas/InstalledApp' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: 'scope_required: the grant was not allowed apps.launch' }
+        '422': { $ref: '#/components/responses/Unsupported' }
+  /installed-apps/{id}/launch:
+    post:
+      summary: Start an installed app by catalog id
+      description: >-
+        The program comes from the scanned catalog, never from the request: there is no body, and
+        an id that is not in the catalog is refused. The app is started without a shell. The
+        answer means the process started, not that a window is showing yet.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^app_[0-9a-f]{16}$' } }
+      responses:
+        '202':
+          description: The process was started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [launched, app]
+                properties:
+                  launched: { type: boolean, enum: [true] }
+                  app: { $ref: '#/components/schemas/InstalledApp' }
+        '400': { description: 'invalid_app_id: not shaped like an id from GET /installed-apps' }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: 'scope_required: the grant was not allowed apps.launch' }
+        '404': { description: 'app_not_found: the id is not in the catalog (it may have been uninstalled; list again)' }
+        '422': { $ref: '#/components/responses/Unsupported' }
+        '500': { description: 'app_launch_failed: the OS refused to start the program' }
   /apps/{id}/windows:
     get:
       summary: List the embeddable windows of one running app
@@ -199,9 +248,13 @@ paths:
               properties:
                 name: { type: string, minLength: 1, maxLength: 64 }
                 kind: { type: string, enum: [local] }
+                scopes:
+                  type: array
+                  description: Extra permissions to ask for. The user sees them on the Allow card; connecting again adds scopes and never removes them.
+                  items: { type: string, enum: [apps.launch] }
       responses:
         '202': { description: 'Waiting for the user, e.g. {"requestId":"..."}' }
-        '400': { description: 'invalid_request, origin_required, invalid_origin or invalid_name' }
+        '400': { description: 'invalid_request, origin_required, invalid_origin, invalid_name or invalid_scopes' }
         '429': { description: 'request_pending (another request waits) or recently_denied (the origin was denied in the last 24 hours; Retry-After is set)' }
   /connect/{requestId}:
     get:
@@ -217,7 +270,7 @@ paths:
     get:
       summary: List connected apps (master token, no browser Origin)
       responses:
-        '200': { description: 'Grants, e.g. {"grants":[{"origin","name","local","createdAt","lastUsedAt","hasToken"}]}; token hashes are never returned' }
+        '200': { description: 'Grants, e.g. {"grants":[{"origin","name","local","createdAt","lastUsedAt","hasToken","scopes"}]}; token hashes are never returned' }
         '401': { description: Not the master token, or called from a browser origin }
     delete:
       summary: Revoke the grant of one origin (master token, no browser Origin)
@@ -496,6 +549,14 @@ components:
             y: { type: integer }
             width: { type: integer }
             height: { type: integer }
+    InstalledApp:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: string, pattern: '^app_[0-9a-f]{16}$', description: Stable for one source path }
+        name: { type: string }
+        icon: { type: string, description: 'A small PNG data: URL; omitted when the scan has none' }
+        kind: { type: string, enum: [start-menu, app-path, bundle, desktop] }
     NativeApp:
       type: object
       required: [id, name, exePath, windowCount]

@@ -282,12 +282,28 @@ export interface Grant {
   lastUsedAt: number | null;
   /** False for a website migrated from the old pairing list: it asks again on its next connect(). */
   hasToken: boolean;
+  /** Extra permissions the user allowed, for example `apps.launch`. Empty for a grant made without any. */
+  scopes: Scope[];
+}
+/** A permission an app can ask for when it connects. `apps.launch` covers `installedApps.list` and `installedApps.launch`. */
+export type Scope = "apps.launch";
+/** The kind of an installed app: a Windows Start Menu shortcut or registered App Path, a macOS bundle, a Linux desktop entry. */
+export type InstalledAppKind = "start-menu" | "app-path" | "bundle" | "desktop";
+export interface InstalledApp {
+  /** Stable for one source path (`app_` and 16 hex digits). Pass it to `installedApps.launch`. */
+  id: string;
+  name: string;
+  /** A small PNG `data:` URL when the scan found an icon; absent otherwise. */
+  icon?: string;
+  kind: InstalledAppKind;
 }
 /** `error.code` values `DockPanda.connect` rejects with. */
 export type ConnectErrorCode = "denied" | "timeout" | "busy" | "unavailable" | "aborted";
 export interface ConnectOptions {
   /** Shown to the user on the Allow / Deny card. 1 to 64 characters. */
   name: string;
+  /** Extra permissions to ask the user for, such as `["apps.launch"]`. A saved grant without them is not reused. */
+  scopes?: Scope[];
   baseUrl?: string;
   fetch?: typeof fetch;
   /** Where to look for `__DOCKPANDA__` and `localStorage`. Defaults to `globalThis`. */
@@ -357,6 +373,18 @@ export declare class DockPandaClient {
     list(): Promise<NativeApp[]>;
     /** Reads a site's Web App Manifest, title and icon (fetched by DockPanda, not the page). Rejects with `invalid_url` or `fetch_failed`. */
     inspect(url: string): Promise<AppInspection>;
+  };
+  installedApps: {
+    /**
+     * The OS apps installed on this computer, sorted by name. Needs the `apps.launch` scope (403 `scope_required`
+     * otherwise); 422 `unsupported_capability` on a system without a scanner. Check `capabilities.features.installedApps`.
+     */
+    list(): Promise<{ apps: InstalledApp[] }>;
+    /**
+     * Starts an app by an id from `list`. Resolves once the process is started (202), not when its window shows.
+     * Rejects with `invalid_app_id` (400), `app_not_found` (404, list again), `scope_required` (403) or `app_launch_failed`.
+     */
+    launch(id: string): Promise<{ launched: true; app: InstalledApp }>;
   };
   windows: {
     /** The windows of one running app from `apps.list`. Rejects with `app_not_found` (404) when it is no longer running. */

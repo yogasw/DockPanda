@@ -1491,6 +1491,28 @@ mod tests {
             true
         }
 
+        fn supports_installed_apps(&self) -> bool {
+            true
+        }
+        fn list_installed_apps(&self) -> Result<Vec<InstalledApp>, String> {
+            Ok(vec![InstalledApp {
+                id: "app_0123456789abcdef".into(),
+                name: "Notes".into(),
+                icon: None,
+                kind: AppKind::Bundle,
+            }])
+        }
+        fn launch_installed_app(&self, id: &str) -> Result<InstalledApp, AppsError> {
+            if !dockpanda_core::apps::is_valid_app_id(id) {
+                return Err(AppsError::InvalidId);
+            }
+            self.list_installed_apps()
+                .unwrap()
+                .into_iter()
+                .find(|app| app.id == id)
+                .ok_or(AppsError::NotFound)
+        }
+
         fn open(
             &self,
             _url: &str,
