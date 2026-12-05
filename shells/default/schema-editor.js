@@ -24,6 +24,7 @@ export function schemaAt(schema, path) {
 function wordBefore(text, caret) {
   let start = caret;
   while (start > 0 && /[A-Za-z0-9_.:-]/.test(text[start - 1])) start -= 1;
+  while (start < caret && text[start] === ":") start += 1; // a colon is punctuation, not part of the value typed after it
   return { start, text: text.slice(start, caret) };
 }
 
@@ -110,11 +111,15 @@ function make(tag, props = {}, ...children) {
 /**
  * Builds the editor into `mount`. Options: `schema`, `validate(manifest)` (resolves with the
  * host's report), `jsonId` and `statusId` for the textarea and the status line, `onChange(value)`.
- * Returns `{ setValue, getValue, getText, check, showTab, textarea, status }`.
+ * With `autosave(value)` the editor saves by itself: toggles and selects at once, text fields 400 ms
+ * after the last keystroke, the JSON view 800 ms after the last keystroke and only while the text is
+ * valid; the status line reads Saved / Saving… / Typing… / Invalid: …
+ * Returns `{ setValue, getValue, getText, check, flush, showTab, textarea, status }`.
  */
-export function createManifestEditor(mount, { schema, validate, jsonId, statusId, prefix = "me", onChange = () => {}, formOpen = true }) {
+export function createManifestEditor(mount, { schema, validate, jsonId, statusId, prefix = "me", onChange = () => {}, formOpen = true, autosave = null }) {
   let value = {};
   let seq = 0;
+  let lastReport = null;
   const tabs = make("div", { class: "seg me-tabs", role: "tablist", "aria-label": "Manifest view" },
     make("button", { class: "seg-btn me-tab", type: "button", role: "tab", "data-tab": "form", "aria-selected": "true", text: "Form", onClick: () => showTab("form") }),
     make("button", { class: "seg-btn me-tab", type: "button", role: "tab", "data-tab": "json", "aria-selected": "false", text: "JSON", onClick: () => showTab("json") }));
@@ -123,29 +128,45 @@ export function createManifestEditor(mount, { schema, validate, jsonId, statusId
   const gutter = make("div", { class: "me-gutter", "aria-hidden": "true" });
   const popup = make("ul", { class: "me-pop", role: "listbox", hidden: true, id: `${jsonId}-pop` });
   const hint = make("p", { class: "me-hint", id: `${jsonId}-hint` });
-  const code = make("div", { class: "me-code", hidden: true }, make("div", { class: "me-frame" }, gutter, textarea, popup), hint);
+  const formatButton = make("button", { class: "btn btn-quiet me-format", type: "button", id: `${jsonId}-format`, title: "Reformat the JSON with 2 spaces (Ctrl+Shift+F)", text: "Format", onClick: () => formatText() });
+  const tools = make("div", { class: "me-tools" }, hint, formatButton);
+  const code = make("div", { class: "me-code", hidden: true }, make("div", { class: "me-frame" }, gutter, textarea, popup), tools);
   const status = make("p", { class: "form-status manifest-status", id: statusId, role: "status", "aria-live": "polite" });
   mount.replaceChildren(tabs, formBox, code, status);
-  const form = renderForm(formBox, schema, value, (next) => { value = next; writeText(); changed(); }, `sf-${prefix}`);
+  const form = renderForm(formBox, schema, value, (next, meta) => { value = next; writeText(); changed(Boolean(meta && meta.immediate)); }, `sf-${prefix}`);
 
   function showTab(name) {
+    // Leaving a view saves what is pending in it.
+    if (auto) void auto.flush();
     for (const tab of tabs.querySelectorAll(".me-tab")) tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
     formBox.hidden = name !== "form";
     code.hidden = name !== "json";
     if (name === "json") textarea.focus();
   }
-  showTab(formOpen ? "form" : "json");
-  if (!formOpen) textarea.blur();
 
   const pretty = () => JSON.stringify(value, null, 2);
   function writeText() { textarea.value = pretty(); markLines([]); }
   function setStatus(text, error = false, ok = false) { status.textContent = text; status.classList.toggle("is-error", error); status.classList.toggle("is-ok", ok); }
+  const firstProblems = (report) => `${problemText(report.errors[0])}${report.errors.length > 1 ? ` (and ${report.errors.length - 1} more)` : ""}`;
+
+  /* autosave: the status line follows the state of the writer */
+  const auto = autosave ? createAutosave({
+    save: autosave,
+    validate: async (next) => { const report = await runValidate(next); return report.valid ? null : firstProblems(report); },
+    onState({ state, message }) {
+      if (state === "typing") setStatus("Typing…", false, true);
+      else if (state === "saving") setStatus("Saving…", false, true);
+      else if (state === "saved") { const kept = lastReport && lastReport.warnings ? lastReport.warnings.slice(0, 2).map(problemText) : []; setStatus(["Saved", ...kept].join("\n"), false, true); }
+      else if (state === "invalid") setStatus(`Invalid: ${message}`, true);
+      else setStatus(`Could not save: ${message}`, true);
+    },
+  }) : null;
 
   /** Red markers in the gutter at the lines the validator pointed at. */
   function markLines(problems) {
     gutter.replaceChildren();
     const lines = new Map();
-    for (const problem of problems) { const line = lineOfPointer(textarea.value, problem.pointer); lines.set(line, [...(lines.get(line) || []), `${problem.pointer || "/"}: ${problem.message}`]); }
+    for (const problem of problems) { const line = lineOfPointer(textarea.value, problem.pointer); lines.set(line, [...(lines.get(line) || []), problemText(problem)]); }
     for (const [line, messages] of lines) gutter.append(make("span", { class: "me-mark", "data-line": String(line), style: `top:${line}lh`, title: messages.join("\n"), text: "●" }));
     syncGutter();
   }
@@ -153,30 +174,78 @@ export function createManifestEditor(mount, { schema, validate, jsonId, statusId
   textarea.addEventListener("scroll", syncGutter);
 
   let timer = 0;
-  function changed() { onChange(structuredClone(value)); clearTimeout(timer); timer = setTimeout(() => void check(), 250); }
+  /** A form edit: the editor follows; with autosave the value is queued (a finished choice saves at once). */
+  function changed(immediate = false) {
+    onChange(structuredClone(value));
+    clearTimeout(timer); timer = setTimeout(() => void check({ quiet: true }), 250);
+    if (auto) auto.change(structuredClone(value), immediate ? 0 : 400);
+  }
 
-  /** Validates through the host and shows the result. Resolves with `{ value, report }` or null. */
-  async function check() {
+  async function runValidate(manifest) {
+    const report = await validate(manifest);
+    lastReport = report;
+    if (JSON.stringify(manifest) === JSON.stringify(value)) markLines(report.valid ? [] : report.errors); // only the value on screen
+    return report;
+  }
+
+  /** Validates through the host and shows the result. Resolves with `{ value, report }` or null. `quiet` only marks the gutter. */
+  async function check({ quiet = false } = {}) {
     let parsed;
-    try { parsed = JSON.parse(textarea.value || "{}"); } catch (error) { markLines([]); setStatus(`Not valid JSON: ${error.message}`, true); return null; }
+    try { parsed = JSON.parse(textarea.value || "{}"); } catch (error) { markLines([]); if (!quiet) setStatus(`Not valid JSON: ${error.message}`, true); return null; }
     const mine = ++seq;
     let report;
-    try { report = await validate(parsed); } catch (error) { setStatus(String(error && error.message ? error.message : error), true); return null; }
+    try { report = await validate(parsed); } catch (error) { if (!quiet) setStatus(String(error && error.message ? error.message : error), true); return null; }
     if (mine !== seq) return null;
+    lastReport = report;
     markLines(report.valid ? [] : report.errors);
-    if (report.valid) setStatus(report.warnings.length ? `Valid.\n${report.warnings.map((w) => `${w.pointer}: ${w.message}`).join("\n")}` : "Valid.", false, true);
-    else setStatus(report.errors.slice(0, 3).map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message)).concat(report.errors.length > 3 ? [`and ${report.errors.length - 3} more`] : []).join("\n"), true);
+    if (!quiet) {
+      if (report.valid) setStatus(report.warnings.length ? `Valid.\n${report.warnings.map(problemText).join("\n")}` : "Valid.", false, true);
+      else setStatus(report.errors.slice(0, 3).map(problemText).concat(report.errors.length > 3 ? [`and ${report.errors.length - 3} more`] : []).join("\n"), true);
+    }
     return report.valid ? { value: parsed, report } : null;
   }
 
   /* typing in the JSON view */
+  let applying = false; // an edit from applyEdit(): it reports its own typing once the caret is in place
   textarea.addEventListener("input", (event) => {
     let parsed;
-    try { parsed = JSON.parse(textarea.value); } catch { parsed = undefined; }
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { value = parsed; form.update(value); onChange(structuredClone(value)); }
-    clearTimeout(timer); timer = setTimeout(() => void check(), 250);
-    if (event.inputType === "insertText" && event.data === '"') openPopup(); else if (!popup.hidden) openPopup();
+    let parseError = "";
+    try { parsed = JSON.parse(textarea.value); } catch (error) { parsed = undefined; parseError = error.message; }
+    const isObject = parsed && typeof parsed === "object" && !Array.isArray(parsed);
+    if (isObject) { value = parsed; form.update(value); onChange(structuredClone(value)); }
+    clearTimeout(timer);
+    if (auto) {
+      timer = setTimeout(() => void check({ quiet: true }), 250);
+      if (isObject) auto.change(structuredClone(value), 800);
+      else auto.invalid(parsed === undefined ? parseError : "a manifest must be a JSON object", 800);
+    } else timer = setTimeout(() => void check(), 250);
+    if (!applying) followTyping(event.inputType === "insertText" ? event.data : "");
   });
+  /** The list opens by itself for a quote at a key or value position and after a colon; once open it follows the typing. */
+  function followTyping(typed) {
+    if (typed === "," || typed === "}" || typed === "]") closePopup();
+    else if (opensCompletion(textarea.value, textarea.selectionStart, typed) || !popup.hidden) openPopup();
+  }
+
+  /** Applies an edit from json-edit.js as one undoable step, then reports what was typed. */
+  function applyEdit(edit, typed = "") {
+    textarea.setSelectionRange(edit.from, edit.to);
+    applying = true;
+    try {
+      if (!document.execCommand || !document.execCommand("insertText", false, edit.insert)) {
+        textarea.setRangeText(edit.insert, edit.from, edit.to, "end");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } finally { applying = false; }
+    textarea.setSelectionRange(edit.start, edit.end);
+    if (typed) followTyping(typed);
+  }
+  function formatText() {
+    const result = format(textarea.value, textarea.selectionStart);
+    if (!result.ok) { if (auto) auto.invalid(`Cannot format: ${result.error}`, 0); else setStatus(`Cannot format: ${result.error}`, true); return; }
+    textarea.focus();
+    applyEdit({ from: 0, to: textarea.value.length, insert: result.text, start: result.caret, end: result.caret });
+  }
 
   /* autocomplete popup */
   let current = null;
@@ -209,24 +278,37 @@ export function createManifestEditor(mount, { schema, validate, jsonId, statusId
   function accept(index) {
     if (!current) return;
     const item = current.items[index];
-    const text = textarea.value;
-    textarea.value = text.slice(0, current.from) + item.insert + text.slice(current.to);
-    const caret = current.from + item.insert.length;
-    textarea.setSelectionRange(caret, caret);
+    const { from, to } = current;
     closePopup();
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    const caret = from + item.insert.length;
+    applyEdit({ from, to, insert: item.insert, start: caret, end: caret });
     // After a key, offer its values straight away.
     if (item.kind === "key") openPopup();
   }
   textarea.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.code === "Space") { event.preventDefault(); openPopup(); return; }
-    if (popup.hidden) return;
-    if (event.key === "ArrowDown") { event.preventDefault(); highlight(active + 1); }
-    else if (event.key === "ArrowUp") { event.preventDefault(); highlight(active - 1); }
-    else if (event.key === "Tab" || event.key === "Enter") { event.preventDefault(); accept(active); }
-    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePopup(); }
+    if (!popup.hidden) {
+      if (event.key === "ArrowDown") { event.preventDefault(); highlight(active + 1); return; }
+      if (event.key === "ArrowUp") { event.preventDefault(); highlight(active - 1); return; }
+      if (event.key === "Tab" || event.key === "Enter") { event.preventDefault(); accept(active); return; }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePopup(); return; }
+    }
+    if (event.isComposing) return;
+    const { selectionStart: start, selectionEnd: end, value: text } = textarea;
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); formatText(); return; }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    let edit = null;
+    let typed = "";
+    if (event.key === "Enter") edit = enter(text, start, end);
+    else if (event.key === "Tab") edit = tab(text, start, end, event.shiftKey);
+    else if (event.key === "Backspace") edit = backspace(text, start, end);
+    else if (event.key.length === 1) { edit = typeChar(text, start, end, event.key); typed = event.key; }
+    if (!edit) return;
+    event.preventDefault();
+    applyEdit(edit, typed);
   });
-  textarea.addEventListener("blur", () => setTimeout(closePopup, 120));
+  textarea.addEventListener("blur", () => { setTimeout(closePopup, 120); if (auto) void auto.flush(); });
+  formBox.addEventListener("focusout", (event) => { if (auto && !formBox.contains(event.relatedTarget)) void auto.flush(); });
 
   /* hover and caret descriptions */
   function describeAt(offset) {
@@ -249,11 +331,20 @@ export function createManifestEditor(mount, { schema, validate, jsonId, statusId
   textarea.addEventListener("keyup", () => describeAt(textarea.selectionStart));
   textarea.addEventListener("click", () => describeAt(textarea.selectionStart));
 
+  showTab(formOpen ? "form" : "json");
+  if (!formOpen) textarea.blur();
+
   return {
     textarea, status, showTab, check,
+    /** Saves what is pending (autosave); resolves once nothing is waiting. */
+    flush: () => (auto ? auto.flush() : Promise.resolve()),
     getValue: () => structuredClone(value),
     getText: () => textarea.value,
-    setValue(next) { value = structuredClone(next ?? {}); form.update(value); textarea.value = pretty(); markLines([]); clearTimeout(timer); timer = setTimeout(() => void check(), 250); },
-    clear() { value = {}; form.update(value); textarea.value = ""; setStatus(""); markLines([]); },
+    setValue(next) {
+      value = structuredClone(next ?? {}); form.update(value); textarea.value = pretty(); markLines([]);
+      if (auto) { auto.baseline(value); setStatus(""); }
+      clearTimeout(timer); timer = setTimeout(() => void check({ quiet: Boolean(auto) }), 250);
+    },
+    clear() { if (auto) auto.cancel(); value = {}; form.update(value); textarea.value = ""; setStatus(""); markLines([]); },
   };
 }
