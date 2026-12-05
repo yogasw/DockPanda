@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- fix(shell): keep the app page visible while the menu is open ([#77](https://github.com/yogasw/DockPanda/pull/77))
+- Page pinch zoom and several display settings now default to enabled in the manifest. ([#79](https://github.com/yogasw/DockPanda/pull/79))
+- The app page is now shrunk instead of hidden when the three-dot menu is opened, and the menu itself has been reorganized and redesigned. ([#77](https://github.com/yogasw/DockPanda/pull/77))
 
 ## v0.4.2 (2026-12-05)
 
