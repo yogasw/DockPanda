@@ -455,12 +455,10 @@ impl PersistedState {
         let mut changed = false;
         for shortcut in self.shortcuts.values_mut() {
             let mut next: Vec<Uuid> = Vec::new();
-            if shortcut.profile_ids.is_empty()
-                || !shortcut.profile_ids.contains(&shortcut.profile_id)
+            if !shortcut.profile_ids.contains(&shortcut.profile_id)
+                && known.contains(&shortcut.profile_id)
             {
-                if known.contains(&shortcut.profile_id) {
-                    next.push(shortcut.profile_id);
-                }
+                next.push(shortcut.profile_id);
             }
             for id in &shortcut.profile_ids {
                 if known.contains(id) && !next.contains(id) {
