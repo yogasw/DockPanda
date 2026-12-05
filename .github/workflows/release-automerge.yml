@@ -31,6 +31,7 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so release PRs are not merged automatically."; exit 0; fi
@@ -48,6 +49,8 @@ jobs:
           latest=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$SHA" --workflow "$need" --json conclusion --jq '.[0].conclusion')
           [[ "$latest" == success ]] || { echo "Latest $need run is $latest."; exit 0; }
           if [[ "$base" == master ]]; then
+            gate=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "release-gate") | .conclusion')
+            [[ "$gate" == success ]] || { echo "::error::Full release-gate must pass before promoting to master."; exit 1; }
             head=$(jq -r .body <<<"$pr" | sed -n 's/^Develop-Head: \([0-9a-f]\{40\}\)$/\1/p' | head -1)
             [[ -n "$head" ]] || { echo "::error::The release PR body has no Develop-Head."; exit 1; }
             policy=$(jq -r .body <<<"$pr" | sed -n 's/^Open-Release-PR: \(true\|false\)$/\1/p' | head -1)
