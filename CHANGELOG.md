@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- ci: add manual Merge develop to master release action ([#114](https://github.com/yogasw/DockPanda/pull/114))
+
+## v0.5.0 (2026-12-05)
+
 - Update menu order test for the Clear offline cache item ([c8d3c48](https://github.com/yogasw/DockPanda/commit/c8d3c48c253f3e5eb228a3086b26ae9204e190aa))
 - chore: bump version to 0.5.0 ([3b659f1](https://github.com/yogasw/DockPanda/commit/3b659f12ee3af18a4d1c6c136195d2c45c7b68ac))
 - style: rustfmt ([1d61c47](https://github.com/yogasw/DockPanda/commit/1d61c4748cbb4272d7c0b3f6086c77497ebf2eb4))
@@ -26,6 +30,19 @@
 - feat(host): inject window.dockpanda into every page and answer its calls in-process ([8f90197](https://github.com/yogasw/DockPanda/commit/8f901978a8763806be4c11eca186b3831bd7474d))
 - feat(api): in-process bridge commands with per-origin permissions ([3b0b09f](https://github.com/yogasw/DockPanda/commit/3b0b09fe293b63c638a7a2fcb816ce8ea157ea99))
 - feat(core): per-origin permission store for in-app pages ([c2d6230](https://github.com/yogasw/DockPanda/commit/c2d62300a218118fbfdff8d59e6bb257b245829d))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.4.5...v0.5.0)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.4.5 (2026-12-05)
 
