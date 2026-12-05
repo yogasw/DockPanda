@@ -2,7 +2,26 @@
 
 ## Unreleased
 
-- ci: add manual Merge develop to master release action ([#114](https://github.com/yogasw/DockPanda/pull/114))
+- The update enables the Developer tools menu item for release builds and adds a shell notification whenever a permission request is received. ([#125](https://github.com/yogasw/DockPanda/pull/125))
+- ci: optional release publication and mandatory full promotion CI ([#120](https://github.com/yogasw/DockPanda/pull/120))
+
+## v0.5.1 (2026-12-05)
+
+- chore: bump VERSION to 0.5.1 ([b4a4190](https://github.com/yogasw/DockPanda/commit/b4a41908382089cf2bd0a8bf949ff56dfc67af9e))
+- A manual release action was added that allows users to initiate the merge of the develop branch into the master branch through GitHub Actions. ([#114](https://github.com/yogasw/DockPanda/pull/114))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.0...v0.5.1)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.0 (2026-12-05)
 

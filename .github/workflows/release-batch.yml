@@ -10,16 +10,23 @@ on:
         description: Exact approved develop commit to promote
         required: true
         type: string
+      open_release_pr:
+        description: Open master to release after promotion
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: dockpanda-release-batch
-  cancel-in-progress: false
-
 jobs:
   promote:
+    # Manual VERSION bumps are handled by the approved reusable call only.
+    if: >-
+      ${{ inputs.candidate_sha != '' || !contains(github.event.head_commit.message, 'Manual-Release: true') }}
+    concurrency:
+      group: dockpanda-release-batch
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -30,9 +37,14 @@ jobs:
       - name: Open one release PR to master
         env:
           GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          OPEN_RELEASE_PR: ${{ inputs.open_release_pr }}
         run: |
           set -euo pipefail
           git fetch origin master release
+          # Preserve automatic publication for ordinary VERSION pushes.
+          if [[ -z "$CANDIDATE_SHA" ]]; then OPEN_RELEASE_PR=true; fi
+          [[ "$OPEN_RELEASE_PR" == true || "$OPEN_RELEASE_PR" == false ]]
           version=$(cat VERSION)
           if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "Invalid stable VERSION." >&2
@@ -51,6 +63,12 @@ jobs:
             recorded=$(jq -r .body <<<"$existing" | sed -n 's/^Develop-Head: \([0-9a-f]\{40\}\)$/\1/p' | head -1)
             [[ "$recorded" == "$develop_head" ]] || {
               echo "::error::An existing promotion PR targets a different develop snapshot. Resolve it before retrying."
+              exit 1
+            }
+            policy=$(jq -r .body <<<"$existing" | sed -n 's/^Open-Release-PR: \(true\|false\)$/\1/p' | head -1)
+            policy=${policy:-true}
+            [[ "$policy" == "$OPEN_RELEASE_PR" ]] || {
+              echo "::error::Existing promotion PR has a different publication choice. Resolve it before retrying."
               exit 1
             }
             jq -r .url <<<"$existing"
@@ -81,6 +99,6 @@ jobs:
           fi
           {
             git log --format='- %s (%h)' "$base..$develop_head"
-            printf '\nDevelop-Head: %s\n' "$develop_head"
+            printf '\nDevelop-Head: %s\nOpen-Release-PR: %s\n' "$develop_head" "$OPEN_RELEASE_PR"
           } > "$RUNNER_TEMP/release-body.md"
           gh pr create --base master --head "$branch" --title "release: v$version" --body-file "$RUNNER_TEMP/release-body.md"

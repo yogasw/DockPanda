@@ -9,6 +9,10 @@ on:
         description: 'Stable release version (e.g. 0.6.0). Empty = pending version or next patch.'
         required: false
         default: ''
+      open_release_pr:
+        description: 'Open the PR master → release after the merge'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ jobs:
       master_sha: ${{ steps.plan.outputs.master_sha }}
       version: ${{ steps.plan.outputs.version }}
       has_changes: ${{ steps.plan.outputs.has_changes }}
+      pending_release: ${{ steps.plan.outputs.pending_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -35,6 +40,7 @@ jobs:
         id: plan
         env:
           VERSION_INPUT: ${{ inputs.version }}
+          OPEN_RELEASE_PR: ${{ inputs.open_release_pr }}
         run: |
           set -euo pipefail
           case "$GITHUB_REF" in
@@ -54,11 +60,6 @@ jobs:
             echo "develop_sha=$develop_sha"
             echo "master_sha=$master_sha"
           } >> "$GITHUB_OUTPUT"
-          if git diff --quiet "$previous" "$develop_sha"; then
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
-            echo "No unreleased changes on develop." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           current=$(git show "$develop_sha:VERSION")
           published=$(git show "$master_sha:VERSION")
           release_version=$(git show origin/release:VERSION)
@@ -66,9 +67,22 @@ jobs:
           [[ "$current" =~ $semver && "$published" =~ $semver ]] || {
             echo "::error::Invalid VERSION on develop or master."; exit 1;
           }
-          [[ "$published" == "$release_version" ]] || {
-            echo "::error::Finish publishing the previous release before starting another."; exit 1;
-          }
+          if [[ "$published" != "$release_version" ]]; then
+            if [[ "$OPEN_RELEASE_PR" == true && ( -z "$VERSION_INPUT" || "$VERSION_INPUT" == "$published" ) ]]; then
+              echo "pending_release=true" >> "$GITHUB_OUTPUT"
+              echo "has_changes=false" >> "$GITHUB_OUTPUT"
+              printf '## Publish pending v%s\n\nMaster: %s\n\nNo new version bump. Any newer develop changes remain for the next run.\n' "$published" "$master_sha" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::A previous batch is pending. Run with Open release PR checked and version empty to publish it first."
+            exit 1
+          fi
+          echo "pending_release=false" >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$previous" "$develop_sha"; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No unreleased changes on develop." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           version="$VERSION_INPUT"
           if [[ -z "$version" ]]; then
             if [[ "$current" != "$published" ]]; then
@@ -93,6 +107,7 @@ jobs:
           {
             printf '## Release v%s\n\n' "$version"
             printf 'develop: %s\n\nmaster: %s\n\n' "$develop_sha" "$master_sha"
+            printf 'Open release PR after promotion: %s\n\n' "$OPEN_RELEASE_PR"
             git log --format='- %s (%h)' "$previous..$develop_sha"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -138,7 +153,7 @@ jobs:
             git config user.email 'dockpanda-release@users.noreply.github.com'
             printf '%s\n' "$VERSION" > VERSION
             git add VERSION
-            git commit -m "chore: bump VERSION to $VERSION"
+            git commit -m "chore: bump VERSION to $VERSION" -m "Manual-Release: true"
             gh auth setup-git
             # Non-forced: reject concurrent updates to develop.
             git push origin HEAD:refs/heads/develop
@@ -152,4 +167,23 @@ jobs:
     uses: ./.github/workflows/release-batch.yml
     with:
       candidate_sha: ${{ needs.approve.outputs.candidate_sha }}
+      open_release_pr: ${{ inputs.open_release_pr }}
+    secrets: inherit
+
+  approve-pending:
+    name: Approve pending publication
+    needs: prepare
+    if: needs.prepare.outputs.pending_release == 'true'
+    runs-on: ubuntu-latest
+    environment: release-approval
+    steps:
+      - run: echo "Proceed with the prepared master snapshot."
+
+  publish-pending:
+    name: Open pending master to release PR
+    needs: [prepare, approve-pending]
+    if: needs.prepare.outputs.pending_release == 'true'
+    uses: ./.github/workflows/release-promote.yml
+    with:
+      candidate_sha: ${{ needs.prepare.outputs.master_sha }}
     secrets: inherit

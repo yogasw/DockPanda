@@ -54,11 +54,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          RELEASE_CANDIDATE: ${{ github.base_ref == 'master' }}
           CI_SCOPE: ${{ vars.DOCKPANDA_CI_SCOPE }}
         run: |
           set -euo pipefail
           need="rust sdk ux windows linux macos android emulator ios"
-          if [[ -z "$CANDIDATE_REF" && -n "$BASE_SHA" && "${CI_SCOPE:-auto}" != full ]]; then
+          if [[ "$RELEASE_CANDIDATE" != true && -z "$CANDIDATE_REF" && -n "$BASE_SHA" && "${CI_SCOPE:-auto}" != full ]]; then
             out=$(git diff --name-only "$BASE_SHA" HEAD | python3 scripts/ci-scope.py)
             need=$(sed -n 's/^need=//p' <<< "$out")
             workflows=$(sed -n 's/^workflows=//p' <<< "$out")
@@ -89,9 +90,10 @@ jobs:
           DOCKPANDA_PR_TARGETS: ${{ vars.DOCKPANDA_PR_TARGETS }}
           DOCKPANDA_RELEASE_TARGETS: ${{ vars.DOCKPANDA_RELEASE_TARGETS }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          RELEASE_CANDIDATE: ${{ github.base_ref == 'master' }}
         run: |
           set -euo pipefail
-          if [[ -n "$CANDIDATE_REF" ]]; then mode=release; else mode=pr; fi
+          if [[ "$RELEASE_CANDIDATE" == true || -n "$CANDIDATE_REF" ]]; then mode=release; else mode=pr; fi
           list=$(bash scripts/ci-targets.sh "$mode")
           # Only the jobs the changed files need.
           need=" ${{ steps.paths.outputs.need }} "
@@ -247,7 +249,7 @@ jobs:
 
   unix:
     needs: changes
-    if: needs.changes.outputs.unix_matrix != '{"include":[]}' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.unix_matrix != '{"include":[]}' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.unix_matrix) }}
@@ -395,7 +397,7 @@ jobs:
 
   android:
     needs: changes
-    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -440,7 +442,7 @@ jobs:
 
   android-emulator:
     needs: changes
-    if: needs.changes.outputs.emulator == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.emulator == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -525,7 +527,7 @@ jobs:
 
   ios:
     needs: changes
-    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop' || github.base_ref == 'master')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -548,3 +550,49 @@ jobs:
         run: |
           cargo build --locked -p dockpanda-host --lib --target aarch64-apple-ios
           cargo build --locked -p dockpanda-host --lib --target aarch64-apple-ios-sim
+
+  release-gate:
+    name: release-gate
+    if: ${{ always() && github.base_ref == 'master' }}
+    needs: [changes, verify, windows, unix, android, android-emulator, ios]
+    runs-on: ubuntu-24.04
+    env:
+      CHANGES: ${{ needs.changes.result }}
+      VERIFY: ${{ needs.verify.result }}
+      RUST: ${{ needs.changes.outputs.rust }}
+      SDK: ${{ needs.changes.outputs.sdk }}
+      UX: ${{ needs.changes.outputs.ux }}
+      WINDOWS_ENABLED: ${{ needs.changes.outputs.windows }}
+      UNIX_MATRIX: ${{ needs.changes.outputs.unix_matrix }}
+      ANDROID_ENABLED: ${{ needs.changes.outputs.android }}
+      EMULATOR_ENABLED: ${{ needs.changes.outputs.emulator }}
+      IOS_ENABLED: ${{ needs.changes.outputs.ios }}
+      WINDOWS: ${{ needs.windows.result }}
+      UNIX: ${{ needs.unix.result }}
+      ANDROID: ${{ needs.android.result }}
+      EMULATOR: ${{ needs.android-emulator.result }}
+      IOS: ${{ needs.ios.result }}
+    steps:
+      - name: Require unit tests and all configured release targets
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES" == success && "$VERIFY" == success &&
+             "$RUST" == true && "$SDK" == true && "$UX" == true ]] || {
+            echo "::error::Full Rust, SDK and UX verification must pass before master promotion."
+            exit 1
+          }
+          require() {
+            if [[ "$1" == true ]]; then
+              [[ "$2" == success ]] || { echo "::error::$3 did not pass ($2)."; exit 1; }
+            else
+              [[ "$2" == skipped || "$2" == success ]] || { echo "::error::$3 failed ($2)."; exit 1; }
+            fi
+          }
+          unix_enabled=false
+          [[ "$UNIX_MATRIX" == '{"include":[]}' ]] || unix_enabled=true
+          require "$WINDOWS_ENABLED" "$WINDOWS" Windows
+          require "$unix_enabled" "$UNIX" Linux/macOS
+          require "$ANDROID_ENABLED" "$ANDROID" Android
+          require "$EMULATOR_ENABLED" "$EMULATOR" Emulator
+          require "$IOS_ENABLED" "$IOS" iOS
+          echo "Full release gate passed." >> "$GITHUB_STEP_SUMMARY"
