@@ -326,7 +326,7 @@ fn open_profile_window(
     Ok(label)
 }
 
-/// WebView2 pinches and zooms the page itself, so a touchpad pinch never
+/// WebView2 pinches and zooms the page itself (browser zoom and pinch zoom), so a touchpad pinch never
 /// reaches the site (maps, design tools, dashboards that handle it). A page
 /// panel hands pinch to the page (`zoom_hotkeys_enabled(false)` on the
 /// builder keeps ctrl+wheel and the hotkeys with the page too).
@@ -343,6 +343,11 @@ fn page_zoom_off(webview: &tauri::Webview) {
             let Ok(settings) = core.Settings() else {
                 return;
             };
+            // Browser zoom off as well: with the zoom control on, WebView2 turns
+            // ctrl+wheel and touchpad pinch into a page zoom before the page
+            // sees them, so a canvas that zooms itself (workflow editors,
+            // maps) never gets the gesture.
+            let _ = settings.SetIsZoomControlEnabled(false);
             if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
                 let _ = settings5.SetIsPinchZoomEnabled(false);
             }
