@@ -17,7 +17,7 @@ Each changed file adds the jobs of the first rule it matches. A file that matche
 | `crates/dockpanda-host/src/mobile.rs` | | | | | | | ✔ | ✔ |
 | `crates/dockpanda-host/gen/**`, `scripts/build-android-apk.sh`, `scripts/android-emulator-smoke.sh`, `.github/gradle/**` | | | | | | | ✔ | |
 | `scripts/windows-installer-smoke.ps1` | | | | ✔ | | | | |
-| Everything else: `crates/dockpanda-core/**`, `crates/dockpanda-api/**`, `xtask/**`, `Cargo.*`, `VERSION`, `crates/dockpanda-host` config and other sources, `scripts/stage-version.py`, `.github/workflows` is not in this row | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Everything else: `crates/dockpanda-core/**`, `crates/dockpanda-api/**`, `xtask/**`, `Cargo.*`, `VERSION`, `crates/dockpanda-host` config and other sources, `scripts/stage-version.py` | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
 
 A pull request needs the union of its files. A platform also runs only if it is enabled in the repository variables or `.github/build-targets`, and the Android jobs only for pull requests into `develop`. The log of the `changes` job prints `Needs: ...`.
 
