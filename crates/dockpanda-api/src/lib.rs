@@ -2939,10 +2939,12 @@ mod tests {
             r#"{"action":"minimize"}"#,
         )
         .await;
-        let mut changed = WindowState::default();
-        changed.size = WindowSize {
-            width: 800.0,
-            height: 600.0,
+        let changed = WindowState {
+            size: WindowSize {
+                width: 800.0,
+                height: 600.0,
+            },
+            ..WindowState::default()
         };
         server.emit_window_state(&changed);
         server.emit_window_state(&changed);
