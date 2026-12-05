@@ -97,6 +97,7 @@
           "name": "Wall display",
           "url": "https://status.example.com/",
           "profileId": "$uuid",
+          "profileIds": ["$uuid"],
           "fullscreen": true,
           "iconId": null,
           "dashboard": false,

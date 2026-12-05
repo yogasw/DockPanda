@@ -460,3 +460,73 @@ test("manifest calls hit the manifest endpoints and invalid_manifest keeps its p
   assert.equal(failure.code, "invalid_manifest");
   assert.deepEqual(failure.details, [{ pointer: "/url", message: "bad" }]);
 });
+
+test("installedApps lists and launches by id, encoding the id into the path", async () => {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body });
+    return url.endsWith("/launch")
+      ? new Response(JSON.stringify({ launched: true, app: { id: "app_0123456789abcdef", name: "Notes", kind: "bundle" } }), { status: 202 })
+      : new Response(JSON.stringify({ apps: [{ id: "app_0123456789abcdef", name: "Notes", kind: "bundle" }] }), { status: 200 });
+  }});
+  assert.equal((await client.installedApps.list()).apps[0].name, "Notes");
+  assert.equal((await client.installedApps.launch("app_0123456789abcdef")).launched, true);
+  await client.installedApps.launch("../x y");
+  assert.deepEqual(requests.map((r) => [r.method, r.url]), [
+    ["GET", "http://127.0.0.1:19340/v1/installed-apps"],
+    ["POST", "http://127.0.0.1:19340/v1/installed-apps/app_0123456789abcdef/launch"],
+    ["POST", "http://127.0.0.1:19340/v1/installed-apps/..%2Fx%20y/launch"],
+  ]);
+  assert.ok(requests.every((r) => r.body === undefined), "a launch sends no body");
+});
+
+test("installedApps surfaces scope_required", async () => {
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(JSON.stringify({ error: { code: "scope_required", message: "ask for apps.launch" } }), { status: 403 }) });
+  await assert.rejects(client.installedApps.list(), (e) => e.code === "scope_required" && e.status === 403);
+});
+
+test("connect sends the scopes it asks for and saves them with the token", async () => {
+  const { fetch, calls } = fakeFetch({
+    "POST /connect": json({ requestId: "r1" }, 202),
+    "GET /connect/r1": json({ status: "allowed", token: "scoped" }),
+  });
+  const storage = memoryStorage();
+  const client = await DockPanda.connect({ name: "Acme", scopes: ["apps.launch", "apps.launch"], fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(client.token, "scoped");
+  assert.deepEqual(calls[0].body, { name: "Acme", scopes: ["apps.launch"] });
+  assert.deepEqual(JSON.parse(storage.data.get("dockpanda.grant")), { token: "scoped", scopes: ["apps.launch"] });
+  await assert.rejects(DockPanda.connect({ name: "Acme", scopes: "apps.launch", fetch, scope: browserScope(), storage }), TypeError);
+});
+
+test("connect asks again when the saved grant lacks a requested scope", async () => {
+  const { fetch, calls } = fakeFetch({
+    "POST /connect": json({ requestId: "r1" }, 202),
+    "GET /connect/r1": json({ status: "allowed", token: "upgraded" }),
+  });
+  const storage = memoryStorage({ "dockpanda.grant": JSON.stringify({ token: "old" }) });
+  const client = await DockPanda.connect({ name: "Acme", scopes: ["apps.launch"], fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(client.token, "upgraded");
+  assert.equal(calls[0].key, "POST /connect", "the old token is not even tried");
+
+  const again = fakeFetch({ "GET /capabilities": json({ apiVersion: 1, features: {} }) });
+  const reused = await DockPanda.connect({ name: "Acme", scopes: ["apps.launch"], fetch: again.fetch, scope: browserScope(), storage, ...fast });
+  assert.equal(reused.token, "upgraded", "a grant that has the scope is reused");
+});
+
+test("shortcut profiles: add, remove and open with a chosen profile", async () => {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify({ id: "s1" }), { status: 200 });
+  }});
+  await client.shortcuts.addProfile("s1", { name: "work" });
+  await client.shortcuts.addProfile("s1", { profile: "personal" });
+  await client.shortcuts.removeProfile("s1", "p 1");
+  await client.shortcuts.open("s1", { profile: "work" });
+  assert.deepEqual(requests, [
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles", method: "POST", body: { name: "work" } },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles", method: "POST", body: { profile: "personal" } },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles/p%201", method: "DELETE", body: undefined },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/open", method: "POST", body: { profile: "work" } },
+  ]);
+});

@@ -1360,7 +1360,7 @@ test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Esc
   } finally { await close(); }
 });
 
-test("menu order: Home, Add server, Profile | app | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
+test("menu order: Home, Add server, Profile | app (address bar, its profiles, desktop shortcut, manifest) | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
   const { page, close } = await open({ hash: "#seed" });
   try {
     await page.focus(".card-open");
@@ -1371,7 +1371,7 @@ test("menu order: Home, Add server, Profile | app | Window with Fullscreen | The
     const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
       .filter((node) => node.offsetParent !== null)
       .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
-    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
     assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
     const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
     assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
@@ -1743,5 +1743,99 @@ test("the autosaving dialog fits a narrow window in both themes without horizont
       assert.equal(await page.evaluate(() => { const dialog = document.querySelector("#manifest-dialog"); return dialog.scrollWidth <= dialog.clientWidth; }), true);
       await shot(page, `manifest-json-${scheme}-mobile`);
     } finally { await close(); }
+  }
+});
+
+/* ---------- per-app profiles ---------- */
+
+const sentCommands = (page, name) => page.evaluate((command) => window.__callArgs.filter((call) => call.command === command).map((call) => call.args), name);
+
+test("an app opens with a profile picked on its card, without editing the app", async () => {
+  const { page, close, problems } = await open({ hash: "#seed" });
+  try {
+    const card = page.locator("#shortcuts li.card").first();
+    await card.hover();
+    await card.locator(".card-profiles").click();
+    await page.waitForSelector("#app-profile-pop:not([hidden])");
+    assert.equal((await page.locator("#app-profile-pop-label").textContent()).trim(), "Open Wick with");
+    const names = await page.locator("#app-profile-list .menu-item span:nth-child(2)").allTextContents();
+    assert.deepEqual(names, ["work"], "an app from before per-app profiles holds just its default");
+    assert.equal((await page.locator("#app-profile-list .menu-meta").textContent()).trim(), "default");
+    await page.locator("#app-profile-list .menu-item").first().click();
+    await page.waitForFunction(() => window.__callArgs.some((call) => call.command === "open_shortcut"));
+    assert.deepEqual(await sentCommands(page, "open_shortcut"), [{ id: "s0", profile: "work" }]);
+    assert.deepEqual(await sentCommands(page, "update_shortcut"), [], "opening never edits the app");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("an app can hold several profiles: add one, open with it, make it the default, remove one", async () => {
+  const { page, close, problems } = await open({ hash: "#seed" });
+  try {
+    await page.locator("#shortcuts li.card").first().locator(".card-open").click();
+    await page.waitForSelector("#stage[data-view=panel]");
+    await openMenu(page);
+    await page.click("#menu-app-profiles");
+    await page.waitForSelector("#app-profile-dialog[open]");
+    assert.equal((await page.locator("#app-profile-title").textContent()).trim(), "Profiles of Wick");
+    assert.equal(await page.locator("#app-profile-rows li").count(), 1);
+    assert.equal(await page.locator("#app-profile-rows .btn-quiet-danger").isDisabled(), true, "the last profile cannot be removed");
+    await page.fill("#app-profile-name", "support");
+    await page.click("#app-profile-form button[type=submit]");
+    await page.waitForFunction(() => document.querySelectorAll("#app-profile-rows li").length === 2);
+    assert.deepEqual(await sentCommands(page, "add_app_profile"), [{ id: "s0", name: "support" }]);
+    const rows = await page.locator("#app-profile-rows strong").allTextContents();
+    assert.deepEqual(rows, ["work", "support"]);
+    await page.getByRole("button", { name: "Make support the default of Wick" }).click();
+    await page.waitForFunction(() => document.querySelector("#app-profile-rows strong")?.textContent === "support");
+    await page.getByRole("button", { name: "Remove work from Wick" }).click();
+    await page.waitForFunction(() => document.querySelectorAll("#app-profile-rows li").length === 1);
+    assert.equal(await page.locator("#app-profile-rows .btn-quiet-danger").isDisabled(), true);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the header profile is the main window's: a focused app is not switched and the label says websites", async () => {
+  const { page, close, problems } = await open({ hash: "#seed" });
+  try {
+    await page.locator("#shortcuts li.card").first().locator(".card-open").click();
+    await page.waitForSelector("#stage[data-view=panel]");
+    const before = await callCount(page);
+    await openMenu(page);
+    assert.equal((await page.locator("#menu-profile-name").textContent()).trim(), "default", "the app's own profile (work) is not shown here");
+    await page.click("#menu-profile-switch");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    assert.equal((await page.locator("#profile-pop-label").textContent()).trim(), "Profile for websites");
+    await page.locator("#profile-list .menu-item", { hasText: "work" }).click();
+    await page.waitForTimeout(200);
+    const after = await page.evaluate((start) => window.__callArgs.slice(start).map((call) => call.command), before);
+    assert.ok(!after.includes("update_shortcut") && !after.includes("open_shortcut"), `no app change or reopen: ${after}`);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the app profile picker and dialog fit every viewport in both themes", async () => {
+  for (const viewport of ["desktop", "mobile"]) {
+    for (const scheme of SCHEMES) {
+      const { page, close } = await open({ viewport, scheme, hash: "#seed" });
+      try {
+        const card = page.locator("#shortcuts li.card").first();
+        await card.hover();
+        await card.locator(".card-profiles").click();
+        await page.waitForSelector("#app-profile-pop:not([hidden])");
+        const box = await page.locator("#app-profile-pop").boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= VIEWPORTS[viewport].width, "the picker stays inside the window");
+        await shot(page, `app-profile-pop-${scheme}-${viewport}`);
+        await page.keyboard.press("Escape");
+        await page.locator("#shortcuts li.card").first().locator(".card-open").click();
+        await page.waitForSelector("#stage[data-view=panel]");
+        await openMenu(page);
+        await page.click("#menu-app-profiles");
+        await page.waitForSelector("#app-profile-dialog[open]");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await shot(page, `app-profile-dialog-${scheme}-${viewport}`);
+      } finally { await close(); }
+    }
   }
 });

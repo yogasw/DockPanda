@@ -13,8 +13,8 @@ use axum::{
     Json,
 };
 use dockpanda_core::{
-    local_origin, normalize_origin, unix_now, validate_connect_name, ConnectBroker, ConnectError,
-    ConnectKind, ConnectRequest, ConnectStatus, Grant,
+    local_origin, normalize_origin, normalize_scopes, unix_now, validate_connect_name,
+    ConnectBroker, ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -59,6 +59,8 @@ pub struct ConnectPrompt {
     pub name: String,
     /// True for a local script (no browser origin).
     pub local: bool,
+    /// Extra permissions the app asks for, such as `apps.launch`.
+    pub scopes: Vec<String>,
 }
 
 impl From<&ConnectRequest> for ConnectPrompt {
@@ -68,6 +70,7 @@ impl From<&ConnectRequest> for ConnectPrompt {
             origin: r.origin.clone(),
             name: r.name.clone(),
             local: r.kind == ConnectKind::Local,
+            scopes: r.scopes.clone(),
         }
     }
 }
@@ -83,6 +86,8 @@ pub struct GrantView {
     pub last_used_at: Option<u64>,
     /// False for a migrated website that has to connect again.
     pub has_token: bool,
+    /// Extra permissions the user allowed, such as `apps.launch`.
+    pub scopes: Vec<String>,
 }
 
 impl From<&Grant> for GrantView {
@@ -94,6 +99,7 @@ impl From<&Grant> for GrantView {
             created_at: g.created_at,
             last_used_at: g.last_used_at,
             has_token: !g.token_hash.is_empty(),
+            scopes: g.scopes.clone(),
         }
     }
 }
@@ -134,8 +140,14 @@ impl ApiServer {
             self.connect.broker.approve(id, now, |request, hash| {
                 let store = store.lock().map_err(|_| "state lock poisoned".to_owned())?;
                 let mut data = store.load().map_err(|e| e.to_string())?;
-                data.upsert_grant(&request.origin, &request.name, hash, now)
-                    .map_err(|e| e.to_string())?;
+                data.upsert_grant_scoped(
+                    &request.origin,
+                    &request.name,
+                    hash,
+                    now,
+                    &request.scopes,
+                )
+                .map_err(|e| e.to_string())?;
                 store.save(&data).map_err(|e| e.to_string())
             })
         } else {
@@ -174,6 +186,9 @@ impl ApiServer {
 struct ConnectBody {
     name: Option<String>,
     kind: Option<String>,
+    /// Extra permissions to ask the user for, like `["apps.launch"]`.
+    #[serde(default)]
+    scopes: Vec<String>,
 }
 
 /// `POST /v1/connect`. No bearer token: a browser page is identified by its
@@ -236,12 +251,26 @@ pub(crate) async fn request_connect(
             "name must be 1 to 64 characters without control characters",
         );
     };
-    match state.connect.broker.submit(origin, name, kind, unix_now()) {
+    let Ok(scopes) = normalize_scopes(&input.scopes) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_scopes",
+            "scopes may only list: apps.launch",
+        );
+    };
+    match state
+        .connect
+        .broker
+        .submit_scoped(origin, name, kind, unix_now(), scopes)
+    {
         Ok(request) => {
             let prompt = ConnectPrompt::from(&request);
-            state
-                .events
-                .connect_requested(&prompt.request_id, &prompt.origin, &prompt.name);
+            state.events.connect_requested(
+                &prompt.request_id,
+                &prompt.origin,
+                &prompt.name,
+                &prompt.scopes,
+            );
             state.connect.notify(prompt);
             (
                 StatusCode::ACCEPTED,

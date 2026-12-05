@@ -36,9 +36,38 @@ pub struct Grant {
     pub created_at: u64,
     #[serde(default)]
     pub last_used_at: Option<u64>,
+    /// Extra permissions the user allowed beyond the basics (see [`KNOWN_SCOPES`]).
+    /// A grant stored before scopes existed has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+}
+
+/// List and launch the OS apps installed on this computer.
+pub const SCOPE_APPS_LAUNCH: &str = "apps.launch";
+/// Every scope an app may ask for when it connects.
+pub const KNOWN_SCOPES: [&str; 1] = [SCOPE_APPS_LAUNCH];
+
+/// Validates the scopes a connect request asks for: only known names, each
+/// once, in the order [`KNOWN_SCOPES`] lists them.
+pub fn normalize_scopes(requested: &[String]) -> Result<Vec<String>, DomainError> {
+    if requested
+        .iter()
+        .any(|s| !KNOWN_SCOPES.contains(&s.as_str()))
+    {
+        return Err(DomainError::InvalidScope);
+    }
+    Ok(KNOWN_SCOPES
+        .iter()
+        .filter(|known| requested.iter().any(|s| s == **known))
+        .map(|s| (*s).to_owned())
+        .collect())
 }
 
 impl Grant {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope)
+    }
+
     pub fn is_local(&self) -> bool {
         self.origin.starts_with(LOCAL_ORIGIN_PREFIX)
     }
@@ -102,6 +131,7 @@ impl PersistedState {
                 token_hash: String::new(),
                 created_at: unix_now(),
                 last_used_at: None,
+                scopes: Vec::new(),
             });
         }
         true
@@ -115,6 +145,20 @@ impl PersistedState {
         token_hash: String,
         now: u64,
     ) -> Result<&Grant, DomainError> {
+        self.upsert_grant_scoped(origin, name, token_hash, now, &[])
+    }
+
+    /// Like [`Self::upsert_grant`], and adds `scopes` to the ones the origin
+    /// already has (connecting again never takes a permission away; revoking does).
+    pub fn upsert_grant_scoped(
+        &mut self,
+        origin: &str,
+        name: &str,
+        token_hash: String,
+        now: u64,
+        scopes: &[String],
+    ) -> Result<&Grant, DomainError> {
+        let scopes = normalize_scopes(scopes)?;
         let origin = if origin.starts_with(LOCAL_ORIGIN_PREFIX) {
             origin.to_owned()
         } else {
@@ -128,6 +172,12 @@ impl PersistedState {
                 grant.token_hash = token_hash;
                 grant.created_at = now;
                 grant.last_used_at = None;
+                let merged: Vec<String> = KNOWN_SCOPES
+                    .iter()
+                    .filter(|k| grant.has_scope(k) || scopes.iter().any(|s| s == **k))
+                    .map(|s| (*s).to_owned())
+                    .collect();
+                grant.scopes = merged;
                 index
             }
             None => {
@@ -140,6 +190,7 @@ impl PersistedState {
                     name,
                     created_at: now,
                     last_used_at: None,
+                    scopes,
                 });
                 self.grants.len() - 1
             }
@@ -168,6 +219,12 @@ impl PersistedState {
                     _ => false,
                 }
         })
+    }
+
+    /// The grant of a web origin, if the user allowed it.
+    pub fn grant_for_origin(&self, raw_origin: &str) -> Option<&Grant> {
+        let origin = normalize_origin(raw_origin).ok()?;
+        self.grants.iter().find(|g| g.origin == origin)
     }
 
     /// Records a use. Returns true when the stored value changed enough to be
@@ -206,6 +263,8 @@ pub struct ConnectRequest {
     pub name: String,
     pub kind: ConnectKind,
     pub created_at: u64,
+    /// Extra permissions the requester asked for (already validated).
+    pub scopes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +328,18 @@ impl ConnectBroker {
         kind: ConnectKind,
         now: u64,
     ) -> Result<ConnectRequest, ConnectError> {
+        self.submit_scoped(origin, name, kind, now, Vec::new())
+    }
+
+    /// Queues a request that also asks for extra permissions.
+    pub fn submit_scoped(
+        &self,
+        origin: String,
+        name: String,
+        kind: ConnectKind,
+        now: u64,
+        scopes: Vec<String>,
+    ) -> Result<ConnectRequest, ConnectError> {
         let mut inner = self.lock();
         sweep(&mut inner, now);
         if let Some(&at) = inner.denied_at.get(&origin) {
@@ -291,6 +362,7 @@ impl ConnectBroker {
             name,
             kind,
             created_at: now,
+            scopes,
         };
         inner.entries.insert(
             request.id,
@@ -660,5 +732,76 @@ mod tests {
                 .unwrap_err(),
             ConnectError::NotFound
         );
+    }
+
+    #[test]
+    fn scopes_are_validated_merged_and_default_to_none() {
+        assert_eq!(normalize_scopes(&[]).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            normalize_scopes(&["apps.launch".into(), "apps.launch".into()]).unwrap(),
+            vec!["apps.launch".to_owned()]
+        );
+        assert_eq!(
+            normalize_scopes(&["apps.launch".into(), "root".into()]),
+            Err(DomainError::InvalidScope)
+        );
+        let mut state = PersistedState::default();
+        let plain = state
+            .upsert_grant("https://a.example.com", "A", hash_token("one"), T0)
+            .unwrap()
+            .clone();
+        assert!(plain.scopes.is_empty() && !plain.has_scope(SCOPE_APPS_LAUNCH));
+        let scoped = state
+            .upsert_grant_scoped(
+                "https://a.example.com",
+                "A",
+                hash_token("two"),
+                T0 + 1,
+                &["apps.launch".into()],
+            )
+            .unwrap()
+            .clone();
+        assert!(scoped.has_scope(SCOPE_APPS_LAUNCH));
+        // Connecting again without the scope keeps it.
+        let again = state
+            .upsert_grant("https://a.example.com", "A", hash_token("three"), T0 + 2)
+            .unwrap();
+        assert!(again.has_scope(SCOPE_APPS_LAUNCH));
+        assert_eq!(
+            state.upsert_grant_scoped(
+                "https://b.example.com",
+                "B",
+                hash_token("x"),
+                T0,
+                &["nope".into()]
+            ),
+            Err(DomainError::InvalidScope)
+        );
+    }
+
+    #[test]
+    fn grants_stored_before_scopes_still_load() {
+        let old =
+            r#"{"origin":"https://a.example.com","token_hash":"h","name":"A","created_at":1}"#;
+        let grant: Grant = serde_json::from_str(old).unwrap();
+        assert!(grant.scopes.is_empty());
+        let json = serde_json::to_string(&grant).unwrap();
+        assert!(!json.contains("scopes"));
+    }
+
+    #[test]
+    fn a_request_carries_its_scopes_to_approval() {
+        let b = ConnectBroker::new();
+        let request = b
+            .submit_scoped(
+                "https://a.example.com".into(),
+                "A".into(),
+                ConnectKind::Browser,
+                T0,
+                vec!["apps.launch".into()],
+            )
+            .unwrap();
+        assert_eq!(request.scopes, vec!["apps.launch".to_owned()]);
+        assert_eq!(b.pending(T0).unwrap().scopes, request.scopes);
     }
 }

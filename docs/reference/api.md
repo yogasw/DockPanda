@@ -31,7 +31,10 @@ Every error uses the same envelope:
 | 400 | `invalid_shortcut` | Shortcut name, `iconId`, `icon` or `themeColor` is invalid, or `isolated` was combined with `profile`. |
 | 502 | `fetch_failed` | [`POST /v1/apps/inspect`](#post-v1-apps-inspect) could not load the page. The message says why. |
 | 400 | `invalid_origin` | The `Origin` header is not a clean HTTP(S) origin. |
-| 400 | `origin_required`, `invalid_name` | [`POST /v1/connect`](#post-v1-connect) has no origin or local name, or the name is invalid. |
+| 400 | `origin_required`, `invalid_name`, `invalid_scopes` | [`POST /v1/connect`](#post-v1-connect) has no origin or local name, the name is invalid, or `scopes` lists something unknown. |
+| 400 | `invalid_app_id` | The id given to [`POST /v1/installed-apps/{id}/launch`](#post-v1-installed-apps-id-launch) is not shaped like an id from the list. |
+| 403 | `scope_required` | The app's grant was not allowed the permission this call needs (for example `apps.launch`). Connect again asking for it. |
+| 404 | `app_not_found` | The app id is not in the installed-apps catalog. List again: the app may have been uninstalled. |
 | 400 | `invalid_layout`, `layout_invalid` | Layout geometry or item list is invalid. |
 | 400 | `invalid_geometry` | `x`, `y`, `width`, `height` on `POST /v1/panels` are partial or out of range. |
 | 401 | `unauthorized` | Token missing, wrong, replaced or revoked, or a grant token used from another origin. |
@@ -45,6 +48,7 @@ Every error uses the same envelope:
 | 409 | `revision_conflict` | The layout `revision` is stale. Re-read and retry. |
 | 422 | `unsupported_capability` | This backend or target does not implement the operation. See [Capabilities](./capabilities). |
 | 422 | `layout_overlap_unsupported` | Visible layout rectangles overlap **and share the same `z`**. |
+| 500 | `app_list_failed`, `app_launch_failed` | The installed apps could not be scanned, or the OS refused to start the program. |
 | 500 | `window_open_failed`, `panel_open_failed`, `panel_action_failed`, `panel_list_failed`, `layout_apply_failed`, `layout_read_failed`, `fullscreen_failed` | The host could not complete the native operation. |
 | 500 | `state_error` | Local state could not be read or written. |
 
@@ -102,6 +106,7 @@ A shortcut object:
   "name": "Office",
   "url": "https://office.example.com/",
   "profileId": "7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10",
+  "profileIds": ["7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10", "0b6c2f3a-1d8e-4f57-9c1a-52d3e8a7b911"],
   "fullscreen": true,
   "iconId": null,
   "dashboard": false,
@@ -149,13 +154,35 @@ Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`
 
 ### `POST /v1/shortcuts/{id}/open`
 
-Open the shortcut, or focus its panel if it is already open. An optional body `{ "url": "https://…" }` overrides the target for this call only.
+Open the shortcut, or focus its panel if it is already open. An optional body overrides the target for this call only: `{ "url": "https://…" }`, and `{ "profile": "work" }` to open it with one of the app's [own profiles](#app-profiles) (the default profile when left out). An app open in one profile and the same app in another are separate windows: opening one never replaces or moves the other, and the app's default profile never changes.
 
 ```json
 { "windowId": "win-43", "profile": "work" }
 ```
 
-Errors: `404 shortcut_not_found`, `400 invalid_url`, `500 window_open_failed`.
+Errors: `404 shortcut_not_found`, `404 profile_not_found`, `400 profile_not_in_app` (a profile the app does not hold), `400 invalid_url`, `500 window_open_failed`.
+
+### App profiles
+
+Like a browser, each app holds its own list of profiles. `profileId` is the **default** (what opens when none is chosen) and `profileIds` lists every profile the app holds, the default included. Saved apps from before this existed hold just their default; they are migrated when the state is read. A profile keeps its own cookies and sign-ins; removing it from an app keeps its data.
+
+#### `POST /v1/shortcuts/{id}/profiles`
+
+Gives the app another profile: `{ "name": "work" }` creates a new one (named `work`, or `<app>-work` when another app already uses that name), `{ "profile": "personal" }` attaches one that exists. Send exactly one. Answers `201` with the updated shortcut.
+
+```sh
+curl -X POST http://127.0.0.1:19340/v1/shortcuts/$ID/profiles \
+  -H "Authorization: Bearer $DOCKPANDA_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"work"}'
+```
+
+Errors: `400 invalid_request`, `400 invalid_profile` (empty or duplicate name), `404 shortcut_not_found`, `404 profile_not_found`.
+
+#### `DELETE /v1/shortcuts/{id}/profiles/{profileId}`
+
+Takes a profile off the app and answers the updated shortcut. Removing the default makes the next profile the default. Errors: `404 shortcut_not_found`, `404 profile_not_in_app`, `409 last_app_profile` (an app keeps at least one).
+
+Make another profile the default with `PATCH /v1/shortcuts/{id}` and `{ "profile": "work" }`; it is added to the list when the app did not hold it.
 
 ## Apps
 
@@ -195,6 +222,57 @@ dp -X POST http://127.0.0.1:19340/v1/apps/inspect -d '{"url":"https://mail.examp
 How it looks: the page is fetched over `http` or `https` only, with a 5 second timeout, at most 5 redirects and 2 MB of HTML. The manifest is linked with `<link rel="manifest">` and limited to 512 KB. The icon is the best manifest icon (purpose `any`, `png`, the largest one of at least 96 px), then `apple-touch-icon`, then `/favicon.ico`. Each icon is limited to 256 KB, its type is checked from the bytes, and anything that is not a `png`, `svg`, `webp` or `ico` image is skipped.
 
 Errors: `400 invalid_url`, `400 invalid_request`, `401 unauthorized`, `502 fetch_failed`. Needs the bearer token like every other call.
+
+## Installed apps
+
+The OS applications on this computer that a connected app may start: Windows Start Menu shortcuts and registered App Paths, macOS apps in `/Applications` and `~/Applications`, Linux `.desktop` files. Both calls need the **`apps.launch`** [scope](#scopes) (the master token from a local script always has it) and answer `422 unsupported_capability` where there is no scanner (check the `installedApps` [capability](./capabilities)). Not to be confused with `GET /v1/apps`, which lists *running* apps whose windows can be embedded in a panel (Windows).
+
+### `GET /v1/installed-apps`
+
+```sh
+curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/installed-apps
+```
+
+```json
+{
+  "apps": [
+    { "id": "app_9f2c41d07a3b5e68", "name": "Notepad++", "kind": "start-menu" },
+    { "id": "app_1c88e0a4b2d93f07", "name": "Notes", "kind": "bundle", "icon": "data:image/png;base64,iVBORw0KGgo…" }
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `id` | `app_` and 16 hex digits, stable for one source path, so a client can remember it. Never a path or a command. |
+| `name` | The shortcut, bundle or `.desktop` name. Sorted by name, one entry per name, uninstallers and readmes left out, at most 2000 entries. |
+| `kind` | `start-menu` (a Windows `.lnk`), `app-path` (a program registered under App Paths), `bundle` (a macOS `.app`) or `desktop` (a Linux `.desktop` entry). |
+| `icon` | A small PNG `data:` URL. **Omitted** when the scan found none; clients must cope without it. |
+
+The scan is cached for about a minute. `.desktop` entries that are hidden, not applications or need a terminal are skipped; symlinks are never followed.
+
+### `POST /v1/installed-apps/{id}/launch`
+
+```sh
+curl -X POST -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
+  http://127.0.0.1:19340/v1/installed-apps/app_9f2c41d07a3b5e68/launch
+```
+
+```json
+{ "launched": true, "app": { "id": "app_9f2c41d07a3b5e68", "name": "Notepad++", "kind": "start-menu" } }
+```
+
+There is no request body. The program to run comes from the scanned catalog entry the `id` names, never from the request, and it is started without a shell: a path, a command line or an unknown id is refused. `202` means the process was started, not that its window is showing yet; to put the window in a panel, wait for it to appear in `GET /v1/apps` (Windows) and embed it as a native panel.
+
+| Status | Code | When |
+|---|---|---|
+| `202` | | The process was started. |
+| `400` | `invalid_app_id` | The id is not shaped like `app_` + 16 hex digits. |
+| `401` | `unauthorized` | No or wrong token. |
+| `403` | `scope_required` | The grant was not allowed `apps.launch`. |
+| `404` | `app_not_found` | Valid shape, not in the catalog. List again. |
+| `422` | `unsupported_capability` | This system has no app scanner, or the entry cannot be launched. |
+| `500` | `app_launch_failed` | The OS refused to start the program. |
 
 ## Panels
 
@@ -335,6 +413,16 @@ curl -X POST http://127.0.0.1:19340/v1/connect \
 { "requestId": "3f0c2c1e-8b0e-4a35-9a5e-2f8f3a6b7c10" }
 ```
 
+#### Scopes
+
+Add `"scopes": ["apps.launch"]` to ask for more than the basics. The card then lists the extra permission, and Allow grants it. Connecting again **adds** scopes to the ones the origin already has and never removes any; **Disconnect** removes them all. Unknown names are refused with `400 invalid_scopes`.
+
+| Scope | Allows |
+|---|---|
+| `apps.launch` | [`GET /v1/installed-apps`](#get-v1-installed-apps) and [`POST /v1/installed-apps/{id}/launch`](#post-v1-installed-apps-id-launch) |
+
+A grant made without scopes keeps working for everything else. A browser page that holds the master token through the dashboard bridge is held to the scopes of its own origin's grant.
+
 | Status | Code | When |
 |---|---|---|
 | `202` | | The request is waiting for the user. Emits `connect.requested` on [events](./events). |
@@ -371,12 +459,12 @@ Everything the user allowed. Needs the **master token** and no `Origin` header (
 {
   "grants": [
     { "origin": "https://app.example.com", "name": "My dashboard", "local": false,
-      "createdAt": 1796400000, "lastUsedAt": 1796403600, "hasToken": true }
+      "createdAt": 1796400000, "lastUsedAt": 1796403600, "hasToken": true, "scopes": ["apps.launch"] }
   ]
 }
 ```
 
-`createdAt` and `lastUsedAt` are Unix seconds. `hasToken` is `false` for a website migrated from the old pairing list: it can call the API only after it connects again. Token hashes are never returned.
+`createdAt` and `lastUsedAt` are Unix seconds. `hasToken` is `false` for a website migrated from the old pairing list: it can call the API only after it connects again. `scopes` lists the extra permissions the user allowed (empty for none). Token hashes are never returned.
 
 ### `DELETE /v1/grants?origin=<origin>`
 
@@ -407,11 +495,10 @@ See [Capabilities](./capabilities).
 
 ## Not yet implemented
 
-These routes exist so clients get a clear answer: they return `422 unsupported_capability` on current backends.
+These routes exist so clients get a clear answer: they return `422 unsupported_capability` on current backends. (`GET /v1/apps` and `GET /v1/apps/{id}/windows`, the running apps with embeddable windows, answer on Windows only.)
 
 | Route | Purpose |
 |---|---|
-| `GET /v1/apps`, `GET /v1/apps/{id}/windows` | Native application catalog and windows. |
 | `GET`/`POST /v1/panels/{id}/notification-permission` | Notification permission per panel. |
 | `PUT /v1/panels/{id}/notification-policy` | Delivery policy (`os`, `dashboard`, `silent`). |
 | `PUT /v1/panels/{id}/audio` | Mute a panel. |

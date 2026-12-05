@@ -98,6 +98,8 @@ pub fn run() {
             list_shortcuts,
             create_shortcut,
             update_shortcut,
+            add_app_profile,
+            remove_app_profile,
             create_desktop_shortcut,
             app_info,
             inspect_app,
@@ -992,6 +994,38 @@ fn update_shortcut(
     crate::update_shortcut_view(&app, &id, profile.as_deref(), show_address_bar)
 }
 
+/// Gives an app another profile: a new one by `name`, or an existing one by `existing`.
+#[tauri::command]
+fn add_app_profile(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+    name: Option<String>,
+    existing: Option<String>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    crate::change_app_profiles(&app, &id, |state, id| {
+        state
+            .add_shortcut_profile(id, name.as_deref(), existing.as_deref())
+            .cloned()
+    })
+}
+
+/// Takes a profile off an app (its data stays). An app keeps at least one.
+#[tauri::command]
+fn remove_app_profile(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    id: String,
+    profile_id: String,
+) -> Result<dockpanda_core::Shortcut, String> {
+    ensure_trusted_shell(&window)?;
+    let profile_id = uuid::Uuid::parse_str(&profile_id).map_err(|e| e.to_string())?;
+    crate::change_app_profiles(&app, &id, |state, id| {
+        state.remove_shortcut_profile(id, profile_id).cloned()
+    })
+}
+
 /// Version, platform and links (the shell's About panel).
 #[tauri::command]
 fn app_info(window: tauri::Webview) -> Result<crate::AppInfo, String> {
@@ -1221,6 +1255,7 @@ async fn open_shortcut(
     window: tauri::Webview,
     opener: tauri::State<'_, std::sync::Arc<AppWindowOpener>>,
     id: String,
+    profile: Option<String>,
 ) -> Result<String, String> {
     ensure_trusted_shell(&window)?;
     let id = uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?;
@@ -1232,10 +1267,10 @@ async fn open_shortcut(
         .shortcuts
         .get(&id)
         .ok_or_else(|| dockpanda_core::DomainError::ShortcutNotFound.to_string())?;
+    // The app's default profile, or one the user picked from the app's own list.
     let profile = state
-        .profiles
-        .get(&shortcut.profile_id)
-        .ok_or_else(|| dockpanda_core::DomainError::ProfileNotFound.to_string())?;
+        .profile_for_open(id, profile.as_deref())
+        .map_err(|e| e.to_string())?;
     if shortcut.kind == dockpanda_core::ShortcutKind::Native {
         let target = shortcut
             .native
@@ -1404,8 +1439,10 @@ fn list_templates(
 
 struct AppWindowOpener {
     app: tauri::AppHandle,
+    /// The live window of an app in one profile, by (app, profile): the same app in
+    /// another profile is a separate window, and opening one never replaces the other.
     shortcuts: std::sync::Arc<
-        std::sync::Mutex<std::collections::HashMap<uuid::Uuid, (String, String, uuid::Uuid)>>,
+        std::sync::Mutex<std::collections::HashMap<(uuid::Uuid, uuid::Uuid), (String, String)>>,
     >,
 }
 
@@ -1442,21 +1479,19 @@ impl AppWindowOpener {
         self.dispatch(move |app| {
             (|| {
                 if let Some((shortcut_id, shortcut_profile)) = shortcut {
+                    let key = (shortcut_id, shortcut_profile);
                     let mut windows = shortcuts
                         .lock()
                         .map_err(|_| "Shortcut window map poisoned".to_owned())?;
-                    if let Some((label, old_url, old_profile)) = windows.get(&shortcut_id).cloned()
-                    {
-                        if old_url == url && old_profile == shortcut_profile {
-                            if app.get_webview(&label).is_some() {
-                                activate_webview(&app, &label)?;
-                                return Ok(label);
-                            }
+                    if let Some((label, old_url)) = windows.get(&key).cloned() {
+                        if old_url == url && app.get_webview(&label).is_some() {
+                            activate_webview(&app, &label)?;
+                            return Ok(label);
                         }
                         if let Some(webview) = app.get_webview(&label) {
                             let _ = webview.close();
                         }
-                        windows.remove(&shortcut_id);
+                        windows.remove(&key);
                     }
                     let label = open_profile_window(
                         &app,
@@ -1466,7 +1501,7 @@ impl AppWindowOpener {
                         None,
                         dashboard,
                     )?;
-                    windows.insert(shortcut_id, (label.clone(), url, shortcut_profile));
+                    windows.insert(key, (label.clone(), url));
                     return Ok(label);
                 }
                 open_profile_window(&app, &url, Some(&profile_name), None, None, dashboard)
