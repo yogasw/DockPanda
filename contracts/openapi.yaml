@@ -1,12 +1,8 @@
 openapi: 3.1.0
 info:
-  title: DockPanda Local API
+  title: DockPanda in-app operations
   version: 1.0.0
-  description: "Authenticated loopback API. Requests require Authorization: Bearer <local-token>."
-servers:
-  - url: http://127.0.0.1:19340/v1
-security:
-  - bearer: []
+  description: "HTTP-shaped description of the operations behind window.dockpanda. There is no server and no token: contracts/bridge-operations.json maps each operation name to one of these paths, and DockPanda runs them in-process after the per-origin permission check."
 paths:
   /capabilities:
     get:
@@ -29,28 +25,6 @@ paths:
                       properties:
                         available: { type: boolean }
                         reason: { type: string }
-        '401': { description: Missing or invalid bearer token }
-  /events:
-    get:
-      summary: Subscribe to authenticated panel lifecycle and browsing events
-      description: >-
-        Timestamps use Unix milliseconds. Reconnect with the last event ID to replay retained events.
-        Event types: panel.changed, panel.closed, panel.navigated (payload url), panel.title (payload title),
-        panel.newWindow (payload url and disposition "tab"), panel.badge (payload count, from a title such as
-        "(3) Inbox"), panel.notification (payload title and body), window.fullscreen (payload enabled) and
-        capabilities.changed (payload reason). The last two carry no profileId or panelId. While at least one client is subscribed,
-        new-window requests from pages become panel.newWindow events; otherwise DockPanda opens a new panel.
-      parameters:
-        - in: header
-          name: Last-Event-ID
-          schema: { type: string, format: uuid }
-      responses:
-        '200':
-          description: Server-sent events. Each data field is a JSON event envelope.
-          content:
-            text/event-stream:
-              schema: { type: string }
-        '401': { description: Missing or invalid bearer token }
   /windows:
     post:
       summary: Open an HTTP or HTTPS URL in a profile window
@@ -66,7 +40,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OpenedWindow' }
         '400': { description: Invalid URL or request }
-        '401': { description: Missing or invalid bearer token }
         '404': { description: Profile does not exist }
         '500': { description: Native window could not be created }
   /profiles:
@@ -98,7 +71,6 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/NativeApp' }
-        '401': { description: Missing or invalid bearer token }
         '422': { $ref: '#/components/responses/Unsupported' }
   /installed-apps:
     get:
@@ -120,7 +92,6 @@ paths:
                   apps:
                     type: array
                     items: { $ref: '#/components/schemas/InstalledApp' }
-        '401': { description: Missing or invalid bearer token }
         '403': { description: 'scope_required: the grant was not allowed apps.launch' }
         '422': { $ref: '#/components/responses/Unsupported' }
   /installed-apps/{id}/launch:
@@ -144,7 +115,6 @@ paths:
                   launched: { type: boolean, enum: [true] }
                   app: { $ref: '#/components/schemas/InstalledApp' }
         '400': { description: 'invalid_app_id: not shaped like an id from GET /installed-apps' }
-        '401': { description: Missing or invalid bearer token }
         '403': { description: 'scope_required: the grant was not allowed apps.launch' }
         '404': { description: 'app_not_found: the id is not in the catalog (it may have been uninstalled; list again)' }
         '422': { $ref: '#/components/responses/Unsupported' }
@@ -162,7 +132,6 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/NativeWindow' }
-        '401': { description: Missing or invalid bearer token }
         '404': { description: 'app_not_found: the app is not running or has no embeddable window' }
         '422': { $ref: '#/components/responses/Unsupported' }
   /apps/inspect:
@@ -185,7 +154,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AppInspection' }
         '400': { description: 'invalid_url: not an absolute http(s) URL, or invalid_request: no url in the body' }
-        '401': { description: Missing or wrong token }
         '502': { description: 'fetch_failed: the page could not be loaded; the message says why' }
   /shortcuts:
     get:
@@ -276,50 +244,6 @@ paths:
         '200': { description: The updated shortcut; removing its default makes the next profile the default }
         '404': { description: 'shortcut_not_found or profile_not_in_app' }
         '409': { description: 'last_app_profile: an app keeps at least one profile' }
-  /connect:
-    post:
-      summary: Ask the user to connect a site or app (no bearer token)
-      description: A browser page is identified by its Origin header; a local script sends {"name","kind":"local"} without one. The user answers Allow or Deny in DockPanda. At most one request waits at a time.
-      security: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name: { type: string, minLength: 1, maxLength: 64 }
-                kind: { type: string, enum: [local] }
-                scopes:
-                  type: array
-                  description: Extra permissions to ask for. The user sees them on the Allow card; connecting again adds scopes and never removes them.
-                  items: { type: string, enum: [apps.launch] }
-      responses:
-        '202': { description: 'Waiting for the user, e.g. {"requestId":"..."}' }
-        '400': { description: 'invalid_request, origin_required, invalid_origin, invalid_name or invalid_scopes' }
-        '429': { description: 'request_pending (another request waits) or recently_denied (the origin was denied in the last 24 hours; Retry-After is set)' }
-  /connect/{requestId}:
-    get:
-      summary: Long-poll a connect request for up to 25 seconds (no bearer token)
-      description: Visible only to the requester (same Origin, or no Origin for a local script). The token is returned exactly once, on the first poll after Allow.
-      security: []
-      parameters:
-        - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '200': { description: 'status pending, allowed (with token once) or denied' }
-        '404': { description: 'request_not_found: unknown, expired, or a request made by someone else' }
-  /grants:
-    get:
-      summary: List connected apps (master token, no browser Origin)
-      responses:
-        '200': { description: 'Grants, e.g. {"grants":[{"origin","name","local","createdAt","lastUsedAt","hasToken","scopes"}]}; token hashes are never returned' }
-        '401': { description: Not the master token, or called from a browser origin }
-    delete:
-      summary: Revoke the grant of one origin (master token, no browser Origin)
-      parameters:
-        - { name: origin, in: query, required: true, schema: { type: string } }
-      responses:
-        '204': { description: Revoked; its token stops working and its event streams end }
-        '404': { description: 'grant_not_found' }
   /panels:
     get:
       summary: List session panels
@@ -346,7 +270,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Panel' }
         '400': { description: 'invalid_request, invalid_url, or invalid_geometry (x, y, width, height partial or out of range)' }
-        '401': { description: Missing or invalid bearer token }
         '404': { description: 'Profile does not exist, or native_window_not_found: the window is gone or cannot be embedded' }
         '409': { description: 'native_window_already_embedded: the window is already shown in a panel' }
         '422': { $ref: '#/components/responses/Unsupported' }
@@ -375,7 +298,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PanelLayout' }
         '400': { description: Invalid geometry or workspace snapshot }
-        '401': { description: Missing or invalid bearer token }
         '404': { description: A panel in the layout no longer exists }
         '409': { description: Stale layout revision }
         '422': { description: 'layout_overlap_unsupported (overlapping visible items share a z) or unsupported_capability', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
@@ -415,7 +337,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Theme' }
-        '401': { description: Missing or invalid bearer token }
     put:
       summary: Replace the whole shell theme; emits theme.changed
       requestBody:
@@ -430,7 +351,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Theme' }
         '400': { description: 'invalid_request (unknown mode or field, bad token name, a forbidden construct, too many tokens, or a value or stylesheet over its size limit); the stored theme is unchanged' }
-        '401': { description: Missing or invalid bearer token }
     delete:
       summary: Reset the shell theme to the built-in look; emits theme.changed
       responses:
@@ -439,7 +359,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Theme' }
-        '401': { description: Missing or invalid bearer token }
   /shortcuts/{id}/manifest:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -473,7 +392,6 @@ paths:
       summary: The manifest JSON Schema (title, description, default, enum, x-group and x-widget per field)
       responses:
         '200': { description: The schema document }
-        '401': { description: Missing or invalid bearer token }
   /templates:
     get:
       summary: Built-in manifest templates (web-app, wick-workspace, kiosk, chat-app)
@@ -506,8 +424,6 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ApiError' }
-  securitySchemes:
-    bearer: { type: http, scheme: bearer }
   schemas:
     Manifest:
       type: object
