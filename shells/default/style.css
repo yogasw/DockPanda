@@ -541,3 +541,11 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 .pick[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .seg[hidden] { display: none; }
+
+/* The app icon already sits in the rail, so the header carries the name only;
+   the profile is chosen from the three-dot menu instead of a header chip. */
+.identity-icon { display: none; }
+.chip-btn[hidden] { display: none; }
+/* Rail tiles share one size, radius and inset so icon, letter and mark line up. */
+.rail-btn .tile, .rail-btn .rail-mark { width: 40px; height: 40px; border-radius: 12px; box-sizing: border-box; }
+.rail-btn .tile.has-icon { border-width: 1px; }
