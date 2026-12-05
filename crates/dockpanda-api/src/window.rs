@@ -223,6 +223,8 @@ pub async fn put_settings(
         start_minimized: update
             .start_minimized
             .unwrap_or(data.settings.start_minimized),
+        // Only the shell's own menu changes the title bar; the API leaves it alone.
+        system_title_bar: data.settings.system_title_bar,
     };
     data.settings = settings;
     if let Err(e) = store.save(&data) {
