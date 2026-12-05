@@ -102,6 +102,22 @@ jobs:
           npm --prefix sdk ci
           npm --prefix sdk test
           npm --prefix examples/add-server-dashboard test
+      - name: Shell UX acceptance
+        if: needs.changes.outputs.docs_only != 'true'
+        env:
+          SHELL_UX_SCREENSHOTS: ${{ github.workspace }}/tests/.out/shell-ux
+        run: |
+          node --test tests/notification-shim.test.mjs
+          npm --prefix tests install --no-audit --no-fund --no-package-lock
+          npm --prefix tests exec -- playwright install --with-deps chromium
+          PLAYWRIGHT_MODULE="$PWD/tests/node_modules/playwright/index.mjs" node --test tests/shell-ux.spec.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && needs.changes.outputs.docs_only != 'true'
+        with:
+          name: shell-ux-screenshots
+          path: tests/.out/shell-ux
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Package SDK
         if: needs.changes.outputs.docs_only != 'true'
         run: |

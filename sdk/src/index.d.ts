@@ -77,6 +77,13 @@ interface EventBase<Type extends string, Payload> {
   panelId: string;
   payload: Payload;
 }
+/** Events about the launcher window or the backend carry no `profileId` or `panelId`. */
+interface GlobalEventBase<Type extends string, Payload> {
+  id: string;
+  type: Type;
+  timestamp: number;
+  payload: Payload;
+}
 export type PanelChangedEvent = EventBase<"panel.changed", { action: string }>;
 export type PanelClosedEvent = EventBase<"panel.closed", { action: "closed" }>;
 /** A panel committed a navigation (not sent for history.pushState changes). */
@@ -85,12 +92,24 @@ export type PanelNavigatedEvent = EventBase<"panel.navigated", { url: string }>;
 export type PanelTitleEvent = EventBase<"panel.title", { title: string }>;
 /** A page asked for a new window; open it as a tab. DockPanda has already denied the native popup. */
 export type PanelNewWindowEvent = EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+/** A panel's unread count changed. Taken from a title like `(3) Inbox` or `[3] Inbox`; 0 when the prefix is gone. Sent on change only. */
+export type PanelBadgeEvent = EventBase<"panel.badge", { count: number }>;
+/** A page in a panel showed a web `Notification`. The page still receives its own notification. */
+export type PanelNotificationEvent = EventBase<"panel.notification", { title: string; body: string }>;
+/** The launcher window entered or left fullscreen. `enabled` is the actual state. */
+export type WindowFullscreenEvent = GlobalEventBase<"window.fullscreen", { enabled: boolean }>;
+/** The feature set changed; call `capabilities.get()` again. */
+export type CapabilitiesChangedEvent = GlobalEventBase<"capabilities.changed", { reason: string }>;
 export type DockPandaEvent =
   | PanelChangedEvent
   | PanelClosedEvent
   | PanelNavigatedEvent
   | PanelTitleEvent
-  | PanelNewWindowEvent;
+  | PanelNewWindowEvent
+  | PanelBadgeEvent
+  | PanelNotificationEvent
+  | WindowFullscreenEvent
+  | CapabilitiesChangedEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
 /** A site or app the user allowed to use the API. The token itself is never listed. */
