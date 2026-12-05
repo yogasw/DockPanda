@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Per-server settings are now managed through a single declarative app manifest driven by a JSON schema that automatically updates forms, editor autocomplete, documentation, and the API. ([#70](https://github.com/yogasw/DockPanda/pull/70))
-- Disabling the WebView2 zoom control in page panels allows pinch and wheel zoom gestures to reach the page instead of being captured by the browser. ([#68](https://github.com/yogasw/DockPanda/pull/68))
-- feat: full custom theme for the shell through the SDK ([#63](https://github.com/yogasw/DockPanda/pull/63))
+- The project version was bumped to 0.4.2 for the batch release covering the theme, manifest, zoom, and DevTools. ([#72](https://github.com/yogasw/DockPanda/pull/72))
+- The update introduces a declarative app manifest and schema-driven forms, editor autocomplete, and validation to manage per-server settings. ([#70](https://github.com/yogasw/DockPanda/pull/70))
+- Disabling the WebView2 zoom control on Windows page panels allows pinch and wheel gestures to reach the page instead of triggering browser zoom. ([#68](https://github.com/yogasw/DockPanda/pull/68))
+- Connected web apps can now dynamically customize the entire look of the DockPanda shell at runtime using new API endpoints and SDK methods. ([#63](https://github.com/yogasw/DockPanda/pull/63))
 
 ## v0.4.1 (2026-12-05)
 
