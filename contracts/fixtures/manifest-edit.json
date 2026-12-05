@@ -119,7 +119,8 @@
             ],
             "window": {
               "closeToTray": false,
-              "pinchZoom": true
+              "pinchZoom": true,
+              "offlineCache": true
             },
             "permissions": [
               "theme"
@@ -252,7 +253,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -315,7 +317,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -417,7 +420,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -516,7 +520,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -547,28 +552,6 @@
         "body": {
           "error": {
             "code": "shortcut_not_found",
-            "message": "$string"
-          }
-        }
-      }
-    },
-    {
-      "auth": "none",
-      "sdk": {
-        "call": "manifest.get",
-        "args": [
-          "${shortcutId}"
-        ]
-      },
-      "request": {
-        "method": "GET",
-        "path": "/v1/shortcuts/${shortcutId}/manifest"
-      },
-      "response": {
-        "status": 401,
-        "body": {
-          "error": {
-            "code": "unauthorized",
             "message": "$string"
           }
         }

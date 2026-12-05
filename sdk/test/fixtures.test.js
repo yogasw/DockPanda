@@ -7,6 +7,9 @@ import { DockPandaClient } from "../src/index.js";
 // For each step the SDK must send exactly `request` and turn `response` into the
 // same status, error code and body.
 const dir = new URL("../../contracts/fixtures/", import.meta.url);
+// The bridge's operation table (a Rust test keeps it equal to the host's), used here to
+// turn an SDK call back into the HTTP-shaped request the fixture describes.
+const OPERATIONS = JSON.parse(readFileSync(new URL("../../contracts/bridge-operations.json", import.meta.url), "utf8"));
 const files = readdirSync(dir).filter(name => name.endsWith(".json")).sort();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -53,11 +56,18 @@ for (const file of files) {
       const request = fill(step.request, vars);
       let sent;
       const client = new DockPandaClient({
-        token: "secret",
-        baseUrl: "http://127.0.0.1:19340/v1",
-        fetch: async (url, init) => {
-          sent = { url, init };
-          return new Response(JSON.stringify(materialise(step.response.body)), { status: step.response.status, headers: { "Content-Type": "application/json" } });
+        bridge: {
+          async call(op, args = {}) {
+            const operation = OPERATIONS.find(candidate => candidate.name === op);
+            assert.ok(operation, `${label}: unknown operation ${op}`);
+            const path = operation.path.replace(/\{(\w+)\}/g, (_, key) => encodeURIComponent(args.path?.[key]));
+            sent = { method: operation.method, path, body: args.body };
+            if (step.response.status >= 400) {
+              const { code, message, details } = materialise(step.response.body).error;
+              throw Object.assign(new Error(message), { code, status: step.response.status, ...(details ? { details } : {}) });
+            }
+            return step.response.status === 204 ? undefined : materialise(step.response.body);
+          },
         },
       });
       const method = fill(step.sdk, vars);
@@ -65,10 +75,11 @@ for (const file of files) {
       const name = method.call.split(".").at(-1);
       const outcome = await target[name](...method.args).then(value => ({ value }), error => ({ error }));
 
-      assert.equal(sent.url, `http://127.0.0.1:19340${request.path}`, `${label}: url`);
-      assert.equal(sent.init.method ?? "GET", request.method, `${label}: method`);
-      assert.equal(sent.init.headers.Authorization, "Bearer secret", `${label}: bearer token`);
-      assert.deepEqual(sent.init.body === undefined ? undefined : JSON.parse(sent.init.body), request.body, `${label}: request body`);
+      assert.ok(sent, `${label}: no bridge call (${outcome.error?.message})`);
+      assert.equal(sent.path, request.path, `${label}: path`);
+      assert.equal(sent.method, request.method, `${label}: method`);
+      // A bridge call without a body sends `{}` for PUT and PATCH, like the HTTP client did.
+      assert.deepEqual(sent.body, request.body, `${label}: request body`);
 
       if (step.response.status >= 400) {
         const expected = step.response.body.error;

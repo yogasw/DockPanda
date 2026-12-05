@@ -6,7 +6,7 @@ DockPanda can load a **Manifest V3** Chrome extension from a local, unpacked fol
 
 | Platform | Engine | Status |
 |---|---|---|
-| Windows | WebView2 | Supported. A content script loaded for a profile runs only in that profile (verified in CI with the `mv3-local-witness` example). |
+| Windows | WebView2 | Supported. A content script loaded for a profile runs only in that profile (the `mv3-local-witness` example is a manual check; the installer smoke test no longer drives it). |
 | macOS | WKWebView | Not available. The system webview cannot load Chrome extension folders. A Chromium-based engine is under evaluation. |
 | Linux | WebKitGTK | Not available. Same limitation as macOS. |
 | Android, iOS | System webview | Not available. Extensions are a desktop feature. See [Android and iOS](../guide/mobile). |

@@ -2,17 +2,15 @@
 
 A connected app can show the programs installed on this computer and start one, the way a Start menu or a launcher does. A "Native app" picker in a dashboard is built on two calls.
 
-## Ask for the permission once
+## Permission
 
-Starting programs is more than opening pages, so it is a separate permission, `apps.launch`. Ask for it when you connect:
+Installed-apps calls are plain SDK functions, gated by the same per-origin decision as every other call: once the user has allowed the site on the Allow / Don't allow card, they work. A blocked site gets `permission_denied`.
 
 ```js
 import { DockPanda } from "@dockpanda/sdk";
 
-const dockpanda = await DockPanda.connect({ name: "My dashboard", scopes: ["apps.launch"] });
+const dockpanda = await DockPanda.connect();
 ```
-
-DockPanda's Allow card then lists *Start the apps installed on this computer* next to the usual permissions. The user answers once; the key remembers it, and `connect()` returns at once next time. An app that connected before without the scope is asked again the first time it asks for it. **Connected apps** shows what each app may do, and **Disconnect** takes it all back.
 
 ## List and launch
 
@@ -43,6 +41,6 @@ The scan is cached for about a minute. Uninstallers and readmes are left out, an
 
 - A launch carries **only an id**. DockPanda looks the id up in its own scanned list and starts that entry; a path, a command or a made-up id is refused (`400 invalid_app_id` or `404 app_not_found`).
 - Programs are started directly, never through a shell, and no arguments from the request are ever passed.
-- Without the `apps.launch` scope both calls answer `403 scope_required`, including for a dashboard page that was handed the master token.
+- Both calls need the site to be allowed; a blocked site gets `permission_denied`.
 
-See the [API reference](../reference/api#installed-apps) for every status and the [SDK reference](../reference/sdk) for the methods. To put a launched program's window inside the launcher, see [Panels](./panels).
+See the [bridge reference](../reference/api) for every error and the [SDK reference](../reference/sdk) for the methods. To put a launched program's window inside the launcher, see [Panels](./panels).

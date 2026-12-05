@@ -155,7 +155,7 @@ jobs:
         env:
           SHELL_UX_SCREENSHOTS: ${{ github.workspace }}/tests/.out/shell-ux
         run: |
-          node --test tests/notification-shim.test.mjs
+          node --test tests/notification-shim.test.mjs tests/offline-report.test.mjs
           npm --prefix tests install --no-audit --no-fund --no-package-lock
           npm --prefix tests exec -- playwright install --with-deps chromium
           PLAYWRIGHT_MODULE="$PWD/tests/node_modules/playwright/index.mjs" node --test tests/shell-ux.spec.mjs
@@ -335,15 +335,12 @@ jobs:
           dbus-run-session -- xvfb-run --auto-servernum env NO_AT_BRIDGE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 dockpanda > "$RUNNER_TEMP/dockpanda-linux.log" 2>&1 &
           launcher=$!
           trap 'kill "$launcher" 2>/dev/null || true' EXIT
-          for attempt in {1..45}; do
-            if curl --fail --silent --max-time 2 http://127.0.0.1:19340/health; then
-              exit 0
-            fi
-            kill -0 "$launcher" 2>/dev/null || break
+          # There is no server to ask: the launcher counts as started when it is still running after 15 seconds.
+          for attempt in {1..15}; do
+            kill -0 "$launcher" 2>/dev/null || { cat "$RUNNER_TEMP/dockpanda-linux.log"; exit 1; }
             sleep 1
           done
-          cat "$RUNNER_TEMP/dockpanda-linux.log"
-          exit 1
+          echo "DockPanda stayed up for 15 seconds"
       - name: Mount macOS package
         if: matrix.target == 'macos'
         shell: bash
@@ -378,7 +375,12 @@ jobs:
           "$DOCKPANDA_BINARY" &
           launcher=$!
           trap 'kill "$launcher" 2>/dev/null || true' EXIT
-          curl --fail --silent --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:19340/health
+          # There is no server to ask: the launcher counts as started when it is still running after 15 seconds.
+          for attempt in {1..15}; do
+            kill -0 "$launcher" 2>/dev/null || exit 1
+            sleep 1
+          done
+          echo "DockPanda stayed up for 15 seconds"
       - name: Unmount macOS package
         if: always() && matrix.target == 'macos'
         shell: bash

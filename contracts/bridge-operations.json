@@ -1,0 +1,237 @@
+[
+  {
+    "name": "capabilities.get",
+    "method": "GET",
+    "path": "/v1/capabilities"
+  },
+  {
+    "name": "profiles.list",
+    "method": "GET",
+    "path": "/v1/profiles"
+  },
+  {
+    "name": "profiles.create",
+    "method": "POST",
+    "path": "/v1/profiles"
+  },
+  {
+    "name": "windows.open",
+    "method": "POST",
+    "path": "/v1/windows"
+  },
+  {
+    "name": "shortcuts.list",
+    "method": "GET",
+    "path": "/v1/shortcuts"
+  },
+  {
+    "name": "shortcuts.create",
+    "method": "POST",
+    "path": "/v1/shortcuts"
+  },
+  {
+    "name": "shortcuts.update",
+    "method": "PATCH",
+    "path": "/v1/shortcuts/{id}"
+  },
+  {
+    "name": "shortcuts.remove",
+    "method": "DELETE",
+    "path": "/v1/shortcuts/{id}"
+  },
+  {
+    "name": "shortcuts.open",
+    "method": "POST",
+    "path": "/v1/shortcuts/{id}/open"
+  },
+  {
+    "name": "shortcuts.addProfile",
+    "method": "POST",
+    "path": "/v1/shortcuts/{id}/profiles"
+  },
+  {
+    "name": "shortcuts.removeProfile",
+    "method": "DELETE",
+    "path": "/v1/shortcuts/{id}/profiles/{profileId}"
+  },
+  {
+    "name": "shortcuts.createFromTemplate",
+    "method": "POST",
+    "path": "/v1/shortcuts/from-template"
+  },
+  {
+    "name": "shortcuts.createDesktopShortcut",
+    "method": "POST",
+    "path": "/v1/shortcuts/{id}/desktop-shortcut"
+  },
+  {
+    "name": "settings.get",
+    "method": "GET",
+    "path": "/v1/settings"
+  },
+  {
+    "name": "settings.set",
+    "method": "PUT",
+    "path": "/v1/settings"
+  },
+  {
+    "name": "manifest.get",
+    "method": "GET",
+    "path": "/v1/shortcuts/{id}/manifest"
+  },
+  {
+    "name": "manifest.set",
+    "method": "PUT",
+    "path": "/v1/shortcuts/{id}/manifest"
+  },
+  {
+    "name": "manifest.patch",
+    "method": "PATCH",
+    "path": "/v1/shortcuts/{id}/manifest"
+  },
+  {
+    "name": "manifest.validate",
+    "method": "POST",
+    "path": "/v1/manifests/validate"
+  },
+  {
+    "name": "manifest.schema",
+    "method": "GET",
+    "path": "/v1/manifest/schema"
+  },
+  {
+    "name": "templates.list",
+    "method": "GET",
+    "path": "/v1/templates"
+  },
+  {
+    "name": "theme.get",
+    "method": "GET",
+    "path": "/v1/theme"
+  },
+  {
+    "name": "theme.set",
+    "method": "PUT",
+    "path": "/v1/theme"
+  },
+  {
+    "name": "theme.reset",
+    "method": "DELETE",
+    "path": "/v1/theme"
+  },
+  {
+    "name": "apps.list",
+    "method": "GET",
+    "path": "/v1/apps"
+  },
+  {
+    "name": "apps.inspect",
+    "method": "POST",
+    "path": "/v1/apps/inspect"
+  },
+  {
+    "name": "apps.windows",
+    "method": "GET",
+    "path": "/v1/apps/{id}/windows"
+  },
+  {
+    "name": "installedApps.list",
+    "method": "GET",
+    "path": "/v1/installed-apps"
+  },
+  {
+    "name": "installedApps.launch",
+    "method": "POST",
+    "path": "/v1/installed-apps/{id}/launch"
+  },
+  {
+    "name": "panels.list",
+    "method": "GET",
+    "path": "/v1/panels"
+  },
+  {
+    "name": "panels.open",
+    "method": "POST",
+    "path": "/v1/panels"
+  },
+  {
+    "name": "panels.action",
+    "method": "POST",
+    "path": "/v1/panels/{id}/actions"
+  },
+  {
+    "name": "panels.getLayout",
+    "method": "GET",
+    "path": "/v1/panels/layout"
+  },
+  {
+    "name": "panels.setLayout",
+    "method": "PATCH",
+    "path": "/v1/panels/layout"
+  },
+  {
+    "name": "window.get",
+    "method": "GET",
+    "path": "/v1/window"
+  },
+  {
+    "name": "window.action",
+    "method": "POST",
+    "path": "/v1/window/actions"
+  },
+  {
+    "name": "window.setAlwaysOnTop",
+    "method": "PUT",
+    "path": "/v1/window/always-on-top"
+  },
+  {
+    "name": "window.setSize",
+    "method": "PUT",
+    "path": "/v1/window/size"
+  },
+  {
+    "name": "window.setPosition",
+    "method": "PUT",
+    "path": "/v1/window/position"
+  },
+  {
+    "name": "window.setFullscreen",
+    "method": "PUT",
+    "path": "/v1/window/fullscreen"
+  },
+  {
+    "name": "notifications.getPermission",
+    "method": "GET",
+    "path": "/v1/panels/{id}/notification-permission"
+  },
+  {
+    "name": "notifications.requestPermission",
+    "method": "POST",
+    "path": "/v1/panels/{id}/notification-permission"
+  },
+  {
+    "name": "notifications.setPolicy",
+    "method": "PUT",
+    "path": "/v1/panels/{id}/notification-policy"
+  },
+  {
+    "name": "audio.setMuted",
+    "method": "PUT",
+    "path": "/v1/panels/{id}/audio"
+  },
+  {
+    "name": "audio.playCue",
+    "method": "POST",
+    "path": "/v1/audio/cues/{id}/play"
+  },
+  {
+    "name": "events.poll",
+    "method": "GET",
+    "path": ""
+  },
+  {
+    "name": "network.get",
+    "method": "GET",
+    "path": ""
+  }
+]

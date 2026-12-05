@@ -13,7 +13,7 @@ Each changed file adds the jobs of the first rule it matches. A file that matche
 | `sdk/**`, `examples/**` | | ✔ | | | | | | |
 | `contracts/**` | ✔ | ✔ | | | | | | |
 | `crates/dockpanda-native/**` | | | | ✔ | ✔ | | | |
-| `crates/dockpanda-host/src/desktop.rs`, `window_control.rs`, `native_panels.rs`, `extensions.rs`, `updater.rs`, `scripts/measure-startup.py`, `scripts/profile-smoke-fixture.py` | | | | ✔ | ✔ | ✔ | | |
+| `crates/dockpanda-host/src/desktop.rs`, `window_control.rs`, `native_panels.rs`, `extensions.rs`, `offline_host.rs`, `updater.rs`, `scripts/measure-startup.py` | | | | ✔ | ✔ | ✔ | | |
 | `crates/dockpanda-host/src/mobile.rs` | | | | | | | ✔ | ✔ |
 | `crates/dockpanda-host/gen/**`, `scripts/build-android-apk.sh`, `scripts/android-emulator-smoke.sh`, `.github/gradle/**` | | | | | | | ✔ | |
 | `scripts/windows-installer-smoke.ps1` | | | | ✔ | | | | |
