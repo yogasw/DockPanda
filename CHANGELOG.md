@@ -2,8 +2,9 @@
 
 ## Unreleased
 
+- This change adds an optional release checkbox to control whether pull requests merge into master or go all the way to a release, while requiring a full suite of passing tests before promotion. ([#120](https://github.com/yogasw/DockPanda/pull/120))
 - chore: bump VERSION to 0.5.1 ([b4a4190](https://github.com/yogasw/DockPanda/commit/b4a41908382089cf2bd0a8bf949ff56dfc67af9e))
-- ci: add manual Merge develop to master release action ([#114](https://github.com/yogasw/DockPanda/pull/114))
+- A manual release action was added to merge develop into master while preserving existing release processes and safety checks. ([#114](https://github.com/yogasw/DockPanda/pull/114))
 
 ## v0.5.0 (2026-12-05)
 
