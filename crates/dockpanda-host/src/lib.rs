@@ -95,7 +95,7 @@ pub(crate) fn update_shortcut_view(
 }
 
 /// Loads the state, applies one change to an app's profile list and saves it. Shared by the
-/// shell's add and remove commands, which use the same rules as the loopback API.
+/// shell's add and remove commands, which use the same rules as the in-app SDK.
 #[cfg(desktop)]
 pub(crate) fn change_app_profiles(
     app: &tauri::AppHandle,
@@ -124,7 +124,7 @@ fn open_link(app: &tauri::AppHandle, link: &dockpanda_core::OpenLink) -> Result<
 
 /// Reads a site's manifest, title and icon for the shell's Add server dialog.
 /// The fetch blocks, so it runs on the blocking pool. Same function as the
-/// loopback API's `POST /v1/apps/inspect`.
+/// SDK's `apps.inspect`.
 pub(crate) async fn inspect_site(url: String) -> Result<dockpanda_api::AppInspection, String> {
     tauri::async_runtime::spawn_blocking(move || dockpanda_api::inspect_app(&url))
         .await

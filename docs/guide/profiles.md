@@ -12,7 +12,7 @@ A profile is an isolated browsing identity: its own cookies, site storage and lo
 
 - Every profile has a **stable internal ID** (a UUID). Renaming a profile changes only its display name, so saved shortcuts and sessions are not broken.
 - The core persists profile configuration separately from webview storage. The desktop host maps the profile ID to platform-specific webview storage.
-- A site only ever sees the storage of the profile it was opened in. A page cannot read another profile's data and it never receives the API token.
+- A site only ever sees the storage of the profile it was opened in. A page cannot read another profile's data.
 - Names must be 1–64 characters and unique.
 
 ## Profiles of an app

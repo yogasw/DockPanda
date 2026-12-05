@@ -10,5 +10,5 @@ name = "Wick Desktop"
 assets_dir = "shells/default"
 # Builders: set this to your own wick URL (for example "https://wick.example.com")
 # to open it in the main window at start. Left empty, the launcher opens on its
-# start page, where "Add server" > "wick" saves the address (wick asks your permission the first time it connects).
+# start page, where "Add server" > "wick" saves the address (wick asks your permission the first time it uses DockPanda).
 start_url = ""

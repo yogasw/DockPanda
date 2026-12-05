@@ -46,4 +46,4 @@ npm install ./dockpanda-sdk-0.1.0.tgz
 | `events.subscribe({ signal?, lastEventId? })` | async iterable over `events.poll` |
 | `network.get()`, `network.onChange(handler)` | `{ state: "online" \| "connecting" \| "offline", online, hint }` for the app's server; `onChange` returns a stop function. `DockPanda.online` is the device's own state. |
 
-Removed with the local API: `grants.*`, the `token` and `baseUrl` options, `fetch`, and the `name` and `scopes` options of `connect()`.
+No longer available: `grants.*`, the `baseUrl`, `fetch` and credential options of the client, and the `name` and `scopes` options of `connect()`. Pages call `window.dockpanda` through `DockPanda.connect()` and are asked once.

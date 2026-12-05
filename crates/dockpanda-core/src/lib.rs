@@ -273,7 +273,7 @@ fn slugify(name: &str) -> String {
 }
 
 /// Normalizes a website origin ("https://Example.com:443/" → "https://example.com").
-/// Rejects paths, queries, fragments and credentials so a pairing always means
+/// Rejects paths, queries, fragments and credentials so a permission always means
 /// exactly one origin.
 pub fn normalize_origin(raw: &str) -> Result<String, DomainError> {
     let raw = raw.trim();

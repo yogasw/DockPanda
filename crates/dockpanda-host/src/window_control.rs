@@ -1,4 +1,4 @@
-//! Desktop window control for the local API: reading and changing the main
+//! Desktop window control for the SDK: reading and changing the main
 //! window, the system tray icon, and "close to tray" / "start minimized".
 //! Everything here runs against tauri window APIs only; the API crate maps the
 //! results to HTTP.

@@ -1,7 +1,7 @@
 //! App manifests over HTTP (`/v1/shortcuts/{id}/manifest`, `/v1/manifests/validate`,
 //! `/v1/templates`, `/v1/shortcuts/from-template`). Parsing and rules live in
 //! `dockpanda_core::manifest`; this module adapts them to requests, events and
-//! the host. Write calls use the same bearer or grant token as every other
+//! the host. Write calls need the same permission as every other
 //! shortcut write.
 
 use super::{error, lock_and_load, store_error, ApiServer, ApiState};
@@ -275,7 +275,7 @@ impl ApiServer {
     fn manifest_store(&self) -> Result<&std::sync::Arc<Mutex<Store>>, String> {
         self.store
             .get()
-            .ok_or("the local API is not running".into())
+            .ok_or("DockPanda is not ready".into())
     }
 
     /// Called with the shortcut id after every manifest change, so the host

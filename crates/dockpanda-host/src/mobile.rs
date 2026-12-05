@@ -1,5 +1,5 @@
 //! Android and iOS. A phone has one window, so DockPanda runs in single-page
-//! mode: the shell (start page, shortcuts, profiles, Local API settings) opens
+//! mode: the shell (start page, shortcuts, profiles, settings) opens
 //! a site by navigating the app's only webview to it, and the system Back
 //! gesture returns to the shell. Panels, layouts, fullscreen of the launcher
 //! window and extensions are desktop features; the API reports them as

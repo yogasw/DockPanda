@@ -1,6 +1,6 @@
 # Deep links <Badge type="tip" text="new" />
 
-A `dockpanda://` link lets any web page or app hand a URL to DockPanda **without the API token**. The OS starts DockPanda (or focuses it if it is already running), and DockPanda validates the link before it opens a panel.
+A `dockpanda://` link lets any web page or app hand a URL to DockPanda **without asking for any permission**. The OS starts DockPanda (or focuses it if it is already running), and DockPanda validates the link before it opens a panel.
 
 ```text
 dockpanda://open?url=https%3A%2F%2Fexample.com%2Fchat&profile=work
@@ -40,7 +40,7 @@ Use a deep link for a simple "open this in DockPanda" button. Use the API when y
 
 ## Safety
 
-Unknown actions and any `url` that is not an absolute `http://` or `https://` URL are refused. The link never carries or needs the API token, and it can only open a web page.
+Unknown actions and any `url` that is not an absolute `http://` or `https://` URL are refused. The link carries no credential, and it can only open a web page.
 
 ## Platform status
 

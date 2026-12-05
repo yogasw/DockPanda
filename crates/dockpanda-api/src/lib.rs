@@ -206,7 +206,7 @@ pub struct ApiServer {
     /// The router the in-process bridge runs operations through (no socket).
     inproc: Arc<OnceLock<Router>>,
     /// The state store the router serves from, shared so the host can answer
-    /// pairing requests and manage grants through the same lock.
+    /// permission requests through the same lock.
     store: Arc<OnceLock<Arc<Mutex<Store>>>>,
 }
 

@@ -71,8 +71,8 @@ const steps = [
   },
   {
     n: '2',
-    title: 'Pair and authorize',
-    text: 'Copy the local token, pair the websites you trust, and keep everything on 127.0.0.1.'
+    title: 'Allow what you trust',
+    text: 'A page asks once, you choose Allow or Don\'t allow, and "This site" in the menu changes it later.'
   },
   {
     n: '3',
@@ -337,7 +337,7 @@ dockpanda://open?url=<span class="s">https%3A%2F%2Fexample.com</span>&amp;profil
         </nav>
         <nav aria-label="Reference">
           <h4>Reference</h4>
-          <a :href="withBase('/reference/api')">Local API</a>
+          <a :href="withBase('/reference/api')">API</a>
           <a :href="withBase('/reference/sdk')">SDK</a>
           <a :href="withBase('/reference/events')">Events</a>
           <a :href="withBase('/reference/launcher-toml')">launcher.toml</a>

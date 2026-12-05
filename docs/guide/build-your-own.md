@@ -37,7 +37,7 @@ A shell is just web assets. `index.html` is loaded as the launcher UI and talks 
 
 - `shells/default`: the built-in address bar shell.
 - `examples/custom-shell`: a small dock with Add Server.
-- `examples/add-server-dashboard`: a dashboard served from a local proxy that uses `@dockpanda/sdk` and never exposes the token to the page.
+- `examples/add-server-dashboard`: a dashboard page that uses `@dockpanda/sdk` through `window.dockpanda` once it is open inside DockPanda.
 
 Set `start_url` to open a hosted dashboard or your own server instead of the local assets (must be `http://` or `https://`).
 
