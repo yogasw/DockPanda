@@ -15,6 +15,8 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
     "shortcuts":     { "available": true },
     "events":        { "available": true },
     "appInspect":    { "available": true },
+    "theme":         { "available": true },
+    "manifest":      { "available": true },
     "panels":        { "available": true },
     "panelLayout":   { "available": true },
     "fullscreen":    { "available": true },
@@ -36,6 +38,8 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
 | `windows` | `POST /v1/windows` | Available |
 | `shortcuts` | `/v1/shortcuts` | Available |
 | `events` | `GET /v1/events` | Available |
+| `theme` | `/v1/theme`, `theme.changed` | Available |
+| `manifest` | `/v1/shortcuts/{id}/manifest`, `/v1/manifests/validate`, `/v1/templates`, `shortcut.manifest.changed` | Available |
 | `panels` | `/v1/panels`, panel actions | Available when the host manages panels |
 | `panelLayout` | `/v1/panels/layout`, panel placement and overlap by `z` | Available when the host supports layout |
 | `fullscreen` | `PUT /v1/window/fullscreen` | Available when the host manages panels |

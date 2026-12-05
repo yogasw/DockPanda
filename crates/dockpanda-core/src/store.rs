@@ -39,7 +39,10 @@ impl Store {
             return Err(StoreError::UnsupportedVersion(state.schema_version));
         }
         // Older files list paired websites; they become grants that must reconnect once.
-        if state.migrate_allowed_origins() {
+        let migrated = state.migrate_allowed_origins();
+        // Every shortcut has a manifest, and it follows older clients' edits.
+        let reconciled = state.reconcile_manifests();
+        if migrated || reconciled {
             self.save(&state)?;
         }
         Ok(state)

@@ -329,6 +329,112 @@ fn revoke_grant(
     api.revoke_grant(&origin)
 }
 
+/// The shell theme: system mode with nothing set until a connected app (or the
+/// Theme menu) changes it.
+#[tauri::command]
+fn get_theme(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.theme()
+}
+
+/// The Theme menu changes the color mode only; tokens and css stay.
+#[tauri::command]
+fn set_theme_mode(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    mode: dockpanda_api::ThemeMode,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.set_theme_mode(mode)
+}
+
+/// "Reset web app theme": back to the built-in look.
+#[tauri::command]
+fn reset_theme(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.reset_theme()
+}
+
+/// The app manifest of a shortcut (`dockpanda.manifest/v1`).
+#[tauri::command]
+fn get_manifest(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    api.manifest(uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+}
+
+/// Replaces a shortcut's manifest; the error lists every problem with its JSON pointer.
+#[tauri::command]
+fn set_manifest(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    id: String,
+    manifest: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    api.set_manifest(
+        uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?,
+        &manifest,
+    )
+}
+
+/// Creates a shortcut from a manifest and returns its id.
+#[tauri::command]
+fn create_from_manifest(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    manifest: serde_json::Value,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    api.create_from_manifest(&manifest).map(|id| id.to_string())
+}
+
+/// Dry run for the manifest editor's live validation.
+#[tauri::command]
+fn validate_manifest(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    manifest: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.validate_manifest(&manifest))
+}
+
+/// The manifest JSON Schema the shell renders its form and autocomplete from.
+#[tauri::command]
+fn get_manifest_schema(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.manifest_schema())
+}
+
+/// The built-in templates of the manifest editor.
+#[tauri::command]
+fn list_templates(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.manifest_templates())
+}
+
+/// Mobile keeps its chrome: the shell's auto-hide options are desktop only.
+#[tauri::command]
+fn set_chrome_collapsed(_sidebar: bool, _header: bool) -> Result<(), String> {
+    Ok(())
+}
+
 /// Desktop-only controls answer harmlessly so the shared shell keeps working.
 /// Mobile apps are closed by the system, not by the app.
 #[tauri::command]
@@ -378,6 +484,16 @@ pub fn run() {
             api.set_connect_notifier(move |prompt| {
                 let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
             });
+            // A theme set through the API reaches the shell as an event.
+            let theme_handle = app.handle().clone();
+            api.set_theme_notifier(move |theme| {
+                let _ = theme_handle.emit_to("main", "theme-changed", theme);
+            });
+            // A manifest changed through the API reaches the shell as an event.
+            let manifest_handle = app.handle().clone();
+            api.set_manifest_notifier(move |id| {
+                let _ = manifest_handle.emit_to("main", "manifest-changed", id.to_string());
+            });
             let opener = std::sync::Arc::new(MobileOpener {
                 app: app.handle().clone(),
             });
@@ -418,7 +534,17 @@ pub fn run() {
             pending_connect,
             resolve_connect,
             list_grants,
-            revoke_grant
+            revoke_grant,
+            get_theme,
+            set_theme_mode,
+            reset_theme,
+            get_manifest,
+            set_manifest,
+            create_from_manifest,
+            validate_manifest,
+            list_templates,
+            get_manifest_schema,
+            set_chrome_collapsed
         ])
         .run(tauri::generate_context!())
         .expect("DockPanda failed to start");

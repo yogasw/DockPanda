@@ -4,8 +4,8 @@
 usage: git diff --name-only BASE HEAD | python3 scripts/ci-scope.py
 
 Prints `need=<words>` (a subset of: rust sdk ux windows linux macos android emulator ios) and `workflows=<files>` (changed workflow files, to be parsed). Every file
-adds the jobs of the first rule it matches; a file no rule matches adds all of
-them, so a new kind of file is never skipped by accident.
+adds the jobs of the first rule it matches; a file no rule matches adds nothing; only the
+build inputs listed in the last rule add every job.
 Rules are documented in docs/project/ci-scope.md; keep both in step.
 """
 import re
@@ -18,7 +18,7 @@ MOBILE = {"android", "emulator", "ios"}
 
 RULES = [
     # Nothing to build or test.
-    (r"^(docs/.+|.+\.md|LICENSE|\.gitignore)$", set()),
+    (r"^(docs/.+|.+\.md|LICENSE|\.gitignore|VERSION)$", set()),
     (r"^\.github/workflows/[^/]+\.ya?ml$", set()),
     (r"^\.github/build-targets$", set()),
     # Front end, SDK, contracts and their tests: tests only, no platform build.
@@ -37,6 +37,8 @@ RULES = [
     (r"^crates/dockpanda-host/src/(desktop|window_control|native_panels|extensions|updater)\.rs$", DESKTOP),
     (r"^scripts/windows-installer-smoke\.ps1$", {"windows"}),
     (r"^scripts/(measure-startup|profile-smoke-fixture)\.py$", DESKTOP),
+    # Everything that feeds the Rust build touches every platform.
+    (r"^(crates/|xtask/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/stage-version\.py$)", ALL),
 ]
 
 
@@ -44,7 +46,7 @@ def need_for(path):
     for pattern, jobs in RULES:
         if re.search(pattern, path):
             return jobs
-    return ALL
+    return set()  # not part of any build or test
 
 
 def main():
