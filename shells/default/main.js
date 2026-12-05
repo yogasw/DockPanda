@@ -109,7 +109,10 @@ function setLoading(on) {
   if (on) announce("Loading…");
 }
 function showError(url, error, retry) {
+  clearTimeout(connectTimer);
   state.retry = retry || null;
+  $("#error-state").dataset.kind = "error";
+  $("#error-title").textContent = "Couldn’t open this page";
   $("#error-url").textContent = url || "";
   $("#error-message").textContent = messageOf(error);
   $("#error-retry").hidden = !retry;
@@ -118,10 +121,45 @@ function showError(url, error, retry) {
   void safe("hide_active_panel");
   announce(`Could not open the page. ${messageOf(error)}`);
 }
+
+/* ---------- connecting: the server is not answering yet ---------- */
+
+let connectTimer;
+let connectFailures = 0;
+/** Retry delays in seconds: 2, 4, 8, 16, then 30 (the same schedule as the host's Backoff). */
+export const retryDelay = (failures) => Math.min(30, 2 ** Math.min(failures, 5));
+/** What the host knows about reaching `url`: { state: "online" | "connecting" | "offline", hint }. */
+async function reachability(url) {
+  if (!/^https?:/i.test(url)) return { state: "online", hint: "" };
+  const result = await safe("probe_server", { url });
+  return result && typeof result.state === "string" ? result : { state: "online", hint: "" };
+}
+/** Shows "Connecting…" (server not answering) or "You are offline" and tries again by itself. */
+function showConnecting(url, net, retry) {
+  clearTimeout(connectTimer);
+  state.retry = retry;
+  const offline = net.state === "offline";
+  $("#error-state").dataset.kind = "connecting";
+  $("#error-title").textContent = offline ? "You are offline" : "Connecting…";
+  $("#error-url").textContent = url || "";
+  $("#error-message").textContent = net.hint || (offline ? "DockPanda reconnects when the network is back." : "Check your VPN connection or the server.");
+  $("#error-retry").hidden = false;
+  $("#error-dismiss").hidden = !state.hadPanel;
+  setView("error");
+  void safe("hide_active_panel");
+  announce(`${offline ? "You are offline" : "Connecting"}. ${$("#error-message").textContent}`);
+  connectFailures += 1;
+  connectTimer = setTimeout(() => { if (state.view === "error" && state.retry === retry) void retry(); }, retryDelay(connectFailures) * 1000);
+}
+window.addEventListener("online", () => { if (state.view === "error" && $("#error-state").dataset.kind === "connecting" && state.retry) void state.retry(); });
 async function run(url, task) {
   setLoading(true);
   state.opening = true;
   try {
+    const net = await reachability(url);
+    if (net.state !== "online") { showConnecting(url, net, () => run(url, task)); return; }
+    connectFailures = 0;
+    clearTimeout(connectTimer);
     await task();
     setView("panel");
     announce("Page opened.");

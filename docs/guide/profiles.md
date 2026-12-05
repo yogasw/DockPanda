@@ -21,19 +21,14 @@ Each saved app holds its own list of profiles, like a browser. One is the app's 
 
 The profile in the header menu belongs to the main window: it is used for websites you open by address, not for apps.
 
-## Use profiles from the API
+## Use profiles from a page
 
-```sh
-# List
-curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/profiles
-
-# Create
-curl -X POST http://127.0.0.1:19340/v1/profiles \
-  -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"work"}'
+```js
+const dockpanda = await DockPanda.connect();
+const profiles = await dockpanda.profiles.list();
+await dockpanda.profiles.create("work");
 ```
 
 Most endpoints take a profile by **display name** (`"profile": "work"`). When you leave it out, `default` is used. An unknown name returns `404 profile_not_found`.
 
-See [Local API → Profiles](../reference/api#profiles) for the full contract.
+See the [SDK](../reference/sdk) and [bridge operations](../reference/api).

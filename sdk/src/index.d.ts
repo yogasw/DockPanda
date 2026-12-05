@@ -271,7 +271,11 @@ export type WindowFullscreenEvent = GlobalEventBase<"window.fullscreen", { enabl
 export type CapabilitiesChangedEvent = GlobalEventBase<"capabilities.changed", { reason: string }>;
 /** The shell theme was set or reset (by an app or from the shell's menu). `payload` is the stored theme. */
 export type ThemeChangedEvent = GlobalEventBase<"theme.changed", Theme>;
+/** The connection to the app's server changed. `connecting`: the device is online but the server does not answer (check the VPN or the server). */
+export type NetworkState = { state: "online" | "connecting" | "offline"; online: boolean; hint: string };
+export type NetworkChangedEvent = GlobalEventBase<"network.changed", NetworkState>;
 export type DockPandaEvent =
+  | NetworkChangedEvent
   | WindowStateEvent
   | PanelChangedEvent
   | PanelClosedEvent
@@ -298,6 +302,8 @@ export interface InstalledApp {
 export declare class DockPanda {
   /** True in a page DockPanda opened; false in an ordinary browser or Node, where every call would reject with `unavailable`. */
   static readonly available: boolean;
+  /** The device's own network state (`navigator.onLine`). Use `client.network.get()` for the app's server. */
+  static readonly online: boolean;
   /** Returns a ready client. Rejects with `error.code` `unavailable` outside DockPanda. No name, token or endpoint is needed. */
   static connect(options?: { scope?: object }): Promise<DockPandaClient>;
 }
@@ -415,5 +421,6 @@ export declare class DockPandaClient {
     setPolicy(id: string, delivery: NotificationDelivery): Promise<void>;
   };
   audio: { setMuted(id: string, muted: boolean): Promise<void>; playCue(id: string): Promise<void> };
+  network: { get(): Promise<NetworkState>; onChange(handler: (state: NetworkState) => void): () => void };
   events: { subscribe(options?: { signal?: AbortSignal; lastEventId?: string }): AsyncIterable<DockPandaEvent> };
 }

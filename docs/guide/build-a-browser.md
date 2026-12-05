@@ -4,9 +4,9 @@ DockPanda can be the only browser you use. A web dashboard (your own, or a hoste
 
 You need:
 
-- DockPanda desktop with the Local API running.
-- A dashboard page served from an origin you control, [connected](./connect-a-site) to DockPanda.
-- The [SDK](../reference/sdk), or plain `fetch` against the [Local API](../reference/api).
+- DockPanda desktop.
+- A dashboard page served from an origin you control, [allowed](./connect-a-site) in DockPanda.
+- The [SDK](../reference/sdk).
 
 ## The model
 
@@ -20,39 +20,24 @@ You need:
 
 DockPanda does not draw any chrome for these panels. The dashboard is itself a panel (opened from a shortcut), so the browser pages are other panels laid out on top of it.
 
-## The dashboard bridge
+## The page bridge
 
-A page needs the endpoint and token to call the API. Copying a token by hand is awkward, so DockPanda hands it over when it opens the dashboard.
+Every page DockPanda opens as an app gets `window.dockpanda`, so the dashboard needs no token and no setup:
 
-1. Connect the dashboard's origin once: call `DockPanda.connect({ name })` from the page and click **Allow** (see [Connect a site or app](./connect-a-site)).
-2. Create a shortcut for the dashboard with `dashboard: true`:
+```js
+import { DockPanda } from "@dockpanda/sdk";
+const dockpanda = await DockPanda.connect(); // rejects with code "unavailable" outside DockPanda
+```
 
-   ```js
-   await client.shortcuts.create({
-     name: "Office",
-     url: "https://office.example.com/",
-     dashboard: true,
-   });
-   ```
-
-3. Open that shortcut. In the page:
-
-   ```js
-   import { DockPandaClient } from "@dockpanda/sdk";
-   const dockpanda = DockPandaClient.fromWindow(); // reads window.__DOCKPANDA__
-   ```
-
-`window.__DOCKPANDA__` is `{ endpoint, token, version }`. `fromWindow()` throws if it is missing, which is the signal to show "open this page from DockPanda" instead of a broken UI.
+The first use shows one **Allow / Don't allow** card for the dashboard's origin; see [Permissions for pages](./connect-a-site).
 
 ### Security model
 
-- **Two conditions, both required.** The panel must come from a shortcut with `dashboard: true`, and the page's `location.origin` must equal a connected origin. The origin check runs **inside the injected script, before anything is defined**, on every document load. A dashboard that redirects to another site loses the bridge on that document.
-- **Main frame only.** The script runs in the top-level document of that panel, not in iframes, so an embedded third-party frame never sees it.
-- **The object is frozen, not enumerable and not configurable.** Page code cannot replace or delete it, and it does not show up in `Object.keys(window)`.
-- **No new power.** A page on a connected origin could already call the API with its own key. The bridge only saves the Allow click. It is the master bearer token, and replacing it under **Connected apps → Advanced (for developers)** revokes it.
-- **Connect only sites you control.** Anything running on a connected origin, including its third-party scripts, can read the token and drive DockPanda. Treat Allow like granting that site your workspace.
-- **Pages you browse get nothing.** The panels your dashboard opens are ordinary remote pages with no access to DockPanda's commands or the API token. DockPanda reads their title, URL and new-window requests through native hooks, not by running code for the page.
-- **Snapshots.** The connected origins and the token are captured when the panel opens. After you connect a site, disconnect one or replace the token, reopen the dashboard shortcut.
+- **The host knows the origin.** DockPanda reads the page's origin from the webview, never from the page, and checks the decision for that origin on every call.
+- **Main frame only.** The script runs in the top-level document, not in iframes. Each call also carries a per-webview secret that only that script knows, so an embedded frame cannot speak for the page.
+- **The object is frozen, not enumerable and not configurable.** Page code cannot replace or delete it.
+- **Allow only sites you control.** Anything running on an allowed origin, including its third-party scripts, can drive DockPanda. Treat Allow like giving that site your workspace.
+- **Pages you browse get nothing** unless they are an app you opened and allowed.
 - Mobile (Android and iOS) runs in single-page mode and has no panels, so there is no bridge there.
 
 ## Windows and stacking
@@ -256,4 +241,4 @@ After `panels.close(id)`, send a layout that no longer lists that panel, or the 
 - [ ] You subscribed to `/v1/events` before pages can open windows, so `panel.newWindow` reaches you instead of a fallback panel.
 - [ ] You checked stacking on each platform you ship to.
 
-See also: [Panels & layout](./panels), [Events](../reference/events), [Local API](../reference/api), [SDK](../reference/sdk).
+See also: [Panels & layout](./panels), [Events](../reference/events), [Bridge operations](../reference/api), [SDK](../reference/sdk).

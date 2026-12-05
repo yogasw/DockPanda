@@ -108,3 +108,21 @@ test("events long-poll and resume from the last event id", async () => {
   assert.equal(calls[1].args.body.lastEventId, "e2");
   assert.equal(calls[0].op, "events.poll");
 });
+
+test("network.get reads the connection state and onChange reports only network changes until stopped", async () => {
+  const polls = [
+    { events: [{ id: "e1", type: "window.state", payload: {} }, { id: "e2", type: "network.changed", payload: { state: "connecting", online: false, hint: "Check your VPN connection or the server." } }] },
+    { events: [{ id: "e3", type: "network.changed", payload: { state: "online", online: true, hint: "" } }] },
+  ];
+  const { dp, calls } = client((op) => (op === "network.get" ? { state: "online", online: true, hint: "" } : polls.shift() ?? { events: [] }));
+  assert.deepEqual(await dp.network.get(), { state: "online", online: true, hint: "" });
+  const seen = [];
+  let stop;
+  await new Promise((resolve) => {
+    stop = dp.network.onChange((change) => { seen.push(change.state); if (seen.length === 2) resolve(); });
+  });
+  stop();
+  assert.deepEqual(seen, ["connecting", "online"]);
+  assert.equal(calls[0].op, "network.get");
+  assert.equal(typeof DockPanda.online, "boolean");
+});

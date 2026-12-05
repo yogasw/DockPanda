@@ -120,6 +120,23 @@ export class DockPandaClient {
       playCue: (id) => call("audio.playCue", byId(id)),
     };
     this.events = { subscribe: (options) => this.#events(options) };
+    // Can the app's server be reached? `get()` answers { state: "online" | "connecting" | "offline", online, hint }:
+    // "connecting" means the device has a network but the server is not answering (VPN down, server restarting),
+    // "offline" means no network. `onChange(handler)` calls the handler on every change and returns a function that stops it.
+    this.network = {
+      get: () => call("network.get"),
+      onChange: (handler) => {
+        const controller = new AbortController();
+        (async () => {
+          try {
+            for await (const event of this.#events({ signal: controller.signal })) {
+              if (event.type === "network.changed") handler(event.payload);
+            }
+          } catch { /* the stream ended: nothing more to report */ }
+        })();
+        return () => controller.abort();
+      },
+    };
   }
 
   open(request) { return this.#call("windows.open", { body: request }); }
@@ -171,6 +188,9 @@ export class DockPandaClient {
 export class DockPanda {
   /** True in a page DockPanda opened, false everywhere else. */
   static get available() { return bridgeOf(globalThis) !== undefined; }
+
+  /** The device's own network state (the browser's `navigator.onLine`); use `network.get()` for the app's server. */
+  static get online() { return globalThis.navigator?.onLine !== false; }
 
   static async connect({ scope = globalThis } = {}) {
     return DockPandaClient.fromWindow(scope);

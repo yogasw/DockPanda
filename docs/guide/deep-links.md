@@ -28,11 +28,11 @@ window.location.href = link;
 
 ## Deep link or API?
 
-| | Deep link | [Local API](../reference/api) |
+| | Deep link | [SDK](../reference/sdk) |
 |---|---|---|
 | Needs the token | No | Yes |
 | Needs DockPanda running | No, the OS starts it | Yes |
-| Works from a remote web page | Yes | Only from a [connected origin](./connect-a-site) |
+| Works from a remote web page | Yes | Not available: the SDK works only in pages DockPanda opened |
 | Can return a panel ID, layout or events | No | Yes |
 | Can do more than open a URL | No | Yes |
 

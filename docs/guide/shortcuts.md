@@ -45,7 +45,7 @@ The menu opens over the app without leaving it:
 | Profiles | Lists profiles and creates a new one. |
 | Show address bar | Per app, remembered. Only shown inside an app. |
 | Create desktop shortcut | Only shown inside an app, on desktop. See [Desktop shortcuts](#desktop-shortcuts). |
-| Local API, Updates, Fullscreen | Settings. |
+| This site, Updates, Fullscreen | Settings. |
 | Use system title bar | Windows only, under **Window**. Off by default: DockPanda draws its own title bar in the header. On brings back the system one the next time DockPanda starts. |
 | About | Version, platform, updates, reinstall and links. See [Updates](./updates). |
 
@@ -109,4 +109,4 @@ The included [`add-server-dashboard`](https://github.com/yogasw/DockPanda/tree/d
 
 ## Manage shortcuts
 
-`GET /v1/shortcuts`, `POST /v1/shortcuts`, `PATCH /v1/shortcuts/{id}`, `DELETE /v1/shortcuts/{id}` and `POST /v1/shortcuts/{id}/open`. See [Local API → Shortcuts](../reference/api#shortcuts).
+`shortcuts.list`, `create`, `update`, `remove` and `open` in the [SDK](../reference/sdk).

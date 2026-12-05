@@ -44,5 +44,6 @@ npm install ./dockpanda-sdk-0.1.0.tgz
 | `window.get()`, `minimize()`, `maximize()`, `unmaximize()`, `restore()`, `hide()`, `show()`, `focus()`, `close()`, `quit()`, `setAlwaysOnTop(b)`, `setSize(w, h)`, `setPosition(x, y)`, `setFullscreen(b)` | desktop only |
 | `notifications.*`, `audio.*` | reserved; reject with `unsupported_capability` |
 | `events.subscribe({ signal?, lastEventId? })` | async iterable over `events.poll` |
+| `network.get()`, `network.onChange(handler)` | `{ state: "online" \| "connecting" \| "offline", online, hint }` for the app's server; `onChange` returns a stop function. `DockPanda.online` is the device's own state. |
 
 Removed with the local API: `grants.*`, the `token` and `baseUrl` options, `fetch`, and the `name` and `scopes` options of `connect()`.

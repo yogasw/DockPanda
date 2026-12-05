@@ -192,6 +192,14 @@ export async function previewInvoke(command, args = {}) {
       previewSave();
       return prompt;
     }
+    case "probe_server": {
+      // Test hooks: a URL with "down" is unreachable for its first 2 probes, "nonet" means no network at all.
+      const url = String(args.url);
+      previewProbes[url] = (previewProbes[url] ?? 0) + 1;
+      if (/nonet/.test(url)) return { state: "offline", hint: "You are offline. DockPanda reconnects when the network is back." };
+      if (/down/.test(url) && previewProbes[url] <= 2) return { state: "connecting", hint: "Check your VPN connection or the server." };
+      return { state: "online", hint: "" };
+    }
     case "site_policy": return data.origins.find((o) => o.origin === args.origin)?.policy ?? null;
     case "set_site_policy": { const entry = data.origins.find((o) => o.origin === args.origin); const policy = args.block ? "block" : "allow"; if (entry) entry.policy = policy; else data.origins.push({ origin: args.origin, policy }); previewSave(); return null; }
     case "check_update": return previewUpdateInfo();
@@ -236,6 +244,7 @@ export async function previewInvoke(command, args = {}) {
     default: return null; // hide/show/inset panel, navigation, set_chrome_layout
   }
 }
+const previewProbes = {};
 function previewSettings(data) { return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized), systemTitleBar: Boolean(data.systemTitleBar) }; }
 /** #ask shows a permission card for a site; #ask-long uses a long host name. */
 let previewAskDone = false;

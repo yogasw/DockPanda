@@ -1,6 +1,6 @@
 # Android and iOS <Badge type="tip" text="new" />
 
-DockPanda also runs on phones. A phone has one window, so the app uses **single-page mode**: the same shell (start page, shortcuts, profiles, Local API settings) opens a site by navigating the app's only webview to it, and the system **Back** gesture returns to the shell.
+DockPanda also runs on phones. A phone has one window, so the app uses **single-page mode**: the same shell (start page, shortcuts, profiles) opens a site by navigating the app's only webview to it, and the system **Back** gesture returns to the shell.
 
 ## What works
 
@@ -8,7 +8,7 @@ DockPanda also runs on phones. A phone has one window, so the app uses **single-
 |---|---|
 | Start page, address bar and shortcuts | Yes |
 | Profiles | Kept as data. The mobile webviews **share one cookie store** until per-profile storage is proven on each OS. |
-| [Local API](../reference/api) and [deep links](./deep-links) | Yes |
+| [deep links](./deep-links) | Yes. The in-page SDK is desktop only. |
 | Panels, panel layout, launcher fullscreen | No. These are desktop features and are reported as unavailable in [Capabilities](../reference/capabilities). |
 | [Extensions](./extensions) | No |
 

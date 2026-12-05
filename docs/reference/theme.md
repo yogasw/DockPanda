@@ -12,12 +12,12 @@ The theme is stored in DockPanda's settings, so it survives a restart. The shell
 
 Two complete examples, **ocean** (light, teal, gradients) and **midnight** (dark, violet), are in [`examples/theme-presets`](https://github.com/yogasw/DockPanda/tree/develop/examples/theme-presets); each file is the body of `theme.set()`.
 
-Any connected app can use it, with the same grant as the other API calls. See [Connect a site or app](../guide/connect-a-site).
+Any page DockPanda opened can use it once the site is allowed. See [Permissions for pages](../guide/connect-a-site).
 
 ```js
 import { DockPanda } from "@dockpanda/sdk";
 
-const client = await DockPanda.connect({ name: "Acme Dashboard" });
+const client = await DockPanda.connect();
 await client.theme.set({
   mode: "dark",
   tokens: { "--accent": "#ff6600", "--accent-contrast": "#101014", "--bg": "#14141a" },
@@ -36,19 +36,19 @@ Returns the stored theme, or the default when none is set:
 
 `css` is present only when a stylesheet is set.
 
-## `PUT /v1/theme`
+## `theme.set`
 
 Replaces the whole theme. Keys you leave out are cleared: a missing `mode` is `system`, missing `tokens` is `{}`, and a missing or blank `css` removes the stylesheet.
 
-```sh
-dp -X PUT http://127.0.0.1:19340/v1/theme -d '{
-  "mode": "dark",
-  "tokens": { "--accent": "#ff6600" },
-  "css": ".rail { border-radius: 12px; }"
-}'
+```js
+await dockpanda.theme.set({
+  mode: "dark",
+  tokens: { "--accent": "#ff6600" },
+  css: ".rail { border-radius: 12px; }",
+});
 ```
 
-The response is the stored theme. Errors: `400 invalid_request` (the stored theme is left unchanged), `401 unauthorized`.
+The response is the stored theme. Errors: `400 invalid_request` (the stored theme is left unchanged), `permission_denied`.
 
 ## `DELETE /v1/theme`
 

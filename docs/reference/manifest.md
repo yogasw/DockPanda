@@ -44,7 +44,7 @@ Only `name` and `url` are required. Defaults are listed below.
 | `shortcuts` | array of `{ key, action }`, up to 32 | `[]` | See [shortcut keys](#shortcut-keys). |
 | `window` | object | `{ "closeToTray": false }` | See [window](#window). |
 | `theme` | object | none | Same shape and limits as [`PUT /v1/theme`](./theme): `mode`, `tokens`, `css`. Applied only while this app is focused; the shell goes back to the global theme when you leave the app. |
-| `permissions` | array of strings, up to 32, unique, each `^[a-z][A-Za-z0-9._:-]{0,47}$` | `[]` | Grants the app asks for when it connects. A request only: the user still answers Allow or Deny. |
+| `permissions` | array of strings, up to 32, unique, each `^[a-z][A-Za-z0-9._:-]{0,47}$` | `[]` | Reserved. Pages are allowed per origin with one Allow / Don't allow card, so this list has no effect. |
 | `extensions` | object, up to 16 KB | none | Free-form settings for future features. Kept as it is. |
 
 The manifest without its icon is limited to 64 KB.
@@ -131,7 +131,7 @@ Icons, theme colors, URLs and the `theme` object follow the same limits and sani
 
 ## API
 
-Same bearer token or grant as the other shortcut writes. See [Local API](./api#app-manifests) for examples.
+Same permission as the other shortcut writes. See the [SDK](./sdk) for examples.
 
 | Call | Does |
 |---|---|

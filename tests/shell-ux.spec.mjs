@@ -1874,3 +1874,32 @@ test("one permission card per origin: Don't allow is remembered and shown by the
     assert.deepEqual(stored.find((o) => o.origin === "https://wick.example.com")?.policy, "block");
   } finally { await close(); }
 });
+
+test("an unreachable server shows Connecting with a plain hint, retries by itself and opens when it answers", async () => {
+  const { page, close } = await open();
+  try {
+    await page.fill("#home-address", "https://wiki-down.example.com");
+    await page.press("#home-address", "Enter");
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "Connecting…");
+    assert.match(await page.innerText("#error-message"), /Check your VPN connection or the server/);
+    assert.equal(await page.getAttribute("#error-state", "data-kind"), "connecting");
+    assert.ok(await page.isVisible("#error-retry"), "Retry now stays available");
+    // The mock answers on the third probe; the shell retries by itself (2 s, then 4 s) and recovers.
+    await page.waitForSelector("#stage[data-view=panel]", { timeout: 15000 });
+  } finally { await close(); }
+});
+
+test("no network says plainly that the app is offline and Retry probes again", async () => {
+  const { page, close } = await open();
+  try {
+    await page.fill("#home-address", "https://nonet.example.com");
+    await page.press("#home-address", "Enter");
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "You are offline");
+    assert.match(await page.innerText("#error-message"), /reconnects when the network is back/);
+    const before = await page.evaluate(() => window.__calls.filter((c) => c === "probe_server").length);
+    await page.click("#error-retry");
+    await page.waitForFunction((n) => window.__calls.filter((c) => c === "probe_server").length > n, before);
+  } finally { await close(); }
+});

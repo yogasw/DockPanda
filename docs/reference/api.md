@@ -63,9 +63,10 @@ The shapes of requests and results are the ones in `contracts/openapi.yaml` and 
 | `notifications.setPolicy` | `PUT /v1/panels/{id}/notification-policy` |
 | `audio.setMuted` | `PUT /v1/panels/{id}/audio` |
 | `audio.playCue` | `POST /v1/audio/cues/{id}/play` |
-| `events.poll` | `GET (event bus)` |
+| `events.poll` | `GET (answered by DockPanda itself)` |
+| `network.get` | `GET (answered by DockPanda itself)` |
 
-`events.poll` takes `{ lastEventId?, waitMs? }` (at most 30 seconds) and answers `{ events: [...] }`; the SDK's `events.subscribe()` loops over it.
+`events.poll` takes `{ lastEventId?, waitMs? }` (at most 30 seconds) and answers `{ events: [...] }`; the SDK's `events.subscribe()` loops over it. `network.get` answers `{ state, online, hint }` (see [Offline](../guide/offline)); a change is also delivered as a `network.changed` event.
 
 ## Permissions and errors
 

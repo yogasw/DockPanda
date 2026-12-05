@@ -63,7 +63,7 @@ npm --prefix sdk test
 | Path | Role |
 |---|---|
 | `crates/dockpanda-core` | URL validation, profile state, persistence. No GUI or HTTP dependencies. |
-| `crates/dockpanda-api` | The loopback HTTP adapter. |
+| `crates/dockpanda-api` | The in-process command layer behind `window.dockpanda`. |
 | `crates/dockpanda-host` | Webviews and OS integration. |
 | `shells/` | Launcher UI. |
 | `contracts/` | Versioned wire schemas (OpenAPI). |

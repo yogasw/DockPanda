@@ -1,6 +1,6 @@
 # Introduction
 
-DockPanda is a desktop browser launcher. You type a URL, press Enter, and the page opens in a local **profile** with its own cookies and logins. Around that core it adds a dock of saved **shortcuts**, embedded web **panels** inside one workspace window, and a **loopback HTTP API** so other apps can open pages for you.
+DockPanda is a desktop browser launcher. You type a URL, press Enter, and the page opens in a local **profile** with its own cookies and logins. Around that core it adds a dock of saved **shortcuts**, embedded web **panels** inside one workspace window, and an **in-app SDK** so the pages you open can open pages and manage panels for you.
 
 It is built with Rust and Tauri, runs on Windows, macOS and Linux (with a single-page mode for [Android and iOS](./mobile)), and needs no account or cloud service. Links like `dockpanda://open?url=…` open pages from anywhere ([Deep links](./deep-links)).
 
@@ -17,7 +17,7 @@ It is built with Rust and Tauri, runs on Windows, macOS and Linux (with a single
 
 ## Built for wick
 
-DockPanda is the desktop launcher for **wick**, a self-hosted AI agent workspace. Add your wick server as a shortcut, open it fullscreen in its own profile, and let wick open chats and links as DockPanda panels through the loopback API. See [Use with wick](./wick).
+DockPanda is the desktop launcher for **wick**, a self-hosted AI agent workspace. Add your wick server as a shortcut, open it fullscreen in its own profile, and let wick open chats and links as DockPanda panels through the SDK. See [Use with wick](./wick).
 
 ## How it fits together
 
@@ -37,4 +37,4 @@ DockPanda is young. Windows is the most tested platform; Linux and macOS package
 
 - [Install DockPanda](./install)
 - [Open your first page](./quick-start)
-- [Call the API from your own app](../reference/api)
+- [Call DockPanda from a page](../reference/sdk)
