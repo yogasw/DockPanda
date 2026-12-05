@@ -2,7 +2,7 @@
 
 A snapshot of where DockPanda stands, derived from the implementation plan. Status is one of **Done**, **In progress**, **Open** or **Blocked**. Milestones follow the plan: M0 engine risk, M1 core and build, M2 contract and SDK, M3 shell and customization, M4 extra capabilities, M5 packaging and acceptance.
 
-Last reviewed: 4 December 2026.
+Last reviewed: 5 December 2026.
 
 <div class="task-legend">
 <span class="st st-done">Done</span>
@@ -31,7 +31,7 @@ Last reviewed: 4 December 2026.
 | Profile and shortcut persistence with stable IDs | <span class="st st-done">Done</span> | M1 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47363459116) |
 | Docs-only PRs skip compilation | <span class="st st-done">Done</span> | M1 | `pr-check` workflow |
 | Single `VERSION` source injected into all build outputs | <span class="st st-done">Done</span> | M1 | `scripts/stage-version.py`, CI `--version` checks |
-| Cold vs warm Actions cache measurements | <span class="st st-open">Open</span> | M1 | Baseline runs not recorded yet |
+| Cold vs warm Actions cache measurements | <span class="st st-progress">In progress</span> | M1 | [CI cache measurements](./ci-cache): manual `measure-cache` workflow added; no baseline recorded until it has run on GitHub |
 
 ## M2: Contract and SDK
 
@@ -72,13 +72,14 @@ Last reviewed: 4 December 2026.
 |---|---|---|---|
 | Windows 0.1.0 x64 installers (MSI, EXE), install/launch/uninstall smoke | <span class="st st-done">Done</span> | M5 | [Windows artifacts](https://github.com/yogasw/DockPanda/actions/runs/47363459116/artifacts/15854069364) |
 | Android APK built in CI and attached to releases (single-page mode) | <span class="st st-done">Done</span> | M5 | `DockPanda_0.3.0_android-arm64.apk` in [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); device test tracked below |
+| Android APK install and launch on an emulator | <span class="st st-done">Done</span> | M5 | [Emulator job](https://github.com/yogasw/DockPanda/actions/runs/47446631068): MainActivity displayed in 2.9 s, local API healthy ([details](./ci-measurements#android-emulator)) |
 | iOS library compiled for device and simulator | <span class="st st-progress">In progress</span> | M5 | Compile check only; no installable build |
 | Per-profile cookie storage on mobile | <span class="st st-open">Open</span> | M5 | Mobile webviews share one store today |
 | Linux DEB and AppImage, macOS DMG, startup smoke | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47363459116) |
 | Batch release to `master`, generated changelog, GitHub Releases | <span class="st st-done">Done</span> | M5 | Bot-driven end to end for [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0): release PR, promote PR, candidate build, publish |
 | Documentation site on GitHub Pages | <span class="st st-done">Done</span> | M5 | [yogasw.github.io/DockPanda](https://yogasw.github.io/DockPanda/), deployed from `main` |
 | Gemini-written release notes | <span class="st st-done">Done</span> | M5 | [v0.3.0 notes](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); defaults to the latest Flash alias, English only |
-| Startup time and memory measurements on a reference machine | <span class="st st-open">Open</span> | M5 | Target: warm median startup 2 s or less |
+| Startup time and memory measurements on a reference machine | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47446631068): warm start 24 ms (Windows), 51 ms (Linux), 362 ms (macOS); RAM in [CI measurements](./ci-measurements#latest-results) |
 
 ## How status is decided
 

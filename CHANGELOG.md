@@ -2,11 +2,14 @@
 
 ## Unreleased
 
-- The tasks page now links the evidence because features including pairing, deep links, batch releases, Pages, Gemini notes, and the release APK have been shipped. ([#32](https://github.com/yogasw/DockPanda/pull/32))
-- This update introduces an app-first shell featuring a dedicated app rail, per-app profiles and menus, hidden address bars, desktop shortcuts, enhanced update options, and improved touch and mobile navigation. ([#29](https://github.com/yogasw/DockPanda/pull/29))
-- The repository standardized its text to English, updated release-note summaries and changelog entries accordingly, and configured the changelog bot to automatically merge its own pull requests. ([#28](https://github.com/yogasw/DockPanda/pull/28))
-- To fix HTTP 429 errors from Maven Central, CI runners now use a Gradle init script to prioritize Google's Maven Central mirror for all builds. ([#26](https://github.com/yogasw/DockPanda/pull/26))
-- Documentation updates include a live landing page mock, a new agent skill, and instructions for installing the SDK directly from the GitHub Release tarball without using npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- The update adds new fullscreen, badge, notification, and capability events, shared contract fixtures for the API and SDK, and browser UX tests for the shell in CI. ([#39](https://github.com/yogasw/DockPanda/pull/39))
+- CI: startup/memory measurements, cold vs warm cache workflow, Android emulator test ([#34](https://github.com/yogasw/DockPanda/pull/34))
+- DockPanda added a new connection flow using Allow and Deny prompts, updated the dashboard and SDK to handle these grants, and translated the launcher plan into English. ([#35](https://github.com/yogasw/DockPanda/pull/35))
+- docs: mark released tasks done ([#32](https://github.com/yogasw/DockPanda/pull/32))
+- The update introduces a new app-first shell featuring an app rail, per-app profiles, a menu, hidden address bars, desktop shortcuts, and update management in the About section. ([#29](https://github.com/yogasw/DockPanda/pull/29))
+- The repository now exclusively uses English for its text, and the changelog bot automatically merges its own changelog updates. ([#28](https://github.com/yogasw/DockPanda/pull/28))
+- To prevent HTTP 429 errors on runners, a Gradle init script was added for continuous integration to prioritize Google's Maven Central mirror for all builds. ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The documentation updates include a live landing app mock, a new agent skill with an llms.txt file, and support for installing the SDK directly from the GitHub Release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
 
 ## v0.3.0 (2026-12-04)
 

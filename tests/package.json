@@ -1,0 +1,12 @@
+{
+  "name": "dockpanda-shell-tests",
+  "private": true,
+  "type": "module",
+  "description": "Browser tests for the built-in shell. Not published.",
+  "scripts": {
+    "test": "node --test shell-ux.spec.mjs notification-shim.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0"
+  }
+}

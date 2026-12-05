@@ -1,0 +1,357 @@
+// Automated UI/UX acceptance for the built-in shell (launcher-plan.md section 15).
+// It serves shells/default in a plain browser, where preview.js stands in for the
+// desktop host, and drives it with Playwright.
+//
+//   node --test tests/shell-ux.spec.mjs
+//
+// Environment:
+//   PLAYWRIGHT_MODULE        path to the playwright package entry (default: `playwright`)
+//   PLAYWRIGHT_CHROMIUM_PATH Chromium executable to use instead of the downloaded one
+//   SHELL_UX_SCREENSHOTS     directory for screenshots (default: tests/.out/shell-ux)
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../shells/default");
+const shots = path.resolve(process.env.SHELL_UX_SCREENSHOTS ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".out/shell-ux"));
+mkdirSync(shots, { recursive: true });
+
+const VIEWPORTS = {
+  small: { width: 800, height: 600 },
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+};
+const SCHEMES = ["light", "dark"];
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+let server, base, chromium, browser;
+
+before(async () => {
+  server = http.createServer((request, response) => {
+    const name = new URL(request.url, "http://x").pathname.replace(/^\/$/, "/index.html");
+    let content;
+    const file = path.join(root, path.normalize(name));
+    try {
+      if (!file.startsWith(root + path.sep)) throw new Error("outside the shell folder");
+      content = readFileSync(file);
+    } catch {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream" });
+    response.end(content);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${server.address().port}/index.html`;
+  ({ chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : "playwright"));
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined });
+});
+after(async () => {
+  await browser?.close();
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve()));
+});
+
+/** A page with a fresh profile, so seeded data never leaks between cases. */
+async function open({ viewport = "desktop", scheme = "light", reducedMotion = "no-preference", hash = "" } = {}) {
+  const mobile = viewport === "mobile";
+  const context = await browser.newContext({
+    viewport: VIEWPORTS[viewport],
+    colorScheme: scheme,
+    reducedMotion,
+    isMobile: mobile,
+    hasTouch: mobile,
+  });
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await page.goto(base + hash);
+  await page.waitForSelector("#shortcuts, #shortcuts-empty", { state: "attached" });
+  await page.waitForFunction(() => window.__calls?.includes("list_shortcuts"));
+  await page.waitForTimeout(150);
+  return { page, context, problems, close: () => context.close() };
+}
+const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+
+/** Describes the focused element, and whether the keyboard focus is visible on it. */
+const focusState = (page) => page.evaluate(() => {
+  const node = document.activeElement;
+  if (!node || node === document.body) return null;
+  const rect = node.getBoundingClientRect();
+  const style = getComputedStyle(node);
+  const ring = (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || (style.boxShadow && style.boxShadow !== "none");
+  const label = node.getAttribute("aria-label") || node.textContent.trim().slice(0, 40) || node.id;
+  return {
+    id: node.id, label, tag: node.tagName.toLowerCase(), type: node.type,
+    visible: rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight,
+    ring: Boolean(ring),
+  };
+});
+
+for (const scheme of SCHEMES) {
+  test(`start page: focus on load and a visible Tab order (${scheme})`, async () => {
+    const { page, problems, close } = await open({ scheme });
+    try {
+      const first = await focusState(page);
+      assert.equal(first?.id, "home-address", "the address field has focus on load");
+      const order = [];
+      // Tab through the whole cycle: out of the page at the end, back in at the top, until the field again.
+      for (let step = 0; step < 40; step += 1) {
+        await page.keyboard.press("Tab");
+        const state = await focusState(page);
+        if (state?.id === "home-address") break;
+        if (!state) continue;
+        assert.ok(state.visible, `${state.label} is inside the viewport when focused`);
+        assert.ok(state.ring, `${state.label} shows a visible focus indicator`);
+        order.push(state.label);
+      }
+      assert.ok(order.length >= 6, `the page has a real Tab cycle: ${order.join(" > ")}`);
+      assert.ok(order.includes("Menu") && order.includes("Home"), `toolbar and rail are in the cycle: ${order.join(" > ")}`);
+      const at = (label) => order.indexOf(label);
+      assert.ok(at("Open") !== -1 && at("Add server") !== -1, `Open and Add server are reachable: ${order.join(" > ")}`);
+      assert.ok(at("Open") < order.indexOf("Add server", at("Open")), "Open comes before the Add server action");
+      await page.keyboard.press("Shift+Tab");
+      assert.ok(await focusState(page), "Shift+Tab moves backwards");
+      await shot(page, `start-${scheme}-desktop`);
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  });
+}
+
+test("Enter opens the typed address and a focused app", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.fill("#home-address", "https://docs.example.com");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=panel]");
+    assert.ok(await page.evaluate(() => window.__calls.includes("open_web_window")), "the address was opened");
+    await page.click("#rail-home");
+    await page.waitForSelector("#stage[data-view=start]");
+    await page.focus(".card-open");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=panel]");
+    assert.ok(await page.evaluate(() => window.__calls.includes("open_shortcut")), "the saved app was opened");
+    assert.equal((await page.textContent("#identity-name")).length > 0, true);
+    await shot(page, "app-open-light-desktop");
+  } finally { await close(); }
+});
+
+for (const viewport of Object.keys(VIEWPORTS)) {
+  test(`icon buttons have accessible names (${viewport})`, async () => {
+    const { page, close } = await open({ viewport, hash: "#seed" });
+    try {
+      const unnamed = () => page.evaluate(() => [...document.querySelectorAll("button, [role=button], input, select, a[href]")]
+        .filter((node) => node.offsetParent !== null || node.closest("dialog[open]") || node.closest(".popover:not([hidden])"))
+        .filter((node) => !node.closest("[hidden]") && getComputedStyle(node).visibility !== "hidden")
+        .filter((node) => {
+          const labelled = node.getAttribute("aria-label")?.trim() || node.getAttribute("aria-labelledby")
+            || (node.labels && [...node.labels].some((label) => label.textContent.trim()))
+            || (node.tagName !== "INPUT" && node.tagName !== "SELECT" && node.textContent.trim())
+            || node.getAttribute("title")?.trim()
+            || (node.type === "submit" && node.value) || node.getAttribute("placeholder")?.trim();
+          return !labelled;
+        }).map((node) => node.outerHTML.slice(0, 100)));
+      assert.deepEqual(await unnamed(), [], "start page");
+      await page.click("#menu-button");
+      assert.deepEqual(await unnamed(), [], "menu");
+      await page.keyboard.press("Escape");
+      await page.click("#rail-add");
+      assert.deepEqual(await unnamed(), [], "Add server dialog");
+      await page.click("#server-cancel");
+      await page.click("#menu-button");
+      await page.click("#api-settings");
+      assert.deepEqual(await unnamed(), [], "Local API dialog");
+    } finally { await close(); }
+  });
+}
+
+for (const viewport of Object.keys(VIEWPORTS)) {
+  test(`dense dock: 20 apps with long names are reachable by keyboard (${viewport})`, async () => {
+    const { page, close } = await open({ viewport, hash: "#seed" });
+    try {
+      const names = await page.$$eval("#rail-apps .rail-btn", (nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+      assert.equal(names.length, 20);
+      assert.ok(names.some((name) => name.length > 40), "a long app name is present");
+      await page.focus("#rail-home");
+      const reached = new Set();
+      for (let step = 0; step < 45 && reached.size < 20; step += 1) {
+        await page.keyboard.press("Tab");
+        const info = await page.evaluate(() => {
+          const node = document.activeElement;
+          if (!node?.closest("#rail-apps")) return null;
+          const rect = node.getBoundingClientRect();
+          return { label: node.getAttribute("aria-label"), inside: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight };
+        });
+        if (info) {
+          assert.ok(info.inside, `${info.label} is scrolled into view when focused`);
+          reached.add(info.label);
+        }
+      }
+      assert.equal(reached.size, 20, "every app in the dock gets keyboard focus");
+      await shot(page, `dock-dense-light-${viewport}`);
+    } finally { await close(); }
+  });
+}
+
+test("a failed load keeps the address and offers Retry", async () => {
+  const { page, close } = await open();
+  try {
+    await page.fill("#home-address", "https://fail.example.com/app");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=error]");
+    assert.equal(await page.textContent("#error-url"), "https://fail.example.com/app", "the failing address is shown");
+    assert.equal(await page.inputValue("#address"), "https://fail.example.com/app", "the address field keeps the address");
+    assert.ok((await page.textContent("#error-message")).trim().length > 0, "a short reason is shown");
+    const retry = page.locator("#error-retry");
+    assert.equal(await retry.isVisible(), true);
+    assert.equal((await retry.textContent()).trim(), "Retry");
+    await shot(page, "error-light-desktop");
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.__calls.filter((call) => call === "open_web_window").length >= 2);
+    assert.equal(await page.getAttribute("#stage", "data-view"), "error", "still failing, still recoverable");
+    assert.equal(await page.inputValue("#address"), "https://fail.example.com/app");
+    // A narrow window keeps the address field and the menu reachable.
+    await page.setViewportSize(VIEWPORTS.small);
+    assert.equal(await page.locator("#address").isVisible(), true);
+    assert.equal(await page.locator("#menu-button").isVisible(), true);
+  } finally { await close(); }
+});
+
+test("reduced motion removes animation and transitions", async () => {
+  const measure = async (reducedMotion) => {
+    const { page, close } = await open({ reducedMotion, hash: "#seed" });
+    try {
+      await page.evaluate(() => document.body.classList.add("is-loading"));
+      await page.click("#menu-button");
+      return await page.evaluate(() => ({
+        progress: getComputedStyle(document.querySelector("#progress"), "::before").animationName,
+        popover: getComputedStyle(document.querySelector("#menu")).animationName,
+        rail: getComputedStyle(document.querySelector(".rail-btn")).transitionDuration,
+      }));
+    } finally { await close(); }
+  };
+  const motion = await measure("no-preference");
+  const reduced = await measure("reduce");
+  assert.notEqual(motion.progress, "none", "the loading bar animates by default");
+  assert.notEqual(motion.popover, "none", "popovers animate by default");
+  assert.equal(reduced.progress, "none");
+  assert.equal(reduced.popover, "none");
+  assert.match(reduced.rail, /^0s(, 0s)*$/);
+});
+
+for (const viewport of Object.keys(VIEWPORTS)) {
+  test(`no horizontal overflow (${viewport})`, async () => {
+    const { page, close } = await open({ viewport, hash: "#seed" });
+    const overflow = () => page.evaluate(() => ({
+      document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      body: document.body.scrollWidth - document.body.clientWidth,
+    }));
+    try {
+      const check = async (label) => {
+        const found = await overflow();
+        assert.ok(found.document <= 0 && found.body <= 0, `${label} overflows horizontally: ${JSON.stringify(found)}`);
+      };
+      await check("start page");
+      await shot(page, `start-seeded-light-${viewport}`);
+      await page.click("#menu-button");
+      await page.waitForTimeout(400); // measure after the popover animation
+      await check("menu");
+      const box = await page.locator("#menu").boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= VIEWPORTS[viewport].width, "the menu stays inside the window");
+      await page.keyboard.press("Escape");
+      await page.click("#rail-add");
+      await page.waitForTimeout(400);
+      await check("Add server dialog");
+      await shot(page, `dialog-light-${viewport}`);
+      await page.click("#server-cancel");
+      await page.waitForSelector("#server-dialog", { state: "hidden" });
+      await page.fill("#home-address", "https://fail.example.com");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#stage[data-view=error]");
+      await check("error state");
+    } finally { await close(); }
+  });
+}
+
+/** Contrast of every visible text node against its effective background. */
+function measureContrast() {
+  const parse = (value) => {
+    const rgb = value.match(/^rgba?\(([^)]+)\)$/);
+    if (rgb) {
+      const parts = rgb[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+      return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+    }
+    const srgb = value.match(/^color\(srgb ([^)]+)\)$/);
+    if (srgb) {
+      const parts = srgb[1].split(/[ /]+/).filter(Boolean).map(Number);
+      return { r: parts[0] * 255, g: parts[1] * 255, b: parts[2] * 255, a: parts[3] ?? 1 };
+    }
+    throw new Error(`unsupported colour ${value}`);
+  };
+  const over = (top, bottom) => {
+    const a = top.a + bottom.a * (1 - top.a);
+    const mix = (x, y) => (x * top.a + y * bottom.a * (1 - top.a)) / (a || 1);
+    return { r: mix(top.r, bottom.r), g: mix(top.g, bottom.g), b: mix(top.b, bottom.b), a };
+  };
+  const luminance = ({ r, g, b }) => {
+    const channel = (value) => { const s = value / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const background = (node) => {
+    const layers = [];
+    for (let current = node; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (style.backgroundImage !== "none") return null;
+      layers.push(parse(style.backgroundColor));
+      if (layers.at(-1).a === 1) break;
+    }
+    return layers.reduceRight((below, layer) => over(layer, below), { r: 255, g: 255, b: 255, a: 1 });
+  };
+  const failures = [];
+  let checked = 0;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (!text.textContent.trim()) continue;
+    const node = text.parentElement;
+    if (!node || node.closest("[hidden], [aria-hidden=true], .sr-only, script, style, svg, dialog:not([open])") || node.closest("[disabled]")) continue;
+    const style = getComputedStyle(node);
+    if (style.visibility === "hidden" || style.display === "none" || node.offsetParent === null && style.position !== "fixed") continue;
+    const bg = background(node);
+    if (!bg) continue;
+    let opacity = 1;
+    for (let current = node; current; current = current.parentElement) opacity *= Number(getComputedStyle(current).opacity);
+    const fg = over({ ...parse(style.color), a: parse(style.color).a * opacity }, bg);
+    const [light, dark] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (light + 0.05) / (dark + 0.05);
+    checked += 1;
+    if (ratio < 4.5) failures.push(`${ratio.toFixed(2)} "${text.textContent.trim().slice(0, 30)}" <${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ""}.${[...node.classList].join(".")}>`);
+  }
+  return { checked, failures };
+}
+
+for (const scheme of SCHEMES) {
+  test(`body text contrast is at least 4.5:1 (${scheme})`, async () => {
+    const { page, close } = await open({ scheme, hash: "#seed" });
+    try {
+      const start = await page.evaluate(measureContrast);
+      assert.ok(start.checked > 15, `measured ${start.checked} text nodes on the start page`);
+      assert.deepEqual(start.failures, [], "start page");
+      await page.click("#menu-button");
+      await page.waitForTimeout(400); // let the popover animation finish: text is measured at full opacity
+      const menu = await page.evaluate(measureContrast);
+      assert.deepEqual(menu.failures, [], "menu");
+      await page.keyboard.press("Escape");
+      await page.fill("#home-address", "https://fail.example.com");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#stage[data-view=error]");
+      assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "error state");
+      await page.click("#rail-add");
+      await page.waitForTimeout(400);
+      assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "Add server dialog");
+      await shot(page, `dialog-${scheme}-desktop`);
+    } finally { await close(); }
+  });
+}
