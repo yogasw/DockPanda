@@ -21,6 +21,7 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+      <symbol id="i-exit" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M16 8l4 4-4 4M20 12H9"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -53,7 +54,7 @@
         <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
         <span class="identity-name" id="identity-name">Home</span>
       </div>
-      <button class="chip-btn" id="profile-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-pop" title="Profile">
+      <button class="chip-btn" id="profile-chip" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="profile-pop" title="Profile">
         <span class="avatar" id="profile-avatar" aria-hidden="true">d</span>
         <span class="chip-label" id="profile-label">default</span>
         <svg class="icon caret" aria-hidden="true"><use href="#i-chevron"/></svg>
@@ -77,6 +78,7 @@
       <button class="menu-item" role="menuitem" type="button" id="menu-home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-profile-switch" aria-haspopup="menu"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span id="menu-profile-label">Profile</span><span class="menu-state" id="menu-profile-name"></span></button>
       <div id="menu-app-group" hidden>
         <hr class="menu-sep">
         <p class="menu-label" id="menu-app-label">This app</p>
@@ -93,7 +95,8 @@
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
-      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state"></span></button>
+      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state">Off</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="menu-about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
     </div>

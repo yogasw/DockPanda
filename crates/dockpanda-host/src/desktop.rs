@@ -62,6 +62,7 @@ pub fn run() {
             navigate_forward,
             reload_active,
             shell_fullscreen,
+            shell_exit,
             hide_active_panel,
             show_active_panel,
             list_profiles,
@@ -1400,6 +1401,14 @@ fn set_settings(
     }
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(state.settings)
+}
+
+/// Quits DockPanda (the tray's Quit does the same).
+#[tauri::command]
+fn shell_exit(window: tauri::Webview) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    window.app_handle().exit(0);
+    Ok(())
 }
 
 #[tauri::command]
