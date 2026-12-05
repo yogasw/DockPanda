@@ -253,6 +253,39 @@ impl EventBus {
         self.emit("", Uuid::nil(), "connect.requested", payload);
     }
 
+    /// Events after `last_id` (all retained ones newer than it), or, when
+    /// there are none, the next live event within `wait`. Returns at most `max`.
+    /// Backs the bridge's `events.poll`, which replaces the event stream.
+    pub async fn poll(
+        &self,
+        last_id: Option<Uuid>,
+        wait: std::time::Duration,
+        max: usize,
+    ) -> Vec<serde_json::Value> {
+        let mut receiver = self.live.subscribe();
+        let mut found: Vec<PanelEvent> = Vec::new();
+        if let (Some(last_id), Ok(recent)) = (last_id, self.recent.lock()) {
+            if let Some(index) = recent.iter().position(|event| event.id == last_id) {
+                found.extend(recent.iter().skip(index + 1).cloned());
+            }
+        }
+        if found.is_empty() {
+            if let Ok(Ok(event)) = tokio::time::timeout(wait, receiver.recv()).await {
+                found.push(event);
+            }
+        }
+        while let Ok(event) = receiver.try_recv() {
+            if !found.iter().any(|seen| seen.id == event.id) {
+                found.push(event);
+            }
+        }
+        found.truncate(max);
+        found
+            .iter()
+            .filter_map(|event| serde_json::to_value(event).ok())
+            .collect()
+    }
+
     /// `still_valid` is asked before every event; the stream ends when it
     /// returns false (its token was replaced or its grant revoked).
     pub fn subscribe<F: Fn() -> bool + Send + 'static>(

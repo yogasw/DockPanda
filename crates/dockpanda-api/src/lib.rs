@@ -1,5 +1,6 @@
 //! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
 
+mod bridge;
 mod connect;
 mod events;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
@@ -10,6 +11,7 @@ mod panels;
 mod theme;
 pub mod update;
 mod window;
+pub use bridge::{operation_names, BridgeError, ScopePrompt};
 pub use connect::{ConnectPrompt, GrantView};
 pub use dockpanda_core::apps::{AppKind, AppsError, InstalledApp};
 pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow, Theme, ThemeMode};
@@ -202,6 +204,9 @@ pub struct ApiServer {
     token: Arc<RwLock<String>>,
     events: Arc<events::EventBus>,
     connect: Arc<connect::Connect>,
+    asks: Arc<bridge::Asks>,
+    /// The router the in-process bridge runs operations through (no socket).
+    inproc: Arc<OnceLock<Router>>,
     /// The state store the router serves from, shared so the host can answer
     /// pairing requests and manage grants through the same lock.
     store: Arc<OnceLock<Arc<Mutex<Store>>>>,
@@ -219,6 +224,8 @@ impl ApiServer {
             token: Arc::new(RwLock::new(token)),
             events: Arc::new(events::EventBus::new()),
             connect: Arc::new(connect::Connect::default()),
+            asks: Arc::new(bridge::Asks::default()),
+            inproc: Arc::new(OnceLock::new()),
             store: Arc::new(OnceLock::new()),
         }
     }
@@ -313,7 +320,7 @@ impl ApiServer {
             events: self.events.clone(),
             connect: self.connect.clone(),
         };
-        Router::new()
+        let router = Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
             .route("/v1/capabilities", get(get_capabilities))
             .route("/v1/windows", post(open_window))
@@ -406,7 +413,9 @@ impl ApiServer {
                 get(connect::list_grants).delete(connect::revoke_grant),
             )
             .layer(middleware::from_fn_with_state(state.clone(), cors))
-            .with_state(state)
+            .with_state(state);
+        let _ = self.inproc.set(router.clone());
+        router
     }
 }
 
