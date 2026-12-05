@@ -1,5 +1,6 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+pub mod chrome;
 mod connect;
 mod deeplink;
 pub mod manifest;
@@ -157,6 +158,9 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// The main window stays hidden (in the tray) when the app starts.
     pub start_minimized: bool,
+    /// Windows only: keep the native title bar instead of DockPanda's own, which is drawn inside
+    /// the shell header. The host reads it when the window is created, so it applies after a restart.
+    pub system_title_bar: bool,
 }
 
 impl Default for PersistedState {
@@ -789,7 +793,13 @@ mod tests {
         let old: PersistedState = serde_json::from_value(json).unwrap();
         assert_eq!(old.settings, Settings::default());
         let partial: Settings = serde_json::from_str(r#"{"closeToTray":true}"#).unwrap();
-        assert!(partial.close_to_tray && !partial.start_minimized);
+        assert!(partial.close_to_tray && !partial.start_minimized && !partial.system_title_bar);
+        let titled: Settings = serde_json::from_str(r#"{"systemTitleBar":true}"#).unwrap();
+        assert!(titled.system_title_bar && !titled.close_to_tray);
+        assert_eq!(
+            serde_json::to_value(titled).unwrap()["systemTitleBar"],
+            true
+        );
     }
 
     #[test]

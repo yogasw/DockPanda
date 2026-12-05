@@ -5,8 +5,10 @@
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
 
-import { actionFor, chromeSizes } from "./manifest.js";
+import { actionFor } from "./manifest.js";
+import { chromeState, f11Action, HINT_TEXT } from "./chrome-state.js";
 import { createManifestEditor } from "./schema-editor.js";
+import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
@@ -242,12 +244,13 @@ async function setFullscreen(enabled) {
   const item = $("#fullscreen");
   item.setAttribute("aria-checked", String(state.fullscreen));
   $("#fullscreen-state").textContent = state.fullscreen ? "On" : "Off";
+  applyAppChrome(); // fullscreen hides the window controls
 }
 $("#menu-exit").addEventListener("click", () => { closePopovers(false); void invoke("shell_exit").catch(() => {}); });
 $("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
 
 /* Settings: window behavior that needs the desktop host and its tray icon. */
-const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"] };
+const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"], systemTitleBar: ["#setting-titlebar", "#setting-titlebar-state"] };
 function showSettings(settings) {
   for (const [key, [button, label]] of Object.entries(settingRows)) {
     $(button).setAttribute("aria-checked", String(Boolean(settings[key])));
@@ -257,13 +260,16 @@ function showSettings(settings) {
 async function loadSettings() {
   $("#menu-settings-group").hidden = state.mobile;
   if (state.mobile) return;
-  try { showSettings(await invoke("get_settings")); } catch { $("#menu-settings-group").hidden = true; }
+  // The group also holds Fullscreen, so only the tray rows go when the host has no settings.
+  try { showSettings(await invoke("get_settings")); } catch { for (const [button] of Object.values(settingRows)) $(button).hidden = true; }
 }
 async function toggleSetting(key) {
   const [button] = settingRows[key];
   const next = $(button).getAttribute("aria-checked") !== "true";
   try {
-    showSettings(await invoke("set_settings", { closeToTray: key === "closeToTray" ? next : undefined, startMinimized: key === "startMinimized" ? next : undefined }));
+    showSettings(await invoke("set_settings", { [key]: next }));
+    // The window is created once, with or without its frame.
+    if (key === "systemTitleBar") toast("Restart DockPanda to apply the title bar change.", "ok");
   } catch (error) { toast(messageOf(error)); }
 }
 for (const key of Object.keys(settingRows)) $(settingRows[key][0]).addEventListener("click", () => { void toggleSetting(key); });
@@ -335,26 +341,63 @@ function placePopover(pop, anchor, align) {
   pop.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
   pop.style.top = `${rect.bottom + 6}px`;
 }
+/** Share of the page area a popover may take before the page is hidden instead of shrunk. */
+const POPOVER_MAX_SHARE = 0.6;
+const POPOVER_GAP = 8;
+let panelQueue = Promise.resolve();
+/** Host panel commands run in order, so a quick open/close never lands reversed. */
+const panelCommand = (command, args) => { panelQueue = panelQueue.then(() => safe(command, args)); return panelQueue; };
+/**
+ * Room a popover takes from the page area, as a left or right inset in pixels, or null when the
+ * popover is too wide for the window and the page has to hide instead.
+ */
+function popoverInset(pop) {
+  const area = (document.querySelector(".main") ?? document.body).getBoundingClientRect();
+  const box = pop.getBoundingClientRect();
+  const fromRight = box.left + box.width / 2 >= area.left + area.width / 2;
+  const size = Math.max(0, Math.ceil(fromRight ? area.right - box.left + POPOVER_GAP : box.right - area.left + POPOVER_GAP));
+  if (size > area.width * POPOVER_MAX_SHARE) return null;
+  return fromRight ? { left: 0, right: size } : { left: size, right: 0 };
+}
+/**
+ * Native panels sit above this page and would cover a popover. The app page stays visible: the
+ * panel shrinks to leave room for the popover, and only hides when the window is too narrow.
+ */
+function fitPanelToPopover() {
+  if (!openPop || state.view !== "panel") return;
+  const inset = popoverInset(openPop.el);
+  if (inset) {
+    if (openPop.mode === "hidden") { void panelCommand("inset_active_panel", inset); void panelCommand("show_active_panel"); }
+    else void panelCommand("inset_active_panel", inset);
+    openPop.mode = "inset";
+  } else if (openPop.mode !== "hidden") {
+    openPop.mode = "hidden";
+    void panelCommand("hide_active_panel");
+  }
+}
 function openPopover(pop, anchor, align) {
-  closePopovers(true);
+  // Switching popovers keeps the page as it is (shrunk or hidden), so it does not flash in between.
+  const carried = openPop ? openPop.mode : null;
+  closePopovers(true, false, true);
   pop.hidden = false;
   placePopover(pop, anchor, align);
   anchor.setAttribute("aria-expanded", "true");
-  openPop = { el: pop, anchor, align };
-  // Native panels sit above this page, so hide the active one while a popover is open.
-  void safe("hide_active_panel");
+  openPop = { el: pop, anchor, align, mode: carried };
+  fitPanelToPopover();
+  if (pop === menu) { resetZoomRow.hidden = true; void refreshZoomRow(); } // never show a row left over from the last time
   const items = popItems(pop);
   const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
 }
-/** keepHidden: a dialog or another view opens next, so the panel stays hidden. */
-function closePopovers(keepHidden = false, restoreFocus = false) {
+/** keepHidden: a dialog or another view opens next, so a hidden panel stays hidden. */
+function closePopovers(keepHidden = false, restoreFocus = false, keepInset = false) {
   if (!openPop) return;
-  const { el: pop, anchor } = openPop;
+  const { el: pop, anchor, mode } = openPop;
   openPop = null;
   pop.hidden = true;
   anchor.setAttribute("aria-expanded", "false");
-  if (!keepHidden) restorePanel();
+  if (mode === "inset" && !keepInset) void panelCommand("inset_active_panel", { left: 0, right: 0 });
+  if (!keepHidden && mode !== "inset") restorePanel();
   if (restoreFocus) anchor.focus();
 }
 const closeMenu = () => closePopovers(true);
@@ -367,7 +410,6 @@ profileChip.addEventListener("click", () => {
 });
 // The profile is picked from the menu, next to the three dots, not from a header chip.
 $("#menu-profile-switch").addEventListener("click", () => {
-  closePopovers(false, true);
   renderProfileList();
   openPopover(profilePop, menuButton, "end");
 });
@@ -386,12 +428,26 @@ for (const pop of [menu, profilePop]) {
 document.addEventListener("pointerdown", (event) => {
   if (openPop && !openPop.el.contains(event.target) && !openPop.anchor.contains(event.target)) closePopovers(false);
 });
-window.addEventListener("resize", () => { if (openPop) placePopover(openPop.el, openPop.anchor, openPop.align); });
+window.addEventListener("resize", () => { if (openPop) { placePopover(openPop.el, openPop.anchor, openPop.align); fitPanelToPopover(); } });
+// A click inside the app page never reaches this document, but it takes the focus: close the popover.
+window.addEventListener("blur", () => { if (openPop) closePopovers(false); });
 
 /* menu actions */
+/* Page zoom works like a browser's (manifest window.pinchZoom); the menu shows the way back to 100 %. */
+const resetZoomRow = $("#menu-reset-zoom");
+async function refreshZoomRow() {
+  const factor = state.app && !state.mobile ? await safe("active_panel_zoom") : null;
+  const zoomed = typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor - 1) > 0.005;
+  const changed = resetZoomRow.hidden === zoomed;
+  resetZoomRow.hidden = !zoomed;
+  if (zoomed) resetZoomRow.title = `The page is zoomed to ${Math.round(factor * 100)}%`;
+  // The row shows up after the menu was placed, so place it again with its real height.
+  if (changed && openPop && openPop.el === menu) { placePopover(menu, openPop.anchor, openPop.align); fitPanelToPopover(); }
+}
+resetZoomRow.addEventListener("click", () => { closePopovers(false); void panelCommand("reset_active_zoom"); });
 $("#menu-home").addEventListener("click", goHome);
 $("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
-$("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton, null); });
+$("#profile-manage").addEventListener("click", () => { closePopovers(true); openProfileDialog(menuButton, null); });
 $("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
 $("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
 $("#menu-manifest").addEventListener("click", () => { closeMenu(); if (state.app) void openManifestDialog(state.app, menuButton); });
@@ -1077,6 +1133,10 @@ void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt);
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {
+  // Always available, before any manifest shortcut (a manifest cannot take them away): F11 brings every hidden
+  // part back, Alt+F opens the menu.
+  if (event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey) { event.preventDefault(); void runEscapeHatch(); return; }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); void openMenuFromKeyboard(); return; }
   // Keys the focused app's manifest binds. Bare keys are left alone inside text fields.
   if (state.app && state.app.manifest && !dialogOpen() && !event.defaultPrevented) {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
@@ -1100,10 +1160,13 @@ document.addEventListener("keydown", (event) => {
  * shows up in the generated form and the editor, because those come from the schema.
  * `render` runs whenever the chrome is drawn, `open` once when the app is opened.
  */
-const declared = { sidebar: false, header: false, shortcuts: [], theme: null };
+const declared = { sidebar: false, header: false, hideWindowControls: false, hidePanelIcons: false, revealOnEdge: true, shortcuts: [], theme: null };
 const BEHAVIORS = {
   "display.autoHideSidebar": { render: (value) => { declared.sidebar = value === true; } },
   "display.autoHideHeader": { render: (value) => { declared.header = value === true; } },
+  "display.hideWindowControls": { render: (value) => { declared.hideWindowControls = value === true; } },
+  "display.hidePanelIcons": { render: (value) => { declared.hidePanelIcons = value === true; } },
+  "display.revealOnEdge": { render: (value) => { declared.revealOnEdge = value !== false; edge.setEnabled(declared.revealOnEdge); } },
   "display.fullscreen": { open: (value) => (value === true ? setFullscreen(true) : undefined) },
   "shortcuts": { render: (value) => { declared.shortcuts = Array.isArray(value) ? value : []; } },
   "theme": { render: (value) => { declared.theme = value && typeof value === "object" ? value : null; } },
@@ -1115,47 +1178,173 @@ function applyBehaviors(phase, app = state.app) {
 }
 
 // An app can hide the rail and the header (manifest display.autoHideSidebar / autoHideHeader).
-// A thin strip stays; touching it, or focusing inside it, brings the part back until the pointer leaves.
-const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "false|false", timers: {} };
+// A thin strip (--edge-peek) stays. edge-reveal.js decides when a hidden part comes back (the pointer
+// rests on the strip or in the hot zone beside it) and when it goes away (the pointer and focus have
+// left it for a while, and no menu or dialog is open); this file feeds it events and draws the result.
+const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, restored: false, frameless: false, maximized: false, sent: "", last: null, syncTimer: 0 };
+const edge = createEdgeReveal({
+  isBlocked: () => Boolean(openPop) || dialogOpen(),
+  onChange: (part, shown) => { chrome.reveal[part] = shown; applyAppChrome(); },
+});
 function applyAppChrome() {
   const id = state.app ? state.app.id : null;
   if (id !== chrome.appId) {
     chrome.appId = id;
     chrome.override = { sidebar: null, header: null };
     chrome.reveal = { sidebar: false, header: false };
+    chrome.restored = false;
+    edge.reset();
   }
-  const sizes = chromeSizes({ autoHideSidebar: declared.sidebar, autoHideHeader: declared.header }, chrome.override, chrome.reveal);
+  const view = chromeState(chromeInputs());
   const body = document.body.classList;
-  body.toggle("autohide-sidebar", sizes.wantSidebar);
-  body.toggle("autohide-header", sizes.wantHeader);
-  body.toggle("reveal-sidebar", sizes.wantSidebar && chrome.reveal.sidebar);
-  body.toggle("reveal-header", sizes.wantHeader && chrome.reveal.header);
-  const key = `${sizes.sidebar}|${sizes.header}`;
-  if (key !== chrome.sent) { chrome.sent = key; void safe("set_chrome_collapsed", { sidebar: sizes.sidebar, header: sizes.header }); }
+  body.toggle("autohide-sidebar", view.sidebar.wanted);
+  body.toggle("autohide-header", view.header.wanted);
+  body.toggle("reveal-sidebar", view.sidebar.wanted && chrome.reveal.sidebar);
+  body.toggle("reveal-header", view.header.wanted && chrome.reveal.header);
+  body.toggle("window-controls-hidden", view.windowControls.hidden);
+  body.toggle("panel-icons-hidden", view.panelIcons.hidden);
+  body.toggle("custom-titlebar", chrome.frameless);
+  $("#window-controls").hidden = !chrome.frameless;
+  if (view.anyHidden) hintBars();
+  reportChrome();
 }
-function setReveal(part, on) {
-  clearTimeout(chrome.timers[part]);
-  if (on) { if (!chrome.reveal[part]) { chrome.reveal[part] = true; applyAppChrome(); } return; }
-  chrome.timers[part] = setTimeout(() => {
-    const zone = part === "sidebar" ? $("#rail") : $("#toolbar");
-    if (zone.matches(":hover") || zone.matches(":focus-within")) return;
-    chrome.reveal[part] = false;
-    applyAppChrome();
-  }, 350);
+/** What chrome-state.js needs to know: the manifest flags, the toggles, the reveal, the window. */
+function chromeInputs() {
+  const flags = { autoHideHeader: declared.header, autoHideSidebar: declared.sidebar, hideWindowControls: declared.hideWindowControls, hidePanelIcons: declared.hidePanelIcons };
+  return { declared: flags, override: chrome.override, reveal: chrome.reveal, restored: chrome.restored, fullscreen: state.fullscreen, frameless: chrome.frameless, mobile: state.mobile };
 }
-for (const [part, node] of [["sidebar", $("#rail")], ["header", $("#toolbar")]]) {
-  node.addEventListener("pointerenter", () => setReveal(part, true));
-  node.addEventListener("pointerleave", () => setReveal(part, false));
-  node.addEventListener("focusout", () => setReveal(part, false));
+// The first time anything is hidden, say how to get it back. Remembered across runs.
+const HINT_KEY = "dockpanda.barsHintShown";
+let hinted = false;
+function hintBars() {
+  if (hinted) return;
+  hinted = true;
+  try {
+    if (localStorage.getItem(HINT_KEY) === "1") return;
+    localStorage.setItem(HINT_KEY, "1");
+  } catch { /* storage is unavailable: it is said once per run */ }
+  toast(HINT_TEXT, "ok");
 }
+/**
+ * The host places panels from what the shell really draws, never from constants: it is told the rail
+ * width, the header height and the bottom bar height the page uses right now (a thin strip while a bar is
+ * hidden) and the pixel ratio it renders at. A bar that is revealed grows at once, so the panel gives the
+ * room up before the bar slides in; a bar that hides gives the room back only once its slide has finished.
+ */
+let chromeProbes = null;
+const chromeProbe = (axis, css) => {
+  const node = el("div", { class: "chrome-probe", "aria-hidden": "true", style: `${axis}: ${css}` });
+  document.body.append(node);
+  return () => node.getBoundingClientRect()[axis];
+};
+function measureChrome() {
+  chromeProbes ??= {
+    rail: chromeProbe("width", "var(--rail-w)"),
+    toolbar: chromeProbe("height", "calc(var(--toolbar-h) + var(--safe-top))"),
+    bar: chromeProbe("height", "calc(var(--bar-h) + var(--safe-bottom))"),
+  };
+  return { rail: chromeProbes.rail(), toolbar: chromeProbes.toolbar(), bar: chromeProbes.bar(), scale: window.devicePixelRatio || 1 };
+}
+const slideMs = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--edge-reveal-duration")) || 0;
+function reportChrome() {
+  const sizes = measureChrome();
+  const key = `${sizes.rail}|${sizes.toolbar}|${sizes.bar}|${sizes.scale}`;
+  clearTimeout(chrome.syncTimer);
+  if (key === chrome.sent) return;
+  const before = chrome.last;
+  const send = () => { chrome.sent = key; chrome.last = sizes; void safe("set_chrome_layout", sizes); };
+  const panelGrows = before && (sizes.rail < before.rail || sizes.toolbar < before.toolbar || sizes.bar < before.bar);
+  if (panelGrows && slideMs() > 0) chrome.syncTimer = setTimeout(send, slideMs());
+  else send();
+}
+window.addEventListener("resize", reportChrome);
+const chromeNodes = { sidebar: $("#rail"), header: $("#toolbar") };
+for (const [part, node] of Object.entries(chromeNodes)) {
+  node.addEventListener("pointerenter", () => edge.pointer(part, "bar", true));
+  node.addEventListener("pointerleave", () => edge.pointer(part, "bar", false));
+  // Keyboard focus keeps a bar open; a button the pointer clicked (no focus ring) does not.
+  node.addEventListener("focusin", (event) => edge.focus(part, event.target.matches(":focus-visible")));
+  node.addEventListener("focusout", (event) => { if (!node.contains(event.relatedTarget)) edge.focus(part, false); });
+}
+// Hot zones: the pointer near the left edge (the bottom edge on narrow windows) or the top edge counts as
+// being on the bar, so reaching for it does not take pixel precision. Only the shell page sees this: a panel
+// drawn above the page keeps the pointer, which is why the strip itself always stays visible.
+const narrowQuery = window.matchMedia("(max-width: 640px)");
+const inZone = { sidebar: false, header: false };
+function trackZones(event) {
+  const next = {
+    sidebar: narrowQuery.matches ? event.clientY >= window.innerHeight - ZONE_LEFT : event.clientX < ZONE_LEFT,
+    header: event.clientY < ZONE_TOP,
+  };
+  for (const part of Object.keys(next)) if (next[part] !== inZone[part]) { inZone[part] = next[part]; edge.pointer(part, "zone", next[part]); }
+}
+document.addEventListener("pointermove", trackZones, { passive: true });
 // The pointer leaving the window onto a page panel does not always reach the rail or the header.
-document.documentElement.addEventListener("pointerleave", () => { setReveal("sidebar", false); setReveal("header", false); });
+document.documentElement.addEventListener("pointerleave", () => {
+  for (const part of Object.keys(inZone)) { inZone[part] = false; edge.pointer(part, "zone", false); edge.pointer(part, "bar", false); }
+});
 function toggleChrome(part) {
   const current = chrome.override[part] ?? (part === "sidebar" ? declared.sidebar : declared.header);
+  chrome.restored = false;
   chrome.override[part] = !current;
   chrome.reveal[part] = false;
+  edge.hide(part);
   applyAppChrome();
 }
+
+/**
+ * The escape hatch (F11): shows every hidden part for good, and hides them again on the next press. When
+ * nothing can be hidden it is plain fullscreen. Keys reach the shell only while it has the focus: after
+ * clicking into a page, a click on the thin edge strip brings the focus back.
+ */
+function runEscapeHatch() {
+  const action = f11Action(chromeInputs());
+  if (action === "fullscreen") return setFullscreen(null);
+  chrome.restored = action === "restore";
+  chrome.reveal = { sidebar: false, header: false };
+  edge.reset();
+  applyAppChrome();
+}
+/** Alt+F opens the menu even when the header and the panel icons are hidden: the header reveal brings the button back. */
+async function openMenuFromKeyboard() {
+  if (dialogOpen()) return;
+  if (openPop && openPop.el === menu) return closePopovers(false, true);
+  edge.reveal("header");
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  openPopover(menu, menuButton, "end");
+}
+
+/* ---------- window frame: custom title bar ---------- */
+
+// On Windows the host starts the window without its frame and this header is the title bar. The host says
+// whether it did (`frameless`), whether the option to go back to the system bar exists (`canCustomize`), and
+// whether the window is maximized.
+function showWindowState(info) {
+  if (!info) return;
+  chrome.frameless = Boolean(info.frameless);
+  chrome.maximized = Boolean(info.maximized);
+  const max = $("#wc-maximize");
+  const label = chrome.maximized ? "Restore" : "Maximize";
+  max.setAttribute("aria-label", label);
+  max.title = label;
+  max.querySelector("use").setAttribute("href", chrome.maximized ? "#i-wc-restore" : "#i-wc-max");
+  $("#setting-titlebar").hidden = !info.canCustomize;
+  applyAppChrome();
+}
+const windowAction = async (action) => showWindowState(await safe("shell_window", { action }));
+$("#wc-minimize").addEventListener("click", () => void windowAction("minimize"));
+$("#wc-maximize").addEventListener("click", () => void windowAction("toggleMaximize"));
+$("#wc-close").addEventListener("click", () => void windowAction("close"));
+// The empty parts of the header drag the window; a double click toggles maximize (as the system title bar does).
+$("#toolbar").addEventListener("mousedown", (event) => {
+  if (!chrome.frameless || event.button !== 0 || event.target.closest("button, a, input, select, textarea, form, [role=menuitem]")) return;
+  if (document.body.classList.contains("autohide-header") && !document.body.classList.contains("reveal-header")) return; // only the thin strip is there
+  event.preventDefault();
+  void (event.detail === 2 ? windowAction("toggleMaximize") : safe("shell_window", { action: "drag" }));
+});
+let windowSync = 0;
+window.addEventListener("resize", () => { clearTimeout(windowSync); windowSync = setTimeout(() => { if (chrome.frameless) void windowAction("state"); }, 150); });
+void windowAction("state");
 
 /** Runs an action of the focused app's manifest shortcuts. */
 async function runAppAction(action) {
@@ -1168,7 +1357,7 @@ async function runAppAction(action) {
   if (action === "focusAddress") {
     if (!app.showAddressBar) await setAddressBar(true);
     // A hidden header cannot take focus: bring it back first. It hides again when focus leaves it.
-    setReveal("header", true);
+    edge.reveal("header");
     await new Promise((resolve) => requestAnimationFrame(resolve));
     address.focus(); address.select();
     return;
@@ -1251,35 +1440,28 @@ $("#manifest-template").addEventListener("change", (event) => {
 
 /* Edit manifest (three-dot menu): the whole manifest of one app */
 const manifestDialog = $("#manifest-dialog");
-const editSave = $("#manifest-save");
 let editing = null;
 async function openManifestDialog(item, trigger) {
+  if (editEditor) await editEditor.flush(); // a change from the last session of this dialog is stored first
   editing = item;
-  editSave.disabled = true;
   editEditor.clear();
   $("#manifest-title").textContent = `Edit manifest: ${item.name}`;
-  void openDialog(manifestDialog, trigger, editSave);
-  try {
-    editEditor.setValue(await invoke("get_manifest", { id: item.id }));
-    editSave.disabled = false;
-  } catch (error) { editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
+  void openDialog(manifestDialog, trigger, $("#manifest-edit-editor .me-tab"));
+  try { editEditor.setValue(await invoke("get_manifest", { id: item.id })); }
+  catch (error) { editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
 }
-$("#manifest-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
+/** Autosave target: every change goes straight to the app; the dialog stays open. */
+async function saveEditedManifest(manifest) {
   if (!editing) return;
-  const checked = await editEditor.check();
-  if (!checked) return;
-  editSave.disabled = true;
-  try {
-    await invoke("set_manifest", { id: editing.id, manifest: checked.value });
-    state.profiles = await invoke("list_profiles");
-    await loadShortcuts();
-    manifestDialog.close();
-    toast("Manifest saved.", "ok");
-  } catch (error) { editSave.disabled = false; editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
-});
-$("#manifest-cancel").addEventListener("click", () => manifestDialog.close());
-$("#manifest-edit-cancel").addEventListener("click", () => manifestDialog.close());
+  await invoke("set_manifest", { id: editing.id, manifest });
+  state.profiles = await invoke("list_profiles");
+  await loadShortcuts();
+}
+async function closeManifestDialog() { await editEditor.flush(); manifestDialog.close(); }
+$("#manifest-form").addEventListener("submit", (event) => { event.preventDefault(); void editEditor.flush(); });
+$("#manifest-cancel").addEventListener("click", () => void closeManifestDialog());
+$("#manifest-close").addEventListener("click", () => void closeManifestDialog());
+manifestDialog.addEventListener("close", () => { if (editEditor) void editEditor.flush(); }); // Escape closes it too
 
 /** The editors are generated from the manifest schema the host serves (the same file the docs describe). */
 async function startManifestEditors() {
@@ -1290,7 +1472,7 @@ async function startManifestEditors() {
     schema, validate: validateRemote, jsonId: "manifest-json", statusId: "manifest-status", prefix: "add",
     onChange: (value) => { state.draft = value; state.manifestTouched = true; formFromDraft(value); },
   });
-  editEditor = createManifestEditor($("#manifest-edit-editor"), { schema, validate: validateRemote, jsonId: "manifest-edit-json", statusId: "manifest-edit-status", prefix: "edit" });
+  editEditor = createManifestEditor($("#manifest-edit-editor"), { schema, validate: validateRemote, jsonId: "manifest-edit-json", statusId: "manifest-edit-status", prefix: "edit", autosave: saveEditedManifest });
 }
 
 /* ---------- start ---------- */

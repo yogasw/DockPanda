@@ -2,9 +2,21 @@
 
 ## Unreleased
 
-- Per-server settings are now managed through a single declarative app manifest driven by a JSON schema that automatically updates forms, editor autocomplete, documentation, and the API. ([#70](https://github.com/yogasw/DockPanda/pull/70))
-- Disabling the WebView2 zoom control in page panels allows pinch and wheel zoom gestures to reach the page instead of being captured by the browser. ([#68](https://github.com/yogasw/DockPanda/pull/68))
-- feat: full custom theme for the shell through the SDK ([#63](https://github.com/yogasw/DockPanda/pull/63))
+- The default shell's manifest edit dialog now features autosave with various debounce times and a new vanilla JSON editor that includes auto-formatting, auto-closing brackets, and smart indentation. ([#85](https://github.com/yogasw/DockPanda/pull/85))
+- Windows now features a custom title bar and new settings to hide window controls and panel icons, with F11 acting as an escape hatch to restore all hidden interface elements. ([#83](https://github.com/yogasw/DockPanda/pull/83))
+- The shell update fixes panel offset and edge reveal bugs for auto-hidden bars by accurately measuring layout dimensions, updating hot zones and timing, and adjusting active panel geometry. ([#81](https://github.com/yogasw/DockPanda/pull/81))
+- Page pinch zoom and several display settings are now turned on by default, and a reset zoom option has been added to the app group menu. ([#79](https://github.com/yogasw/DockPanda/pull/79))
+- fix(shell): keep the app page visible while the menu is open ([#77](https://github.com/yogasw/DockPanda/pull/77))
+
+## v0.4.2 (2026-12-05)
+
+- The project's version was bumped to 0.4.2 for a batch release that includes updates to the theme, manifest, zoom, and DevTools. ([#72](https://github.com/yogasw/DockPanda/pull/72))
+- feat: app manifest, schema-driven form, editor autocomplete ([#70](https://github.com/yogasw/DockPanda/pull/70))
+- The update turns off the WebView2 zoom control in page panels on Windows so that pinch and wheel gestures reach the page instead of zooming the panel. ([#68](https://github.com/yogasw/DockPanda/pull/68))
+- Connected web apps can now dynamically customize the entire look, mode, and custom CSS of the DockPanda shell at runtime using new API endpoints, SDK methods, and UI controls. ([#63](https://github.com/yogasw/DockPanda/pull/63))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.4.1...v0.4.2)
+
 
 ## v0.4.1 (2026-12-05)
 

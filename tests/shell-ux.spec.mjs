@@ -78,6 +78,14 @@ async function open({ viewport = "desktop", scheme = "light", reducedMotion = "n
   await page.waitForTimeout(150);
   return { page, context, problems, close: () => context.close() };
 }
+/** Opens the three-dot menu with the pointer. Inside an app the panel icons are hidden until the header is revealed, so rest the pointer on it first. */
+async function openMenu(page) {
+  if (await page.evaluate(() => document.body.classList.contains("panel-icons-hidden"))) {
+    await page.mouse.move(150, 26);
+    await page.waitForFunction(() => !document.body.classList.contains("panel-icons-hidden"));
+  }
+  await page.click("#menu-button");
+}
 const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
 
 /** Describes the focused element, and whether the keyboard focus is visible on it. */
@@ -159,13 +167,13 @@ for (const viewport of Object.keys(VIEWPORTS)) {
           return !labelled;
         }).map((node) => node.outerHTML.slice(0, 100)));
       assert.deepEqual(await unnamed(), [], "start page");
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.deepEqual(await unnamed(), [], "menu");
       await page.keyboard.press("Escape");
       await page.click("#rail-add");
       assert.deepEqual(await unnamed(), [], "Add server dialog");
       await page.click("#server-cancel");
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.click("#api-settings");
       assert.deepEqual(await unnamed(), [], "Local API dialog");
     } finally { await close(); }
@@ -230,7 +238,7 @@ test("reduced motion removes animation and transitions", async () => {
     const { page, close } = await open({ reducedMotion, hash: "#seed" });
     try {
       await page.evaluate(() => document.body.classList.add("is-loading"));
-      await page.click("#menu-button");
+      await openMenu(page);
       return await page.evaluate(() => ({
         progress: getComputedStyle(document.querySelector("#progress"), "::before").animationName,
         popover: getComputedStyle(document.querySelector("#menu")).animationName,
@@ -261,7 +269,7 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       };
       await check("start page");
       await shot(page, `start-seeded-light-${viewport}`);
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400); // measure after the popover animation
       await check("menu");
       const box = await page.locator("#menu").boundingBox();
@@ -275,7 +283,17 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       await page.waitForSelector("#server-dialog", { state: "hidden" });
       await page.fill("#home-address", "https://fail.example.com");
       await page.keyboard.press("Enter");
-      await page.waitForSelector("#stage[data-view=error]");
+      await page.waitForSelector("#stage[data-view=error]").catch(async (error) => {
+        const state = await page.evaluate(() => ({
+          view: document.querySelector("#stage")?.dataset.view,
+          dialogOpen: [...document.querySelectorAll("dialog")].filter((d) => d.open).map((d) => d.id),
+          popoverOpen: [...document.querySelectorAll("#menu, #profile-pop")].filter((p) => !p.hidden).map((p) => p.id),
+          address: document.querySelector("#home-address")?.value,
+          active: document.activeElement?.id || document.activeElement?.tagName,
+          calls: (window.__calls || []).slice(-12),
+        }));
+        throw new Error(`${error.message.split("\n")[0]} state=${JSON.stringify(state)}`);
+      });
       await check("error state");
     } finally { await close(); }
   });
@@ -344,7 +362,7 @@ for (const scheme of SCHEMES) {
       const start = await page.evaluate(measureContrast);
       assert.ok(start.checked > 15, `measured ${start.checked} text nodes on the start page`);
       assert.deepEqual(start.failures, [], "start page");
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400); // let the popover animation finish: text is measured at full opacity
       const menu = await page.evaluate(measureContrast);
       assert.deepEqual(menu.failures, [], "menu");
@@ -374,7 +392,7 @@ const themeState = (page) => page.evaluate(() => ({
 }));
 const hostTheme = (page, theme) => page.evaluate((payload) => window.__previewEmit("theme-changed", payload), theme);
 const menuTheme = async (page, label) => {
-  await page.click("#menu-button");
+  await openMenu(page);
   await page.click(label);
   await page.waitForSelector("#menu", { state: "hidden" });
   // The host answers asynchronously; the shell applies the theme it returns.
@@ -399,7 +417,7 @@ for (const viewport of ["desktop", "mobile"]) {
   test(`the Theme menu row switches System, Light and Dark without leaving the page (${viewport})`, async () => {
     const { page, close, problems } = await open({ viewport, scheme: "light", hash: "#seed" });
     try {
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.equal(await page.locator("#menu-theme-label").textContent(), "Theme");
       const fits = await page.evaluate(() => {
         const label = document.querySelector("#menu-theme-label");
@@ -416,7 +434,7 @@ for (const viewport of ["desktop", "mobile"]) {
       assert.deepEqual([state.attribute, state.bg, state.scheme], ["dark", DARK_BG, "dark"], "Dark wins over a light OS");
       assert.equal(await page.locator("#stage").getAttribute("data-view"), "start", "the menu does not switch the page");
 
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "Dark");
       assert.equal(await page.locator("#theme-reset").isDisabled(), false);
       await page.waitForTimeout(300);
@@ -484,7 +502,7 @@ test("Reset web app theme removes mode, tokens and css, and is only enabled when
   const { page, close } = await open({ scheme: "light" });
   try {
     await hostTheme(page, { mode: "dark", tokens: { "--accent": "#ff6600" }, css: "body { outline: 0; }" });
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.locator("#theme-reset").isDisabled(), false);
     await page.click("#theme-reset");
     await page.waitForFunction(() => !document.getElementById("custom-theme"));
@@ -492,7 +510,7 @@ test("Reset web app theme removes mode, tokens and css, and is only enabled when
     assert.deepEqual([state.attribute, state.inline, state.styles, state.bg], [null, "", [], LIGHT_BG]);
     assert.ok(await page.evaluate(() => window.__calls.includes("reset_theme")));
     assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.theme")), null, "the cached copy is dropped too");
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.locator("#theme-reset").isDisabled(), true);
     // Also after a reload: the host stores nothing.
     await page.keyboard.press("Escape");
@@ -528,7 +546,7 @@ for (const scheme of SCHEMES) {
   test(`the Theme menu keeps body text contrast above 4.5:1 (${scheme})`, async () => {
     const { page, close } = await open({ scheme, hash: "#seed" });
     try {
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400);
       assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu with the Theme row");
       await shot(page, `theme-menu-${scheme}-desktop`);
@@ -550,7 +568,7 @@ for (const preset of ["ocean", "midnight"]) {
         const start = await page.evaluate(measureContrast);
         assert.ok(start.checked > 15);
         assert.deepEqual(start.failures, [], "start page");
-        await page.click("#menu-button");
+        await openMenu(page);
         await page.waitForTimeout(400);
         assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu");
         await shot(page, `theme-${preset}-${viewport}`);
@@ -589,11 +607,11 @@ const surfaces = (page) => page.evaluate(() => {
 test("applying the ocean example re-tones the header, menu, rail, cards and inputs independently", async () => {
   const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
   try {
-    await page.click("#menu-button"); // the menu has to be visible to be measured
+    await openMenu(page); // the menu has to be visible to be measured
     const before = await surfaces(page);
     await page.keyboard.press("Escape");
     await hostTheme(page, oceanTheme());
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForTimeout(400);
     const after = await surfaces(page);
     for (const part of ["header", "rail", "menu", "card", "input"]) {
@@ -661,8 +679,21 @@ test("the stored theme is on the page before the first paint, without waiting fo
 /* ---------- app manifest: editor, templates, auto-hide and shortcut keys ---------- */
 
 const bodyClasses = (page) => page.evaluate(() => [...document.body.classList].sort());
-const railWidth = (page) => page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().width));
-const toolbarHeight = (page) => page.evaluate(() => Math.round(document.querySelector("#toolbar").getBoundingClientRect().height));
+/** The size of a bar once its slide has finished (it animates when an auto-hidden bar comes or goes). */
+const settledSize = (page, selector, axis) => page.evaluate(({ selector, axis }) => new Promise((resolve) => {
+  const read = () => Math.round(document.querySelector(selector).getBoundingClientRect()[axis]);
+  let last = read();
+  let since = performance.now();
+  const tick = () => {
+    const now = read();
+    if (now !== last) { last = now; since = performance.now(); }
+    if (performance.now() - since >= 300) resolve(now); else requestAnimationFrame(tick);
+  };
+  tick();
+}), { selector, axis });
+const railWidth = (page) => settledSize(page, "#rail", "width");
+const toolbarHeight = (page) => settledSize(page, "#toolbar", "height");
+const lastChrome = (page) => page.evaluate(() => window.__callArgs.filter((item) => item.command === "set_chrome_layout").at(-1)?.args);
 const calls = (page, name) => page.evaluate((command) => window.__calls.filter((item) => item === command).length, name);
 
 /** Types the address and waits for the site check to finish, so the dialog stops moving under the pointer. */
@@ -681,6 +712,95 @@ async function addKiosk(page) {
   await page.click("#server-save-open");
   await page.waitForFunction(() => document.body.dataset.mode === "app");
 }
+
+const revealed = (page, part) => page.evaluate((name) => document.body.classList.contains(`reveal-${name}`), part);
+
+test("edge reveal: hover intent, hot zones, hide delay and the thin strip", async () => {
+  const { page, close, problems } = await open({ scheme: "dark" });
+  try {
+    await addKiosk(page);
+    assert.equal(await railWidth(page), 6);
+
+    // A pointer that only grazes the strip never reveals the rail.
+    await page.mouse.move(2, 400);
+    await page.waitForTimeout(40);
+    await page.mouse.move(700, 450);
+    await page.waitForTimeout(500);
+    assert.equal(await revealed(page, "sidebar"), false, "the pointer must rest for the hover intent");
+
+    // The left 16px and the top 24px are hot zones, wider than the 6px strip.
+    await page.mouse.move(12, 400);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
+    assert.equal(await railWidth(page), 64);
+    assert.deepEqual(await lastChrome(page), { rail: 64, toolbar: 6, bar: 56, scale: 1 }, "the panel is inset by the real rail width (the bottom bar size only counts on narrow windows)");
+
+    // The rail stays while the pointer is on it, goes about 600ms after the pointer leaves.
+    await page.mouse.move(30, 400);
+    await page.waitForTimeout(900);
+    assert.equal(await revealed(page, "sidebar"), true);
+    await page.mouse.move(700, 450);
+    await page.waitForTimeout(300);
+    assert.equal(await revealed(page, "sidebar"), true, "still there before the hide delay is over");
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));
+    assert.equal(await railWidth(page), 6, "the strip is left");
+    assert.deepEqual(await lastChrome(page), { rail: 6, toolbar: 6, bar: 6, scale: 1 }, "and the panel gets the room back");
+
+    await page.mouse.move(700, 20);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
+    assert.equal(await toolbarHeight(page), 58);
+    assert.equal((await lastChrome(page)).toolbar, 58, "the panel is inset by the real header height");
+    await page.mouse.move(700, 450);
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-header"));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("edge reveal: an open menu keeps the revealed header until it closes", async () => {
+  const { page, close, problems } = await open({ scheme: "light" });
+  try {
+    await addKiosk(page);
+    await page.mouse.move(700, 2);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
+    await openMenu(page);
+    await page.waitForSelector("#menu:not([hidden])");
+    await page.mouse.move(700, 600);
+    await page.waitForTimeout(1500);
+    assert.equal(await revealed(page, "header"), true, "nothing hides while a menu is open");
+    await page.mouse.click(700, 620); // a click outside closes the menu; the header goes once nothing holds it
+    await page.waitForSelector("#menu", { state: "hidden" });
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-header"));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("edge reveal: with Reveal on edge off the pointer reveals nothing, only the keyboard does", async () => {
+  const { page, close, problems } = await open({ scheme: "dark" });
+  try {
+    await page.click("#rail-add");
+    await typeAddress(page, "https://wall.example.com");
+    await page.click("#manifest-advanced > summary");
+    await page.selectOption("#manifest-template", "kiosk");
+    await page.click('#manifest-advanced .me-tab[data-tab="json"]');
+    const draft = JSON.parse(await page.inputValue("#manifest-json"));
+    draft.display = { ...draft.display, revealOnEdge: false };
+    await page.fill("#manifest-json", JSON.stringify(draft));
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.waitForFunction(() => document.body.classList.contains("autohide-sidebar"));
+    await page.mouse.move(2, 400);
+    await page.waitForTimeout(600);
+    await page.mouse.move(700, 2);
+    await page.waitForTimeout(600);
+    assert.deepEqual((await bodyClasses(page)).filter((name) => /reveal/.test(name)), [], "touching the edges does nothing");
+    assert.equal(await railWidth(page), 6);
+    assert.equal(await toolbarHeight(page), 6);
+    // The kiosk template's shortcut key shows the header for good, so the keyboard still gets it back.
+    await page.keyboard.press("Control+Shift+H");
+    await page.waitForFunction(() => !document.body.classList.contains("autohide-header"));
+    assert.equal(await toolbarHeight(page), 58);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
 
 test("Advanced: manifest stays in sync with the simple fields and validates live", async () => {
   const { page, close, problems } = await open({ scheme: "dark" });
@@ -702,12 +822,12 @@ test("Advanced: manifest stays in sync with the simple fields and validates live
     await page.waitForFunction(() => document.querySelector("#server-name").value === "Renamed");
     assert.equal(await page.isChecked("#server-fullscreen"), true);
     assert.equal(await page.isChecked("#server-address"), false);
-    await page.waitForFunction(() => /unknown key/.test(document.querySelector("#manifest-status").textContent));
+    await page.waitForFunction(() => /\/x-future: not a manifest field/.test(document.querySelector("#manifest-status").textContent));
     await shot(page, "manifest-add-dark-desktop");
 
     // Problems come with their JSON pointer; broken JSON says so; Save & open refuses.
     await page.fill("#manifest-json", JSON.stringify({ name: "x", url: "https://board.example.com", display: { sidebar: true }, shortcuts: [{ key: "Ctrl+R", action: "explode" }] }));
-    await page.waitForFunction(() => /\/display\/sidebar: unknown field/.test(document.querySelector("#manifest-status").textContent));
+    await page.waitForFunction(() => /\/display\/sidebar: not a manifest field/.test(document.querySelector("#manifest-status").textContent));
     assert.match(await page.textContent("#manifest-status"), /\/shortcuts\/0\/action/);
     await page.fill("#manifest-json", "{ nope");
     await page.waitForFunction(() => /Not valid JSON/.test(document.querySelector("#manifest-status").textContent));
@@ -727,12 +847,14 @@ for (const scheme of SCHEMES) {
       assert.equal(await railWidth(page), 6, "only a thin strip of the rail is left");
       assert.equal(await toolbarHeight(page), 6, "only a thin strip of the header is left");
       assert.equal(await page.evaluate(() => document.querySelector("#rail-apps").getBoundingClientRect().width > 0 && getComputedStyle(document.querySelector("#rail-apps")).visibility), "hidden");
-      assert.ok(await calls(page, "set_chrome_collapsed") >= 1, "the host is told to give the room to the page");
+      assert.ok(await calls(page, "set_chrome_layout") >= 1, "the host is told how big the chrome really is");
+      assert.deepEqual(await lastChrome(page), { rail: 6, toolbar: 6, bar: 6, scale: 1 }, "it reports the thin strips, so the panel never covers them");
       await shot(page, `manifest-kiosk-${scheme}-desktop`);
 
       await page.mouse.move(2, 400);
       await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
       assert.equal(await railWidth(page), 64, "touching the left edge brings the rail back");
+      assert.equal((await lastChrome(page)).rail, 64, "the panel is inset by exactly the rail's real width");
       await shot(page, `manifest-kiosk-${scheme}-revealed`);
       await page.mouse.move(700, 450);
       await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));
@@ -772,7 +894,7 @@ test("the kiosk strip works on a phone-sized window too", async () => {
     await page.selectOption("#manifest-template", "kiosk");
     await page.click("#server-save-open");
     await page.waitForFunction(() => document.body.dataset.mode === "app");
-    const bar = await page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().height));
+    const bar = await settledSize(page, "#rail", "height");
     assert.ok(bar <= 6 + 1, `the bottom bar is a strip (${bar}px)`);
     await shot(page, "manifest-kiosk-dark-mobile");
   } finally { await close(); }
@@ -783,7 +905,7 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
   try {
     await page.click('.rail-btn[data-label="Docs"]');
     await page.waitForFunction(() => document.body.dataset.mode === "app");
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.evaluate(() => document.querySelector("#menu").getAttribute("role")), "menu");
     await page.click("#menu-manifest");
     await page.waitForSelector("#manifest-dialog[open]");
@@ -796,15 +918,23 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
 
     manifest.shortcuts = [{ key: "Ctrl+R", action: "explode" }];
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
-    await page.waitForFunction(() => /\/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
-    await page.click("#manifest-save");
-    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "an invalid manifest is not saved");
+    await page.waitForFunction(() => /^Invalid: \/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    assert.equal(await page.evaluate(() => window.__calls.filter((call) => call === "set_manifest").length), 0, "an invalid manifest is never saved");
+    await openMenu(page);
+    await page.click("#menu-manifest");
+    await page.waitForSelector("#manifest-dialog[open]");
+    await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
 
     manifest.shortcuts = [{ key: "Alt+K", action: "focusAddress" }];
     manifest.display.autoHideHeader = true;
     manifest.theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
-    await page.click("#manifest-save");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "the dialog stays open after a save");
+    await page.click("#manifest-close");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
     // The app's own theme applies while it is focused and goes away when the app does.
@@ -823,7 +953,7 @@ test("a manifest page works in a narrow dark window without horizontal scrolling
   const { page, close } = await open({ viewport: "mobile", scheme: "dark", hash: "#seed" });
   try {
     await page.click('.rail-btn[data-label="Docs"]');
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.click("#menu-manifest");
     await page.waitForSelector("#manifest-dialog[open]");
     await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
@@ -837,7 +967,7 @@ test("a manifest page works in a narrow dark window without horizontal scrolling
 async function openEdit(page, label = "Docs") {
   await page.click(`.rail-btn[data-label="${label}"]`);
   await page.waitForFunction(() => document.body.dataset.mode === "app");
-  await page.click("#menu-button");
+  await openMenu(page);
   await page.click("#menu-manifest");
   await page.waitForSelector("#manifest-dialog[open]");
   await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
@@ -884,12 +1014,114 @@ test("the Edit manifest form is generated from the schema, and a new schema fiel
     // A field the host knows nothing about is still stored and shown (unknown fields use a JSON editor).
     await page.click('#manifest-dialog .me-tab[data-tab="form"]');
     await page.fill('#manifest-edit-editor .sf-group[data-group="other"] textarea', '{ "x-note": { "a": 1 } }');
-    await page.click("#manifest-save");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     await page.waitForFunction(() => document.body.classList.contains("autohide-sidebar"));
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
     assert.deepEqual(stored["x-note"], { a: 1 }, "unknown fields are kept");
     assert.equal(stored.dimWhenIdle, true, "a field with no registered behaviour is stored as it is");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("chrome and zoom keys are in the generated form with help text, and default to on for a new app", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    // A new app: the generated form shows every chrome key and pinch zoom on, without the draft spelling them out.
+    await page.click("#rail-add");
+    await typeAddress(page, "https://zoom.example.com");
+    await page.click("#manifest-advanced > summary");
+    for (const [id, title] of [["display-autoHideSidebar", "Auto-hide sidebar"], ["display-autoHideHeader", "Auto-hide header"], ["display-revealOnEdge", "Reveal on edge"], ["display-hideWindowControls", "Hide window controls"], ["display-hidePanelIcons", "Hide panel icons"], ["window-pinchZoom", "Pinch zoom"]]) {
+      assert.equal(await page.isChecked(`#sf-add-${id}`), true, `${title} is on for a new app`);
+    }
+    assert.equal(await page.isChecked("#sf-add-display-startMinimized"), false, "start minimized stays off");
+    await page.click("#server-cancel").catch(() => page.keyboard.press("Escape"));
+    await page.waitForFunction(() => !document.querySelector("#server-dialog")?.open);
+
+    // An app saved before these keys existed keeps its explicit values; the new keys take the defaults.
+    await openEdit(page);
+    const field = (path) => `#manifest-edit-editor [data-path="${path}"]`;
+    const expected = [
+      ["display.revealOnEdge", "Reveal on edge", true], ["display.hideWindowControls", "Hide window controls", true], ["display.hidePanelIcons", "Hide panel icons", true],
+      ["window.pinchZoom", "Pinch zoom", true],
+    ];
+    for (const [path, title, on] of expected) {
+      assert.equal(await page.locator(field(path)).count(), 1, `${path} is in the form`);
+      assert.match(await page.textContent(field(path)), new RegExp(title));
+      assert.equal(await page.isChecked(`#sf-edit-${path.replace(".", "-")}`), on, `${path} is on by default`);
+    }
+    assert.doesNotMatch(await page.textContent(field("display.revealOnEdge")), /later release/);
+    assert.match(await page.textContent(field("display.hideWindowControls")), /custom title bar/);
+    assert.match(await page.textContent(field("display.hidePanelIcons")), /Alt\+F/);
+    for (const path of ["display.hideWindowControls", "display.hidePanelIcons"]) assert.doesNotMatch(await page.textContent(field(path)), /later release/);
+    assert.match(await page.textContent(field("window.pinchZoom")), /Ctrl\+0/);
+    assert.equal(await page.isChecked("#sf-edit-display-autoHideSidebar"), false, "an explicit false is kept");
+    assert.equal(await page.isChecked("#sf-edit-display-autoHideHeader"), false, "an explicit false is kept");
+    await page.locator(field("window.pinchZoom")).scrollIntoViewIfNeeded();
+    await shot(page, "manifest-chrome-keys-dark-desktop");
+
+    // The stored-only keys round trip through Save.
+    await page.uncheck("#sf-edit-display-hidePanelIcons");
+    await page.uncheck("#sf-edit-window-pinchZoom");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
+    assert.equal(stored.display.hidePanelIcons, false);
+    assert.equal(stored.display.revealOnEdge, true);
+    assert.equal(stored.window.pinchZoom, false);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the menu offers Reset zoom (Ctrl+0) only while the page is zoomed", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close, problems } = await open({ scheme, hash: "#seed" });
+    try {
+      await page.click('.rail-btn[data-label="Docs"]');
+      await page.waitForFunction(() => document.body.dataset.mode === "app");
+      const menuRow = "#menu-reset-zoom";
+      await openMenu(page);
+      await page.waitForSelector("#menu:not([hidden])");
+      assert.equal(await page.isHidden(menuRow), true, "no row at 100%");
+      await page.keyboard.press("Escape");
+
+      await page.evaluate(() => { window.__previewZoom = 1.25; });
+      await openMenu(page);
+      await page.waitForSelector(`${menuRow}:not([hidden])`);
+      assert.match(await page.textContent(menuRow), /Reset zoom/);
+      assert.match(await page.textContent(menuRow), /Ctrl\+0/);
+      assert.equal(await page.getAttribute(menuRow, "title"), "The page is zoomed to 125%");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await shot(page, `menu-reset-zoom-${scheme}-desktop`);
+      await page.click(menuRow);
+      await page.waitForFunction(() => window.__calls.includes("reset_active_zoom") && window.__previewZoom === 1);
+      await page.waitForSelector("#menu", { state: "hidden" });
+
+      await openMenu(page);
+      await page.waitForSelector("#menu:not([hidden])");
+      await page.waitForFunction(() => window.__calls.filter((call) => call === "active_panel_zoom").length >= 3);
+      await page.waitForTimeout(100);
+      assert.equal(await page.isHidden(menuRow), true, "the row goes away once the page is back at 100%");
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  }
+});
+
+test("Reset zoom fits a narrow window without horizontal scrolling", async () => {
+  const { page, close, problems } = await open({ viewport: "mobile", scheme: "dark", hash: "#seed" });
+  try {
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.evaluate(() => { window.__previewZoom = 0.8; });
+    await openMenu(page);
+    await page.waitForSelector("#menu-reset-zoom:not([hidden])");
+    assert.equal(await page.getAttribute("#menu-reset-zoom", "title"), "The page is zoomed to 80%", "a zoom below 100% shows the row too");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const box = await page.locator("#menu").boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, "the menu stays inside the window");
+    await shot(page, "menu-reset-zoom-dark-mobile");
     assert.deepEqual(problems, []);
   } finally { await close(); }
 });
@@ -915,7 +1147,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     assert.match(await page.textContent("#manifest-edit-json-pop .me-opt small"), /How the app is presented/);
     await shot(page, "manifest-complete-light-desktop");
     await page.keyboard.press("Tab");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": ');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": }');
 
     // Keys already used are not offered again.
     await page.keyboard.type('{"fullscreen": true, "');
@@ -930,7 +1162,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     assert.deepEqual(await options(page), ["true", "false"]);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": {"addressBar": false');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": {"addressBar": false}}');
 
     // Enum values.
     await typeJson(page, '{"theme": {"mode": "');
@@ -939,7 +1171,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     await page.keyboard.type("da");
     assert.deepEqual(await options(page), ["dark"]);
     await page.keyboard.press("Enter");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"theme": {"mode": "dark"');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"theme": {"mode": "dark"}}');
 
     // Action examples inside a shortcut entry.
     await typeJson(page, '{"shortcuts": [{"key": "Ctrl+R", "action": "');
@@ -970,9 +1202,546 @@ test("invalid fields are marked on their line from the validator's JSON pointer"
     const marks = await page.evaluate(() => [...document.querySelectorAll("#manifest-dialog .me-mark")].map((mark) => [Number(mark.dataset.line), mark.title]));
     const byLine = new Map(marks);
     assert.match(byLine.get(4), /\/shortcuts\/0\/action/, "the action error is on its own line");
-    assert.match(byLine.get(6), /\/display\/sidebar: unknown field/);
+    assert.match(byLine.get(6), /\/display\/sidebar: not a manifest field/);
     await shot(page, "manifest-errors-dark-desktop");
     await page.fill("#manifest-edit-json", text.replace("explode", "reload").replace('"sidebar"', '"autoHideSidebar"'));
     await page.waitForFunction(() => document.querySelectorAll("#manifest-dialog .me-mark").length === 0);
   } finally { await close(); }
+});
+
+/* ---------- popovers: the app page stays visible while the menu is open ---------- */
+
+/** Panel commands sent since `from`, in order, with their arguments. */
+const panelCalls = (page, from = 0) => page.evaluate((start) => window.__callArgs.slice(start)
+  .filter((call) => ["hide_active_panel", "show_active_panel", "inset_active_panel"].includes(call.command)), from);
+const callCount = (page) => page.evaluate(() => window.__callArgs.length);
+async function openApp(page) {
+  await page.fill("#home-address", "https://docs.example.com");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#stage[data-view=panel]");
+  await page.waitForTimeout(200);
+}
+
+test("the menu shrinks the app page instead of hiding it, and closing restores it", async () => {
+  const { page, close, problems } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    const before = await callCount(page);
+    await openMenu(page);
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    const opened = await panelCalls(page, before);
+    assert.deepEqual(opened.map((call) => call.command), ["inset_active_panel"], "opening the menu only insets the panel");
+    const { left, right } = opened[0].args;
+    const box = await page.locator("#menu").boundingBox();
+    const area = await page.evaluate(() => document.querySelector(".main").getBoundingClientRect().right);
+    assert.equal(left, 0);
+    assert.ok(right >= Math.ceil(area - box.x), "the inset covers the whole menu");
+    assert.ok(right <= area - box.x + 16, "the inset leaves the rest of the page visible");
+
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#menu", { state: "hidden" });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), mid);
+    const closed = await panelCalls(page, mid);
+    assert.deepEqual(closed.map((call) => call.command), ["inset_active_panel"], "closing the menu does not hide or re-show the page");
+    assert.deepEqual(closed[0].args, { left: 0, right: 0 }, "closing resets the inset");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("switching from the menu to the profile popover keeps the page shrunk without a flash", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await openMenu(page);
+    await page.waitForTimeout(300);
+    const before = await callCount(page);
+    await page.click("#menu-profile-switch");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    await page.waitForTimeout(300);
+    const calls = await panelCalls(page, before);
+    assert.deepEqual(calls.map((call) => call.command), ["inset_active_panel"], "no reset between the two popovers");
+    assert.ok(calls[0].args.right > 0, "room is left for the profile popover");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).filter((call) => call.command === "inset_active_panel").length >= 2, before);
+    assert.deepEqual((await panelCalls(page, before)).at(-1).args, { left: 0, right: 0 });
+  } finally { await close(); }
+});
+
+test("a window too narrow for the menu falls back to hiding the page", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.setViewportSize({ width: 420, height: 700 });
+    await page.waitForTimeout(150);
+    const before = await callCount(page);
+    await openMenu(page);
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    const opened = await panelCalls(page, before);
+    assert.deepEqual(opened.map((call) => call.command), ["hide_active_panel"], "a narrow window hides the page, as before");
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "show_active_panel"), mid);
+    const closed = await panelCalls(page, mid);
+    assert.deepEqual(closed.map((call) => call.command), ["show_active_panel"]);
+  } finally { await close(); }
+});
+
+test("resizing with the menu open recomputes the inset, and widening restores the shrink", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    const before = await callCount(page);
+    await openMenu(page);
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    await page.setViewportSize({ width: 420, height: 700 });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).filter((call) => call.command === "show_active_panel").length >= 1, before);
+    const order = (await panelCalls(page, before)).map((call) => call.command);
+    assert.deepEqual(order, ["inset_active_panel", "hide_active_panel", "inset_active_panel", "show_active_panel"],
+      "inset, then hide when narrow, then inset again and show when wide");
+  } finally { await close(); }
+});
+
+test("a dialog opened from the menu still hides the page, and closing it shows it again", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await openMenu(page);
+    await page.waitForTimeout(150);
+    const before = await callCount(page);
+    await page.click("#api-settings");
+    await page.waitForSelector("dialog[open]");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "show_active_panel"), mid);
+    const after = (await panelCalls(page, before)).at(-1);
+    assert.equal(after.command, "show_active_panel");
+  } finally { await close(); }
+});
+
+/* ---------- menu: one Profile row, a tidy order, scrolls on small windows ---------- */
+
+test("the menu has one Profile row with the current name, and the profile popover ends with Manage profiles", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openMenu(page);
+    assert.equal(await page.locator("#menu-profiles").count(), 0, "the separate Profiles row is gone");
+    const row = page.locator("#menu-profile-switch");
+    assert.equal((await row.locator("#menu-profile-label").textContent()).trim(), "Profile");
+    assert.ok((await row.locator("#menu-profile-name").textContent()).trim().length > 0, "the current profile name is shown on the right");
+    assert.equal(await row.locator(".menu-chevron").count(), 1, "a chevron marks the submenu");
+    assert.equal(await row.getAttribute("aria-haspopup"), "menu");
+    await row.click();
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    const last = await page.evaluate(() => [...document.querySelectorAll("#profile-pop > [role=menuitem]")].map((item) => item.id));
+    assert.deepEqual(last, ["profile-new", "profile-manage"], "New profile, then Manage profiles last");
+    await page.click("#profile-manage");
+    await page.waitForSelector("#profile-dialog[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-dialog", { state: "hidden" });
+  } finally { await close(); }
+});
+
+test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Escape returns to the menu button", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openMenu(page);
+    await page.focus("#menu-profile-switch");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    assert.ok(await page.evaluate(() => document.activeElement.closest("#profile-pop") !== null), "focus moves into the popover");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-pop", { state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "menu-button");
+  } finally { await close(); }
+});
+
+test("menu order: Home, Add server, Profile | app | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.focus(".card-open");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=panel]");
+    await page.waitForTimeout(200);
+    await openMenu(page);
+    const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
+      .filter((node) => node.offsetParent !== null)
+      .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
+    assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
+    const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
+    assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
+  } finally { await close(); }
+});
+
+test("a short window keeps the whole menu reachable by scrolling it", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.setViewportSize({ width: 800, height: 360 });
+    await openMenu(page);
+    await page.waitForTimeout(300);
+    const fit = await page.evaluate(() => {
+      const menu = document.querySelector("#menu");
+      const box = menu.getBoundingClientRect();
+      return { bottom: box.bottom, height: innerHeight, scrolls: menu.scrollHeight > menu.clientHeight, overflowY: getComputedStyle(menu).overflowY, overflowX: menu.scrollWidth > menu.clientWidth };
+    });
+    assert.ok(fit.bottom <= fit.height, "the menu stays inside the window");
+    assert.ok(fit.scrolls && fit.overflowY === "auto", "what does not fit scrolls inside the menu");
+    assert.equal(fit.overflowX, false, "no sideways scrolling");
+    await page.focus("#menu-about");
+    assert.ok(await page.evaluate(() => { const item = document.querySelector("#menu-about").getBoundingClientRect(); return item.bottom <= innerHeight + 1; }), "keyboard focus scrolls the last row into view");
+  } finally { await close(); }
+});
+
+/* ---------- custom title bar, window controls and panel icons ---------- */
+
+const hiddenParts = async (page) => (await bodyClasses(page)).filter((name) => /hidden$|^autohide|^reveal/.test(name));
+const frameCalls = (page, action) => page.evaluate((wanted) => window.__callArgs.filter((item) => item.command === "shell_window" && item.args?.action === wanted).length, action);
+
+test("custom title bar: window controls, drag, double click and the system title bar switch", async () => {
+  const { page, close, problems } = await open({ hash: "#frameless" });
+  try {
+    await addKiosk(page);
+    await page.waitForFunction(() => document.body.classList.contains("custom-titlebar"));
+    assert.equal(await page.locator("#window-controls").isHidden(), false, "the header carries the window controls");
+    // The manifest default hides the controls and the panel icons until the header is revealed.
+    await page.waitForFunction(() => ["#wc-close", "#menu-button"].every((id) => getComputedStyle(document.querySelector(id)).visibility === "hidden"));
+    await page.mouse.move(150, 2);
+    await page.waitForFunction(() => !document.body.classList.contains("window-controls-hidden") && !document.body.classList.contains("panel-icons-hidden"));
+    for (const id of ["#wc-minimize", "#wc-maximize", "#wc-close", "#back", "#forward", "#reload", "#menu-button"]) assert.equal(await page.locator(id).isVisible(), true, `${id} is back with the header`);
+    assert.equal(await toolbarHeight(page), 58, "the header has finished sliding in");
+    const close_ = await page.locator("#wc-close").boundingBox();
+    const bar = await page.locator("#toolbar").boundingBox();
+    assert.ok(Math.abs(close_.x + close_.width - 1440) < 1.5, "the controls sit flush against the right edge");
+    assert.ok(Math.abs(close_.height - bar.height) < 1.5, "and are as tall as the header");
+    await shot(page, "titlebar-frameless-light");
+
+    await page.click("#wc-maximize");
+    await page.waitForFunction(() => document.querySelector("#wc-maximize").getAttribute("aria-label") === "Restore");
+    assert.equal(await frameCalls(page, "toggleMaximize"), 1);
+    await page.click("#wc-minimize");
+    assert.equal(await frameCalls(page, "minimize"), 1);
+
+    // An empty part of the header drags the window; a double click toggles maximize; a button never drags.
+    const spacer = await page.locator("#toolbar-spacer").boundingBox();
+    await page.mouse.move(spacer.x + spacer.width / 2, spacer.y + spacer.height / 2);
+    await page.mouse.down(); await page.mouse.up();
+    assert.equal(await frameCalls(page, "drag"), 1);
+    await page.mouse.dblclick(spacer.x + spacer.width / 2, spacer.y + spacer.height / 2);
+    await page.waitForFunction(() => document.querySelector("#wc-maximize").getAttribute("aria-label") === "Maximize");
+    assert.equal(await frameCalls(page, "toggleMaximize"), 2);
+    const drags = await frameCalls(page, "drag");
+    await page.click("#reload");
+    assert.equal(await frameCalls(page, "drag"), drags, "pressing a button does not move the window");
+
+    // Use system title bar: stored now, applied by the host on the next start.
+    await openMenu(page);
+    assert.equal(await page.locator("#setting-titlebar").isVisible(), true);
+    await page.click("#setting-titlebar");
+    await page.waitForFunction(() => /Restart DockPanda/.test(document.querySelector("#toast").textContent));
+    assert.equal(await page.getAttribute("#setting-titlebar", "aria-checked"), "true");
+    await page.reload();
+    await page.waitForFunction(() => window.__calls?.includes("shell_window"));
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator("#window-controls").isHidden(), true, "with the system title bar the shell draws no controls");
+    assert.equal(await page.evaluate(() => document.body.classList.contains("custom-titlebar")), false);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("custom title bar: no window controls without a frameless window", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    assert.equal(await page.locator("#window-controls").isHidden(), true);
+    assert.equal(await page.locator("#setting-titlebar").isHidden(), true, "the option only exists where the host starts frameless");
+    assert.equal(await frameCalls(page, "state") >= 1, true);
+  } finally { await close(); }
+});
+
+for (const [viewport, scheme] of [["desktop", "light"], ["desktop", "dark"], ["mobile", "light"], ["mobile", "dark"]]) {
+  test(`hidden panel icons and window controls come back with the header, F11 and Alt+F always work (${viewport}, ${scheme})`, async () => {
+    const { page, close, problems } = await open({ viewport, scheme, hash: "#frameless" });
+    try {
+      await addKiosk(page);
+      const expectHidden = ["autohide-header", "autohide-sidebar", "panel-icons-hidden", "window-controls-hidden"];
+      assert.equal(await page.evaluate(() => document.body.classList.contains("custom-titlebar")), true);
+      assert.deepEqual((await hiddenParts(page)).sort(), expectHidden.sort());
+      // The first time anything is hidden the user is told how to get it back, once.
+      assert.equal(await page.textContent("#toast"), "Press F11 to show the bars");
+      assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.barsHintShown")), "1");
+      await shot(page, `titlebar-hidden-${scheme}-${viewport}`);
+
+      // The pointer on the header brings the controls (and the icons) back with it, and they go away together.
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 2);
+      await page.waitForFunction(() => document.body.classList.contains("reveal-header") && !document.body.classList.contains("window-controls-hidden"));
+      assert.equal(await page.locator("#wc-close").isVisible(), true);
+      assert.equal(await page.locator("#menu-button").isVisible(), true);
+      await shot(page, `titlebar-revealed-${scheme}-${viewport}`);
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 450);
+      await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+
+      // Alt+F opens the menu although its button is hidden.
+      await page.keyboard.press("Alt+F");
+      await page.waitForSelector("#menu:not([hidden])");
+      assert.equal(await page.locator("#menu-button").isVisible(), true, "the header reveal brought the button back");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#menu", { state: "hidden" });
+      // Focus is back on the menu button, which keeps the header open for the keyboard; let go of it.
+      await page.evaluate(() => document.activeElement.blur());
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 450);
+      await page.waitForFunction(() => document.body.classList.contains("autohide-header") && !document.body.classList.contains("reveal-header"));
+
+      // F11 restores every hidden part, for good; the next press hides them again.
+      await page.keyboard.press("F11");
+      await page.waitForFunction(() => !document.body.classList.contains("autohide-header"));
+      assert.deepEqual(await hiddenParts(page), [], "nothing is hidden after F11");
+      assert.equal(await toolbarHeight(page), 58);
+      if (viewport !== "mobile") assert.equal(await railWidth(page), 64);
+      assert.equal(await page.locator("#wc-close").isVisible(), true);
+      assert.equal(await page.locator("#menu-button").isVisible(), true);
+      await page.keyboard.press("F11");
+      await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
+      assert.deepEqual((await hiddenParts(page)).sort(), expectHidden.sort());
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  });
+}
+
+test("with Reveal on edge off only the keyboard brings the title bar parts back, and the notice is shown once", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#frameless" });
+  try {
+    await page.click("#rail-add");
+    await typeAddress(page, "https://wall.example.com");
+    await page.click("#manifest-advanced > summary");
+    await page.selectOption("#manifest-template", "kiosk");
+    await page.click('#manifest-advanced .me-tab[data-tab="json"]');
+    const draft = JSON.parse(await page.inputValue("#manifest-json"));
+    draft.display = { ...draft.display, revealOnEdge: false };
+    await page.fill("#manifest-json", JSON.stringify(draft));
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+    await page.mouse.move(700, 2);
+    await page.waitForTimeout(600);
+    assert.deepEqual((await hiddenParts(page)).filter((name) => /reveal|-hidden/.test(name)).sort(), ["panel-icons-hidden", "window-controls-hidden"], "the pointer reveals nothing");
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => !document.body.classList.contains("window-controls-hidden"));
+    assert.deepEqual(await hiddenParts(page), []);
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+    await page.keyboard.press("Alt+F");
+    await page.waitForSelector("#menu:not([hidden])");
+    await page.keyboard.press("Escape");
+
+    // Remembered: a new session does not repeat the notice.
+    await page.reload();
+    await page.waitForSelector("#rail-apps button");
+    await page.click("#rail-apps button");
+    await page.waitForFunction(() => document.body.dataset.mode === "app" && document.body.classList.contains("window-controls-hidden"));
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("#toast").isHidden(), true, "the one-time notice is not shown again");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("F11 is plain fullscreen when nothing can be hidden", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    assert.equal(await calls(page, "shell_fullscreen"), 0);
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => document.querySelector("#fullscreen").getAttribute("aria-checked") === "true");
+  } finally { await close(); }
+});
+
+/* ---------- autosave and the JSON editor's editing helpers ---------- */
+
+const setCalls = (page) => page.evaluate(() => window.__calls.filter((call) => call === "set_manifest").length);
+const editStatus = (page) => page.textContent("#manifest-edit-status");
+/** Waits until `count` saves reached the host and the status line says Saved. */
+const savedTimes = (page, count) => page.waitForFunction((n) => window.__calls.filter((call) => call === "set_manifest").length >= n && /^Saved/.test(document.querySelector("#manifest-edit-status").textContent), count);
+const storedManifest = (page, name) => page.evaluate((who) => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === who)?.manifest ?? null, name);
+
+test("Edit manifest saves by itself: toggles at once, text after a pause, and the dialog never closes on save", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close, problems } = await open({ scheme, hash: "#seed" });
+    try {
+      await openEdit(page);
+      assert.equal(await page.locator("#manifest-save, #manifest-edit-cancel").count(), 0, "no Save or Cancel");
+      assert.deepEqual(await page.locator("#manifest-dialog .dlg-actions button").allTextContents(), ["Close"], "a single Close");
+      assert.match(await page.textContent("#manifest-edit-note"), /Changes apply as you edit/);
+      assert.equal(await setCalls(page), 0, "opening the dialog saves nothing");
+
+      await page.setChecked("#sf-edit-display-autoHideSidebar", true);
+      await savedTimes(page, 1);
+      assert.equal((await storedManifest(page, "Docs")).display.autoHideSidebar, true, "a toggle is stored at once");
+      assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true);
+
+      await page.fill("#sf-edit-name", "Docs two");
+      assert.equal(await editStatus(page), "Typing…");
+      assert.equal(await setCalls(page), 1, "text waits for a pause after the last keystroke");
+      await savedTimes(page, 2);
+      assert.equal((await storedManifest(page, "Docs two")).name, "Docs two");
+      await shot(page, `manifest-autosave-${scheme}-desktop`);
+
+      // Closing flushes a change that is still waiting.
+      await page.fill("#sf-edit-name", "Docs three");
+      await page.click("#manifest-close");
+      await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.some((item) => item.name === "Docs three"));
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  }
+});
+
+test("the JSON view never saves half-typed text, shows Typing… then Invalid, and saves once it is valid", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const manifest = JSON.parse(await page.inputValue("#manifest-edit-json"));
+    await page.fill("#manifest-edit-json", '{"name": "Docs", ');
+    assert.equal(await editStatus(page), "Typing…");
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-edit-status").classList.contains("is-error")), false, "no red flash while typing");
+    await page.waitForFunction(() => /^Invalid: /.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-edit-status").classList.contains("is-error")), true);
+    await shot(page, "manifest-invalid-light-desktop");
+
+    manifest.name = "Docs json";
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    assert.equal(await editStatus(page), "Typing…");
+    await savedTimes(page, 1);
+    assert.equal(await setCalls(page), 1, "only the valid text was saved");
+    assert.equal((await storedManifest(page, "Docs json")).name, "Docs json");
+
+    // A pending valid change is flushed when the view changes, before the 800 ms pause is over.
+    manifest.name = "Docs json two";
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    await page.click('#manifest-dialog .me-tab[data-tab="form"]');
+    await page.waitForFunction(() => window.__calls.filter((call) => call === "set_manifest").length >= 2, null, { timeout: 600 });
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the JSON editor keeps indentation, indents with Tab, closes brackets and quotes and removes pairs", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    const caret = () => page.evaluate((id) => document.querySelector(id).selectionStart, area);
+    await page.click(area);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+
+    await page.keyboard.type("{");
+    assert.equal(await page.inputValue(area), "{}", "a brace closes itself");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), "{\n  \n}", "{|} splits onto three lines with one extra level");
+    assert.equal(await caret(), 4);
+    await page.keyboard.type('"name": "Docs",');
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n}', "quotes close and are typed over");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  \n}', "Enter keeps the indentation");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n    \n}');
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  \n}');
+
+    await page.keyboard.type('"shortcuts": [');
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  "shortcuts": []\n}');
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  "shortcuts": [\n    \n  ]\n}', "[|] splits too");
+
+    // Backspace between an empty pair removes both.
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type('{"');
+    assert.equal(await page.inputValue(area), '{""}');
+    await page.keyboard.press("Backspace");
+    assert.equal(await page.inputValue(area), "{}");
+    await page.keyboard.press("Backspace");
+    assert.equal(await page.inputValue(area), "");
+
+    // Tab and Shift+Tab work on a whole selection.
+    await page.fill(area, '{\n"a": 1,\n"b": 2\n}');
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue(area), '  {\n  "a": 1,\n  "b": 2\n  }');
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.inputValue(area), '{\n"a": 1,\n"b": 2\n}');
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("Format and Ctrl+Shift+F reformat the JSON with two spaces, and say why when they cannot", async () => {
+  const { page, close } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    const pretty = '{\n  "name": "Docs",\n  "display": {\n    "addressBar": true\n  }\n}';
+    await page.fill(area, '{"name":"Docs","display":{"addressBar":true}}');
+    await page.click("#manifest-edit-json-format");
+    assert.equal(await page.inputValue(area), pretty);
+    await page.fill(area, '{"name":"Docs","display":{"addressBar":true}}');
+    await page.focus(area);
+    await page.keyboard.press("Control+Shift+F");
+    assert.equal(await page.inputValue(area), pretty, "the shortcut does the same");
+    await page.fill(area, '{ "name": ');
+    await page.click("#manifest-edit-json-format");
+    assert.match(await editStatus(page), /^Invalid: Cannot format/);
+    assert.equal(await page.inputValue(area), '{ "name": ', "a text that does not parse is left alone");
+  } finally { await close(); }
+});
+
+test("the completion list opens by itself in key position and after a colon, and an unknown key reads 'not a manifest field'", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    await page.click(area);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type('{"theme": {"');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.ok((await options(page)).includes("mode"), "a quote in key position opens the keys by itself");
+    await page.keyboard.type('mode"');
+    await page.keyboard.type(":");
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.deepEqual(await options(page), ["light", "dark", "system"], "a colon opens the enum values by itself");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{"theme": {"mode":"light"}}');
+
+    // A setting that lives in the engine, typed as if it were a manifest field.
+    const manifest = JSON.parse('{"name":"Docs","url":"https://docs.example.com","display":{"sidebar":true}}');
+    await page.fill(area, JSON.stringify(manifest));
+    await page.waitForFunction(() => /^Invalid: /.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await editStatus(page), "Invalid: /display/sidebar: not a manifest field");
+    assert.equal(await setCalls(page), 0);
+    await page.waitForFunction(() => /not a manifest field/.test(document.querySelector("#manifest-dialog .me-mark")?.title ?? ""));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the autosaving dialog fits a narrow window in both themes without horizontal scrolling", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close } = await open({ viewport: "mobile", scheme, hash: "#seed" });
+    try {
+      await openEdit(page);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.locator("#manifest-edit-editor .sf-toggles").first().scrollIntoViewIfNeeded();
+      await shot(page, `manifest-form-${scheme}-mobile`);
+      await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+      const box = await page.locator("#manifest-close").boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390, "Close stays inside the window");
+      assert.equal(await page.evaluate(() => { const dialog = document.querySelector("#manifest-dialog"); return dialog.scrollWidth <= dialog.clientWidth; }), true);
+      await shot(page, `manifest-json-${scheme}-mobile`);
+    } finally { await close(); }
+  }
 });
