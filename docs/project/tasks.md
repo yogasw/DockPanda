@@ -42,8 +42,8 @@ Last reviewed: 5 December 2026.
 | Panel layout with revisions and overlap rejection | <span class="st st-done">Done</span> | M2 | Windows CI, two-panel layout |
 | SSE event stream with replay | <span class="st st-done">Done</span> | M2 | [Events](../reference/events) |
 | Pair a website: CORS allowlist and Private Network Access | <span class="st st-done">Done</span> | M2 | Released in [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); API tests for preflight, refusal and allowed origins |
-| Connect a site or app: Allow / Deny, per-origin grants, CORS and Private Network Access | <span class="st st-progress">In progress</span> | M2 | [Connect a site or app](../guide/connect-a-site) |
-| Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-progress">In progress</span> | M2 | SDK and API tests exist; shared fixtures pending |
+| Connect a site or app: Allow / Deny, per-origin grants, CORS and Private Network Access | <span class="st st-done">Done</span> | M2 | [Connect a site or app](../guide/connect-a-site) |
+| Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-done">Done</span> | M2 | `contracts/fixtures` replayed by the API and the SDK in CI |
 | Remaining events: fullscreen, badge, notification, capabilities changed | <span class="st st-open">Open</span> | M2 | Defined in the plan, not emitted yet |
 | `dockpanda://open?url=` deep link, validated in core, no token needed | <span class="st st-done">Done</span> | M2 | Registered by the installers since [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); core tests; `shortcut=` links in the app shell |
 
@@ -54,7 +54,7 @@ Last reviewed: 5 December 2026.
 | Built-in shell: address bar, navigation, profile picker | <span class="st st-done">Done</span> | M3 | [Windows CI job](https://github.com/yogasw/DockPanda/actions/runs/47363459116/job/145146863655) |
 | Custom shell kit and `cargo xtask doctor/dev/build` | <span class="st st-done">Done</span> | M3 | [Build your own launcher](../guide/build-your-own) |
 | Add Server dashboard example | <span class="st st-progress">In progress</span> | M3 | Proxy tests pass with a mock API; GUI test with the installed app is open |
-| UI/UX acceptance: keyboard, reduced motion, dense dock, failure state | <span class="st st-open">Open</span> | M3 | Test plan in the implementation plan |
+| UI/UX acceptance: keyboard, reduced motion, dense dock, failure state | <span class="st st-done">Done</span> | M3 | `tests/shell-ux.spec.mjs` runs in the verify job (desktop, small and mobile viewports, contrast, overflow) |
 
 ## M4: Extra capabilities
 
@@ -62,7 +62,9 @@ Last reviewed: 5 December 2026.
 |---|---|---|---|
 | OS notifications, per-panel audio, badges | <span class="st st-open">Open</span> | M4 | Offline fixture exists; real Slack and OS permission results missing |
 | Recipes (site integration packages) | <span class="st st-open">Open</span> | M4 | Fixture in `examples/recipe-fixture` |
-| Native application panels | <span class="st st-open">Open</span> | M4 | Backend reports the capability as unavailable |
+| Native application panels (Windows) | <span class="st st-progress">In progress</span> | M4 | API, SDK and host code built by the Windows job; embedding a real app window still needs a desktop session |
+| Window controls, tray, close to tray, desktop shortcut via API and SDK | <span class="st st-progress">In progress</span> | M4 | API and SDK tests; host code compiles on all desktop targets; tray behavior needs a desktop session |
+| Fullscreen, badge, notification and capability events | <span class="st st-done">Done</span> | M4 | [Events](../reference/events); fixtures replayed in CI |
 | Slack Web in a panel with notifications | <span class="st st-blocked">Blocked</span> | M4 | Needs test accounts and a desktop session |
 | Extensions on macOS and Linux | <span class="st st-blocked">Blocked</span> | M4 | Waiting on the engine decision in M0 |
 
