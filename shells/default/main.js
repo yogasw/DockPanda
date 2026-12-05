@@ -1108,7 +1108,11 @@ $("#ask-allow").addEventListener("click", () => answerAsk(true));
 $("#ask-deny").addEventListener("click", () => answerAsk(false));
 // The card needs an answer: Escape and the backdrop do not dismiss it.
 askDialog.addEventListener("cancel", (event) => event.preventDefault());
-listen("permission-requested", ({ payload }) => showAsk(payload));
+listen("permission-requested", ({ payload }) => {
+  console.info("[dockpanda] permission request", payload && payload.origin);
+  toast(`Permission request from ${siteHost(payload.origin)}`, "ok");
+  showAsk(payload);
+});
 
 /* ---------- About and updates ---------- */
 
