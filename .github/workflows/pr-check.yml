@@ -108,6 +108,11 @@ jobs:
           npm --prefix sdk ci
           npm --prefix sdk test
           npm --prefix examples/add-server-dashboard test
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.docs_only != 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/package.json') }}
       - name: Shell UX acceptance
         if: needs.changes.outputs.docs_only != 'true'
         env:
@@ -362,11 +367,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('Cargo.lock', '.github/gradle/central-mirror.gradle', 'crates/dockpanda-host/tauri.conf.json') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Stage version metadata
         run: python3 scripts/stage-version.py
       - name: Add Android Rust targets
@@ -399,11 +412,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('Cargo.lock', '.github/gradle/central-mirror.gradle', 'crates/dockpanda-host/tauri.conf.json') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Stage version metadata
         run: python3 scripts/stage-version.py
       - name: Add Android Rust targets
