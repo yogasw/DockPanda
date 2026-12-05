@@ -119,7 +119,8 @@
             ],
             "window": {
               "closeToTray": false,
-              "pinchZoom": true
+              "pinchZoom": true,
+              "offlineCache": true
             },
             "permissions": [
               "theme"
@@ -252,7 +253,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -315,7 +317,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -417,7 +420,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"
@@ -516,7 +520,8 @@
           ],
           "window": {
             "closeToTray": false,
-            "pinchZoom": true
+            "pinchZoom": true,
+            "offlineCache": true
           },
           "permissions": [
             "theme"

@@ -136,6 +136,9 @@ pub struct WindowOptions {
     /// Browser-like page zoom in the app's panel: touchpad pinch, Ctrl+wheel,
     /// Ctrl+plus/minus and Ctrl+0. Defaults to `true`.
     pub pinch_zoom: bool,
+    /// Keep a small offline copy of the app's start page and static files so the
+    /// app still opens while its server is unreachable. Defaults to `true`.
+    pub offline_cache: bool,
 }
 
 impl Default for WindowOptions {
@@ -145,6 +148,7 @@ impl Default for WindowOptions {
             height: None,
             close_to_tray: false,
             pinch_zoom: true,
+            offline_cache: true,
         }
     }
 }
@@ -543,6 +547,7 @@ impl Manifest {
         }
         window.insert("closeToTray".into(), json!(self.window.close_to_tray));
         window.insert("pinchZoom".into(), json!(self.window.pinch_zoom));
+        window.insert("offlineCache".into(), json!(self.window.offline_cache));
         out.insert("window".into(), Value::Object(window));
         if let Some(theme) = &self.theme {
             out.insert(
@@ -727,7 +732,7 @@ fn parse_window(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
     };
     c.only_known(
         window,
-        &["width", "height", "closeToTray", "pinchZoom"],
+        &["width", "height", "closeToTray", "pinchZoom", "offlineCache"],
         "/window",
     );
     let mut size = |key: &str| -> Option<u32> {
@@ -752,6 +757,7 @@ fn parse_window(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
     m.window.height = size("height");
     m.window.close_to_tray = c.flag(window, "closeToTray", "/window");
     m.window.pinch_zoom = c.flag_or(window, "pinchZoom", "/window", true);
+    m.window.offline_cache = c.flag_or(window, "offlineCache", "/window", true);
 }
 
 fn parse_permissions(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
@@ -1021,6 +1027,29 @@ impl PersistedState {
             })
     }
 
+    /// Whether the host keeps an offline copy for a page panel for `url` under
+    /// `profile_id` (`window.offlineCache`). Only apps and shortcuts have the
+    /// setting: the panel belongs to the web shortcuts that open the same address
+    /// with the same profile, and the copy is kept unless one of them turned it
+    /// off. A panel no shortcut owns (a plain address, an API-opened panel) keeps
+    /// no copy.
+    pub fn offline_cache_for(&self, url: &str, profile_id: Uuid) -> bool {
+        let Ok(wanted) = validate_web_url(url) else {
+            return false;
+        };
+        let mut owners = self
+            .shortcuts
+            .iter()
+            .filter(|(_, s)| s.kind != ShortcutKind::Native && s.profile_id == profile_id)
+            .filter(|(_, s)| validate_web_url(&s.url).is_ok_and(|own| own == wanted))
+            .peekable();
+        owners.peek().is_some()
+            && owners.all(|(id, _)| {
+                self.manifest_of(*id)
+                    .map_or(true, |manifest| manifest.window.offline_cache)
+            })
+    }
+
     /// Creates (`target` is `None`) or replaces a shortcut from a manifest.
     /// Nothing changes when anything fails, so no stray profile is left.
     pub fn apply_manifest(
@@ -1212,6 +1241,48 @@ mod tests {
             "another profile"
         );
         assert!(state.pinch_zoom_for("not a url", profile));
+    }
+
+    #[test]
+    fn an_app_keeps_an_offline_copy_unless_it_turned_it_off() {
+        let (mut state, id) = state_with_shortcut();
+        let url = state.shortcuts[&id].url.clone();
+        let profile = state.shortcuts[&id].profile_id;
+        assert!(state.offline_cache_for(&url, profile), "on by default");
+        assert!(
+            !state.offline_cache_for("https://other.example.com", profile),
+            "a plain address is no app: no copy"
+        );
+        assert!(
+            !state.offline_cache_for(&url, Uuid::new_v4()),
+            "another profile"
+        );
+        assert!(!state.offline_cache_for("not a url", profile));
+        let mut manifest = state.manifest_of(id).unwrap();
+        manifest.window.offline_cache = false;
+        state.shortcuts.get_mut(&id).unwrap().manifest = Some(manifest);
+        assert!(!state.offline_cache_for(&url, profile), "turned off");
+        assert!(
+            !state.offline_cache_for(url.trim_end_matches('/'), profile),
+            "same address, normalized"
+        );
+    }
+
+    #[test]
+    fn the_offline_switch_is_a_validated_window_flag() {
+        let m = parse(json!({ "name": "a", "url": "https://a.example.com" })).unwrap();
+        assert!(m.window.offline_cache && m.to_value()["window"]["offlineCache"] == json!(true));
+        let off = parse(json!({
+            "name": "a", "url": "https://a.example.com", "window": { "offlineCache": false }
+        }))
+        .unwrap();
+        assert!(!off.window.offline_cache);
+        assert_eq!(
+            pointers(json!({
+                "name": "a", "url": "https://a.example.com", "window": { "offlineCache": "yes" }
+            })),
+            ["/window/offlineCache"]
+        );
     }
 
     #[test]

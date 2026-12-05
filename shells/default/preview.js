@@ -71,7 +71,7 @@ const DISPLAY_KEYS = ["standalone", "addressBar", "fullscreen", "autoHideSidebar
 const DISPLAY_DEFAULT_ON = ["autoHideSidebar", "autoHideHeader", "revealOnEdge", "hideWindowControls", "hidePanelIcons"];
 function previewNormalizeManifest(input) {
   const display = Object.fromEntries(DISPLAY_KEYS.map((key) => [key, input.display && input.display[key] != null ? Boolean(input.display[key]) : DISPLAY_DEFAULT_ON.includes(key)]));
-  return { ...input, schema: "dockpanda.manifest/v1", display, shortcuts: input.shortcuts ?? [], window: { closeToTray: false, pinchZoom: true, ...(input.window ?? {}) }, permissions: input.permissions ?? [] };
+  return { ...input, schema: "dockpanda.manifest/v1", display, shortcuts: input.shortcuts ?? [], window: { closeToTray: false, pinchZoom: true, offlineCache: true, ...(input.window ?? {}) }, permissions: input.permissions ?? [] };
 }
 function previewValidateManifest(input) {
   const errors = [];

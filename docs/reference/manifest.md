@@ -101,6 +101,7 @@ The shell handles these keys while the shell has the keyboard focus, like `Ctrl+
 | `width`, `height` | none | Preferred window size, whole numbers from 200 to 10000. |
 | `closeToTray` | `false` | Closing the window hides it to the tray. |
 | `pinchZoom` | `true` | Page zoom works like a normal browser in the app's panel: a touchpad pinch, Ctrl+wheel, Ctrl+plus and Ctrl+minus zoom the page and Ctrl+0 resets it. Set it to `false` for a page that must never zoom. The desktop host applies it when the app's panel opens (Windows today); reopen the app after changing it. |
+| `offlineCache` | `true` | Keep a small offline copy of the app's start page and same-origin static files (HTML, CSS, scripts, images, fonts; never API answers) so the app still opens while its server is unreachable. Applies to apps and shortcuts; a website opened by address keeps no copy. Reopen the app after changing it; **Clear offline cache** in the menu forgets the copy. See [Offline](../guide/offline.md). |
 
 `width`, `height` and `closeToTray` are stored and returned for hosts that size a window per app. The built-in shell does not apply them yet; the global equivalents are under **Settings**.
 

@@ -78,6 +78,8 @@ export interface ManifestWindow {
   closeToTray: boolean;
   /** Browser-like page zoom in the app's panel (touchpad pinch, Ctrl+wheel, Ctrl+plus/minus, Ctrl+0). Defaults to `true`. */
   pinchZoom: boolean;
+  /** Keep an offline copy of the app's start page and static files so it still opens while its server is unreachable. Defaults to `true`. */
+  offlineCache: boolean;
 }
 /** A `dockpanda.manifest/v1` document as the server returns it: every default is filled in. Unknown top-level keys are kept. */
 export interface Manifest {
