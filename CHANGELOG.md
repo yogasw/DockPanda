@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- The macOS app bundle now uses ad-hoc signing to prevent Apple Silicon from reporting it as damaged, and the CI job has been updated to verify that the app still launches successfully. ([#92](https://github.com/yogasw/DockPanda/pull/92))
+- The software version has been bumped to 0.4.4 for the next release, which includes macOS ad-hoc signing. ([#93](https://github.com/yogasw/DockPanda/pull/93))
+- fix(macos): sign the app bundle ad hoc so Apple Silicon does not call it damaged ([#92](https://github.com/yogasw/DockPanda/pull/92))
 
 ## v0.4.3 (2026-12-05)
 
