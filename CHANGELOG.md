@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- feat: full custom theme for the shell through the SDK ([#63](https://github.com/yogasw/DockPanda/pull/63))
+- Disabling the WebView2 zoom control on Windows page panels allows pinch and wheel gestures to reach the page instead of triggering browser zoom. ([#68](https://github.com/yogasw/DockPanda/pull/68))
+- Connected web apps can now dynamically customize the entire look, mode, and styling of the DockPanda shell at runtime using new API endpoints and SDK methods. ([#63](https://github.com/yogasw/DockPanda/pull/63))
 
 ## v0.4.1 (2026-12-05)
 
