@@ -7,6 +7,7 @@ mod inspect;
 mod installed;
 mod manifest;
 mod panels;
+pub mod probe;
 mod theme;
 pub mod update;
 mod window;

@@ -118,6 +118,7 @@ pub fn run() {
             set_settings,
             pending_ask,
             resolve_ask,
+            probe_server,
             site_policy,
             set_site_policy,
             list_native_apps,
@@ -1358,6 +1359,23 @@ fn resolve_ask(
 ) -> Result<dockpanda_api::OriginPrompt, String> {
     ensure_trusted_shell(&window)?;
     api.resolve_ask(&request_id, allow)
+}
+
+/// Does the app's server answer? Updates the connection state pages can read, and
+/// returns it with the plain hint the shell shows ("Check your VPN connection or the
+/// server."). The probe blocks, so it runs on the blocking pool.
+#[tauri::command]
+async fn probe_server(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    url: String,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    let state = tauri::async_runtime::spawn_blocking(move || dockpanda_api::probe::probe(&url))
+        .await
+        .map_err(|e| e.to_string())?;
+    api.set_connectivity(state);
+    Ok(serde_json::json!({ "state": state, "hint": state.hint() }))
 }
 
 /// The remembered decision for the current page's origin (`allow`, `block`, or none
