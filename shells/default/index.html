@@ -29,70 +29,103 @@
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
       <symbol id="i-app" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-tray" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h5l1 2h6l1-2h5"/></symbol>
+      <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M6 18h12M12 5v9M8 10l4 4 4-4"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     </defs>
   </svg>
 
-  <div class="shell" aria-label="DockPanda browser" role="application">
-    <header class="toolbar">
-      <div class="nav-group" role="group" aria-label="Navigation">
-        <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
-        <button class="icon-btn" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
-        <button class="icon-btn" id="reload" type="button" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg></button>
+  <div class="shell" aria-label="DockPanda" role="application">
+    <nav class="rail" id="rail" aria-label="Apps">
+      <button class="rail-btn rail-home" id="rail-home" type="button" aria-label="Home" data-label="Home" aria-current="page"><span class="rail-mark" aria-hidden="true">D</span></button>
+      <hr class="rail-sep" aria-hidden="true">
+      <ul class="rail-apps" id="rail-apps" aria-label="Your apps"></ul>
+      <button class="rail-btn rail-add" id="rail-add" type="button" aria-label="Add server" data-label="Add server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </nav>
+
+    <div class="main">
+    <header class="toolbar" id="toolbar">
+      <div class="identity" id="identity">
+        <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
+        <span class="identity-name" id="identity-name">Home</span>
       </div>
-      <div class="app-title" id="app-title" hidden>
-        <span class="app-title-icon" id="app-title-icon" aria-hidden="true"></span>
-        <span class="app-title-name" id="app-title-name"></span>
-        <button class="icon-btn" id="app-show-address" type="button" aria-label="Show address bar" title="Show address bar (Ctrl+L)"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></button>
-      </div>
-      <form class="address-form" id="address-form" role="search" novalidate>
+      <button class="chip-btn" id="profile-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-pop" title="Profile">
+        <span class="avatar" id="profile-avatar" aria-hidden="true">d</span>
+        <span class="chip-label" id="profile-label">default</span>
+        <svg class="icon caret" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
+      <form class="address-form" id="address-form" role="search" novalidate hidden>
         <label class="sr-only" for="address">Address</label>
         <svg class="icon address-icon" aria-hidden="true"><use href="#i-globe"/></svg>
-        <input id="address" type="text" inputmode="url" enterkeyhint="go" placeholder="Search or enter a web address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+        <input id="address" type="text" inputmode="url" enterkeyhint="go" placeholder="Search or enter a web address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false">
       </form>
-      <label class="select-wrap profile-wrap" title="Profile">
-        <span class="sr-only">Profile</span>
-        <svg class="icon lead" aria-hidden="true"><use href="#i-user"/></svg>
-        <select id="profile" aria-label="Profile"></select>
-      </label>
+      <span class="toolbar-spacer" id="toolbar-spacer"></span>
+      <div class="nav-group" role="group" aria-label="Navigation" id="nav-group">
+        <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <button class="icon-btn nav-forward" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
+        <button class="icon-btn" id="reload" type="button" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg></button>
+      </div>
       <button class="icon-btn" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="update-dot" id="menu-button-dot" hidden></span></button>
       <div class="progress" id="progress" aria-hidden="true"></div>
     </header>
 
-    <div class="menu" id="menu" role="menu" aria-label="Launcher menu" hidden>
-      <div class="menu-nav" role="group" aria-label="Navigation">
-        <button class="menu-item compact" role="menuitem" type="button" data-nav="back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>Back</span></button>
-        <button class="menu-item compact" role="menuitem" type="button" data-nav="forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
-        <button class="menu-item compact" role="menuitem" type="button" data-nav="reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg><span>Reload</span></button>
+    <div class="popover menu" id="menu" role="menu" aria-label="DockPanda menu" hidden>
+      <button class="menu-item" role="menuitem" type="button" id="menu-home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles</span></button>
+      <div id="menu-app-group" hidden>
+        <hr class="menu-sep">
+        <p class="menu-label" id="menu-app-label">This app</p>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-address"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Show address bar</span><span class="menu-state" id="menu-address-state"></span></button>
+        <button class="menu-item" role="menuitem" type="button" id="menu-desktop"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Create desktop shortcut</span></button>
+        <button class="menu-item narrow-only" role="menuitem" type="button" id="menu-forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
       </div>
-      <div class="menu-profile">
-        <label for="profile-menu">Profile</label>
-        <select id="profile-menu" aria-label="Profile"></select>
+      <div id="menu-settings-group" hidden>
+        <hr class="menu-sep">
+        <p class="menu-label">Window</p>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-tray"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Close to tray</span><span class="menu-state" id="setting-tray-state">Off</span></button>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-minimized"><svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Start minimized</span><span class="menu-state" id="setting-minimized-state">Off</span></button>
       </div>
       <hr class="menu-sep">
-      <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
-      <button class="menu-item" role="menuitem" type="button" id="menu-add-profile"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Create profile</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
       <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state"></span></button>
       <hr class="menu-sep">
-      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Local API</span></button>
-      <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Check for updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
+    </div>
+
+    <div class="popover profile-pop" id="profile-pop" role="menu" aria-label="Profile" hidden>
+      <p class="menu-label" id="profile-pop-label">Profile</p>
+      <div id="profile-list" role="group" aria-labelledby="profile-pop-label"></div>
+      <hr class="menu-sep">
+      <button class="menu-item" role="menuitem" type="button" id="profile-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New profile…</span></button>
     </div>
 
     <main class="stage" id="stage" data-view="start">
       <section class="start" id="start" aria-labelledby="start-title">
         <div class="hero">
           <div class="mark" aria-hidden="true">D</div>
-          <div>
+          <div class="hero-text">
             <h1 id="start-title">DockPanda</h1>
-            <p class="muted">Type a web address above and press Enter, or open one of your servers.</p>
+            <p class="muted">Your apps, each with its own profile.</p>
           </div>
         </div>
+        <form class="home-open" id="home-form" role="search" novalidate>
+          <label class="sr-only" for="home-address">Open a website</label>
+          <svg class="icon address-icon" aria-hidden="true"><use href="#i-globe"/></svg>
+          <input id="home-address" type="text" inputmode="url" enterkeyhint="go" placeholder="Open a website — type an address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn btn-primary" type="submit">Open</button>
+        </form>
         <div class="section-head">
-          <h2>Servers <span class="count" id="shortcut-count" hidden></span></h2>
+          <h2>Apps <span class="count" id="shortcut-count" hidden></span></h2>
           <button class="btn btn-quiet" type="button" id="start-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
         </div>
-        <ul class="grid" id="shortcuts" aria-label="Saved servers"></ul>
-        <p class="muted empty" id="shortcuts-empty" hidden>No servers yet. Add one to get a one-tap shortcut here.</p>
+        <ul class="grid" id="shortcuts" aria-label="Saved apps"></ul>
+        <p class="muted empty" id="shortcuts-empty" hidden>No apps yet. Add a server to get a one-tap app in the rail.</p>
       </section>
 
       <section class="error-state" id="error-state" aria-labelledby="error-title" hidden>
@@ -108,11 +141,14 @@
         </div>
       </section>
 
-      <section class="panel-preview" id="panel-preview" aria-hidden="true" hidden>
-        <p class="muted">Preview mode: the page would be shown here.</p>
-        <p class="panel-preview-url" id="panel-preview-url"></p>
+      <section class="app-backdrop" id="panel-preview" aria-hidden="true" hidden>
+        <span class="backdrop-icon" id="backdrop-icon"></span>
+        <strong class="backdrop-name" id="backdrop-name"></strong>
+        <span class="backdrop-url" id="panel-preview-url"></span>
+        <span class="backdrop-note" id="backdrop-note"></span>
       </section>
     </main>
+    </div>
 
     <p class="preview-note" id="preview-note" role="note" hidden>Preview mode — the desktop bridge is not available, so servers and settings are kept in this browser only.</p>
     <p class="toast" id="toast" role="alert" hidden></p>
@@ -123,74 +159,125 @@
   <dialog id="server-dialog" aria-labelledby="server-title">
     <form id="server-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="server-title">Add server</h2><button class="icon-btn" id="server-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <div class="chips" role="group" aria-label="Presets">
+      <div class="seg" id="server-tabs" hidden role="tablist" aria-label="What to add">
+        <button class="seg-btn" type="button" role="tab" id="tab-web" data-tab="web" aria-selected="true">Website</button>
+        <button class="seg-btn" type="button" role="tab" id="tab-native" data-tab="native" aria-selected="false">Desktop app</button>
+      </div>
+      <div class="chips" data-pane="web" role="group" aria-label="Presets">
         <span class="chips-label">Quick add</span>
         <button class="chip" id="preset-wick" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>wick</button>
       </div>
-      <p class="hint" id="preset-hint" hidden>Wick is paired when you save, so its page can use this app’s local API. You can unpair it later in Local API.</p>
-      <div class="field"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
-      <div class="app-preview" id="app-preview" aria-live="polite" hidden>
+      <p class="hint" data-pane="web" id="preset-hint" hidden>Wick asks your permission the first time it connects. You can disconnect it later in Connected apps.</p>
+      <div class="field" data-pane="web"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+      <div class="app-preview" data-pane="web" id="app-preview" aria-live="polite" hidden>
         <span class="app-preview-icon" id="app-preview-icon" aria-hidden="true"></span>
         <span class="app-preview-text"><strong id="app-preview-name"></strong><small id="app-preview-note"></small></span>
       </div>
+      <div class="native-pane" data-pane="native" hidden>
+        <div class="native-head"><strong>Running apps</strong><button class="btn btn-quiet" id="native-refresh" type="button">Refresh</button></div>
+        <div class="pick-list" id="native-apps" role="listbox" aria-label="Running apps"></div>
+        <div class="native-head" id="native-windows-head" hidden><strong>Windows</strong></div>
+        <div class="pick-list" id="native-windows" role="listbox" aria-label="Windows of the selected app"></div>
+        <div class="field" id="native-title-field" hidden><label for="native-title">Reopen the window whose title contains <small>(optional)</small></label><input id="native-title" maxlength="256" autocomplete="off" placeholder="Any window of this app"></div>
+        <p class="hint">The app’s own window is shown inside this launcher. Closing the panel gives the window back to the desktop; the app keeps running.</p>
+        <p class="form-status" id="native-status" role="status" aria-live="polite"></p>
+      </div>
       <div class="field"><label for="server-name">Name</label><input id="server-name" maxlength="128" autocomplete="off" required></div>
-      <div class="field"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
-      <label class="switch-row" for="server-isolated"><span><strong>Separate profile</strong><small>Keeps its own cookies and sign-ins, so it never shares them with other sites.</small></span><input id="server-isolated" type="checkbox" role="switch"></label>
-      <label class="switch-row" for="server-standalone"><span><strong>Open as app (no address bar)</strong><small>Shows the site on its own, like an installed app. Press Ctrl+L to show the address bar.</small></span><input id="server-standalone" type="checkbox" role="switch"></label>
+      <div class="field" data-pane="web"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
+      <label class="switch-row" data-pane="web" for="server-isolated"><span><strong>Separate profile</strong><small>Keeps its own cookies and sign-ins, so it never shares them with other apps.</small></span><input id="server-isolated" type="checkbox" role="switch"></label>
+      <label class="switch-row" data-pane="web" for="server-desktop" id="server-desktop-row"><span><strong>Create desktop shortcut</strong><small>Adds an icon to your desktop that opens straight into this app.</small></span><input id="server-desktop" type="checkbox" role="switch" checked></label>
+      <label class="switch-row" data-pane="web" for="server-address"><span><strong>Show address bar</strong><small>Off by default, so the app feels like an app. You can change it later from the menu.</small></span><input id="server-address" type="checkbox" role="switch"></label>
       <label class="switch-row" for="server-fullscreen"><span><strong>Open in fullscreen</strong><small>Hides the launcher chrome. Press Esc to leave.</small></span><input id="server-fullscreen" type="checkbox" role="switch"></label>
       <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>
     </form>
   </dialog>
 
-  <!-- Create profile -->
+  <!-- Profiles -->
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <form id="profile-form" class="dlg" novalidate>
-      <div class="dlg-head"><h2 id="profile-title">Create profile</h2><button class="icon-btn" id="profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">A profile keeps its own cookies and sign-ins, so you can use two accounts side by side.</p>
-      <div class="field"><label for="profile-name">Profile name</label><input id="profile-name" maxlength="64" required autocomplete="off"></div>
+      <div class="dlg-head"><h2 id="profile-title">Profiles</h2><button class="icon-btn" id="profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">A profile keeps its own cookies, sign-ins and history, so you can use two accounts side by side. Each app has one; switch it from the header.</p>
+      <ul class="profile-rows" id="profile-rows" aria-label="Profiles"></ul>
+      <div class="field"><label for="profile-name">New profile</label><div class="input-row"><input id="profile-name" maxlength="64" placeholder="Name, for example work" autocomplete="off" required><button class="btn btn-primary" type="submit">Create</button></div></div>
       <p class="form-status" id="profile-status" role="status" aria-live="polite"></p>
-      <div class="dlg-actions"><button class="btn btn-primary" type="submit">Create profile</button></div>
     </form>
   </dialog>
 
-  <!-- Local API -->
-  <dialog id="api-dialog" aria-labelledby="api-title">
-    <div class="dlg">
-      <div class="dlg-head"><h2 id="api-title">Local API</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">Apps on this device can open pages through the loopback API with this token. Keep it private.</p>
-      <div class="field"><label for="api-endpoint">Endpoint</label>
-        <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-      <div class="field"><label for="api-token">Bearer token</label>
-        <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-      <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
-      <hr class="sep">
-      <h3>Paired websites</h3>
-      <p class="muted">Only these websites can call the local API from the browser. Pair a site, then paste the token into its settings.</p>
-      <ul class="origin-list" id="origin-list" aria-label="Paired websites"></ul>
-      <p class="muted empty" id="origin-empty" hidden>No websites paired yet.</p>
-      <form class="input-row" id="origin-form" novalidate>
-        <label class="sr-only" for="origin-input">Website to pair</label>
-        <input id="origin-input" type="text" inputmode="url" placeholder="https://wick.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
-        <button class="btn btn-primary" type="submit">Add</button>
-      </form>
-      <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
+  <!-- About and updates -->
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <div class="dlg about">
+      <div class="dlg-head"><span></span><button class="icon-btn" id="about-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="mark big" aria-hidden="true">D</div>
+      <h2 id="about-title">DockPanda</h2>
+      <p class="about-version" id="about-version">Version</p>
+      <p class="muted" id="about-platform"></p>
+      <div class="about-update" aria-live="polite">
+        <p class="update-versions" id="update-versions" hidden><span id="update-current"></span><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><strong id="update-latest"></strong><small id="update-size"></small></p>
+        <p class="muted" id="update-message"></p>
+        <div class="update-notes" id="update-notes" tabindex="0" role="region" aria-label="Release notes" hidden></div>
+        <div class="update-progress" id="update-progress" hidden>
+          <progress id="update-bar" max="100" aria-label="Download progress"></progress>
+          <small id="update-progress-text"></small>
+        </div>
+        <p class="form-status" id="update-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="about-actions">
+        <button class="btn" id="update-check" type="button">Check for updates</button>
+        <button class="btn btn-primary" id="update-install" type="button" hidden>Update now</button>
+        <button class="btn btn-quiet" id="update-reinstall" type="button" title="Download this version again, verify it and install it over the current one">Reinstall this version</button>
+      </div>
+      <p class="about-links">
+        <button class="link-btn" type="button" data-link="notes">Release notes</button>
+        <button class="link-btn" type="button" data-link="docs">Documentation</button>
+        <button class="link-btn" type="button" data-link="source">Source</button>
+      </p>
     </div>
   </dialog>
 
-  <!-- Update -->
-  <dialog id="update-dialog" aria-labelledby="update-title">
+  <!-- Connected apps -->
+  <dialog id="api-dialog" aria-labelledby="api-title">
     <div class="dlg">
-      <div class="dlg-head"><h2 id="update-title">Update</h2><button class="icon-btn" id="update-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="update-versions" id="update-versions" hidden><span id="update-current"></span><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><strong id="update-latest"></strong><small id="update-size"></small></p>
-      <p class="muted" id="update-message">Checking for updates…</p>
-      <div class="update-notes" id="update-notes" tabindex="0" role="region" aria-label="Release notes" hidden></div>
-      <div class="update-progress" id="update-progress" hidden>
-        <progress id="update-bar" max="100" aria-label="Download progress"></progress>
-        <small id="update-progress-text"></small>
+      <div class="dlg-head"><h2 id="api-title">Connected apps</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">Sites and apps you allowed to open pages and manage panels and shortcuts. Disconnect one to take its access back.</p>
+      <ul class="grant-list" id="grant-list" aria-label="Connected apps"></ul>
+      <p class="muted empty" id="grant-empty" hidden>No apps are connected. An app that uses the DockPanda SDK asks for your permission the first time.</p>
+      <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
+      <hr class="sep">
+      <details class="advanced" id="api-advanced">
+        <summary>Advanced (for developers)</summary>
+        <p class="muted">Scripts on this device can call the loopback API directly with this token. Keep it private. Apps should use the SDK and ask for permission instead.</p>
+        <div class="field"><label for="api-endpoint">Endpoint</label>
+          <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+        <div class="field"><label for="api-token">Master token</label>
+          <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
+        <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
+      </details>
+    </div>
+  </dialog>
+
+  <!-- Connect request: an app asks, the user answers -->
+  <dialog id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-origin">
+    <div class="dlg connect-card">
+      <div class="connect-head">
+        <span class="connect-icon" id="connect-icon" aria-hidden="true"></span>
+        <div>
+          <h2 id="connect-title">An app wants to connect</h2>
+          <p class="connect-origin" id="connect-origin"></p>
+        </div>
       </div>
-      <p class="form-status" id="update-status" role="status" aria-live="polite"></p>
-      <div class="dlg-actions"><button class="btn" id="update-later" type="button">Close</button><button class="btn btn-primary" id="update-install" type="button" hidden>Update now</button></div>
+      <p class="muted" id="connect-lead">If you allow it, it will be able to:</p>
+      <ul class="connect-can">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Open pages in DockPanda</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Manage panels: show, hide, move and close them</li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Create and change shortcuts</li>
+      </ul>
+      <p class="muted">You can disconnect it any time in Connected apps.</p>
+      <p class="form-status" id="connect-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions">
+        <button class="btn" id="connect-deny" type="button">Deny</button>
+        <button class="btn btn-primary" id="connect-allow" type="button">Allow</button>
+      </div>
     </div>
   </dialog>
 

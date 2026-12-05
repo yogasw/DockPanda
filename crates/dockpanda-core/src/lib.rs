@@ -1,10 +1,19 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+mod connect;
 mod deeplink;
+pub mod native;
+pub mod os_shortcut;
 mod store;
 pub mod update;
 
+pub use connect::{
+    hash_token, local_origin, new_grant_token, unix_now, validate_connect_name, ConnectBroker,
+    ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant, DENY_COOLDOWN_SECS,
+    LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+};
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
+pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
@@ -14,8 +23,6 @@ use uuid::Uuid;
 
 pub const STORE_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE_NAME: &str = "default";
-/// Upper bound on paired websites, so a bad client cannot grow the state file.
-pub const MAX_ALLOWED_ORIGINS: usize = 32;
 /// Upper bound on a stored shortcut icon (the whole `data:` URL).
 pub const MAX_ICON_BYTES: usize = 256 * 1024;
 const ICON_PREFIXES: [&str; 5] = [
@@ -58,6 +65,25 @@ pub struct Shortcut {
     /// (no address bar) where the host supports it.
     #[serde(default)]
     pub standalone: bool,
+    /// Shows the address bar for this app in the built-in shell. Off by
+    /// default: an installed app feels like an app, not a browser tab.
+    #[serde(default)]
+    pub show_address_bar: bool,
+    /// `web` opens `url` in a page panel; `native` embeds a desktop app's
+    /// window found through `native`. Saved state without a kind is `web`.
+    #[serde(default)]
+    pub kind: ShortcutKind,
+    /// What a `native` shortcut reopens. `url` stays empty for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<NativeTarget>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ShortcutKind {
+    #[default]
+    Web,
+    Native,
 }
 
 /// Everything the launcher can set when it saves a site, in one place so the
@@ -71,6 +97,7 @@ pub struct NewShortcut {
     pub icon: Option<String>,
     pub theme_color: Option<String>,
     pub standalone: bool,
+    pub show_address_bar: bool,
     /// Creates a profile of its own (`app-<slug>`) and uses it; cannot be
     /// combined with `profile`.
     pub isolated: bool,
@@ -95,10 +122,26 @@ pub struct PersistedState {
     pub schema_version: u32,
     pub profiles: BTreeMap<Uuid, Profile>,
     pub shortcuts: BTreeMap<Uuid, Shortcut>,
-    /// Websites paired by the user. Only these origins may call the loopback
-    /// API from a browser page (CORS). Absent in older state files.
-    #[serde(default)]
+    /// Legacy paired-websites list. Read only to migrate into `grants`
+    /// ([`PersistedState::migrate_allowed_origins`]); never written back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_origins: Vec<String>,
+    /// Sites and apps the user allowed to use the local API, one per origin.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+    /// Desktop window behavior the user (or a connected app) chose.
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// App-wide window behavior. Both options only matter on the desktop host.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Closing the main window hides it to the system tray instead of quitting.
+    pub close_to_tray: bool,
+    /// The main window stays hidden (in the tray) when the app starts.
+    pub start_minimized: bool,
 }
 
 impl Default for PersistedState {
@@ -113,6 +156,8 @@ impl Default for PersistedState {
             profiles: [(id, profile)].into(),
             shortcuts: BTreeMap::new(),
             allowed_origins: Vec::new(),
+            grants: Vec::new(),
+            settings: Settings::default(),
         }
     }
 }
@@ -133,14 +178,18 @@ pub enum DomainError {
     ShortcutNotFound,
     #[error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com")]
     InvalidOrigin,
-    #[error("too many paired websites")]
-    TooManyOrigins,
+    #[error("too many connected apps")]
+    TooManyGrants,
+    #[error("app name must be 1 to 64 characters without control characters")]
+    InvalidConnectName,
     #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
     InvalidThemeColor,
     #[error("isolated and profile cannot be used together")]
     ProfileConflict,
+    #[error("native app target needs an executable path and an optional window title, without control characters")]
+    InvalidNativeTarget,
 }
 
 /// Checks a shortcut icon: a base64 `data:` URL with an allowed image type and
@@ -297,9 +346,34 @@ impl PersistedState {
                 icon: None,
                 theme_color: None,
                 standalone: false,
+                show_address_bar: false,
+                kind: ShortcutKind::Web,
+                native: None,
             },
         );
         Ok(self.shortcuts.get(&id).expect("inserted shortcut"))
+    }
+
+    /// Saves a desktop app as a shortcut that reopens its window after a
+    /// restart. It uses the default profile; the profile does not apply to
+    /// native windows.
+    pub fn create_native_shortcut(
+        &mut self,
+        name: &str,
+        target: NativeTarget,
+    ) -> Result<&Shortcut, DomainError> {
+        target.validate()?;
+        let id = self
+            .create_shortcut(name, "https://native.invalid/", None)?
+            .id;
+        let record = self.shortcuts.get_mut(&id).expect("created shortcut");
+        record.url = String::new();
+        record.kind = ShortcutKind::Native;
+        record.native = Some(NativeTarget {
+            exe_path: target.exe_path.trim().to_owned(),
+            window_title: target.window_title,
+        });
+        Ok(self.shortcuts.get(&id).expect("created shortcut"))
     }
 
     /// Saves a site with its app fields. Nothing is changed when any field is
@@ -330,35 +404,52 @@ impl PersistedState {
         record.icon = new.icon;
         record.theme_color = theme_color;
         record.standalone = new.standalone;
+        record.show_address_bar = new.show_address_bar;
         *self = next;
         Ok(self.shortcuts.get(&id).expect("created shortcut"))
     }
 
-    /// Replaces the paired websites. Entries are normalized and deduplicated.
-    pub fn set_allowed_origins(&mut self, origins: &[String]) -> Result<&[String], DomainError> {
-        let mut out: Vec<String> = Vec::new();
-        for raw in origins {
-            let origin = normalize_origin(raw)?;
-            if !out.contains(&origin) {
-                out.push(origin);
-            }
+    /// Changes how the shell presents one app: which profile it uses and
+    /// whether its address bar is shown. `None` leaves a field as it is.
+    pub fn update_shortcut_view(
+        &mut self,
+        id: Uuid,
+        profile: Option<&str>,
+        show_address_bar: Option<bool>,
+    ) -> Result<&Shortcut, DomainError> {
+        let profile_id = match profile {
+            Some(name) => Some(self.resolve_profile(Some(name))?.id),
+            None => None,
+        };
+        let shortcut = self
+            .shortcuts
+            .get_mut(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        if let Some(profile_id) = profile_id {
+            shortcut.profile_id = profile_id;
         }
-        if out.len() > MAX_ALLOWED_ORIGINS {
-            return Err(DomainError::TooManyOrigins);
+        if let Some(value) = show_address_bar {
+            shortcut.show_address_bar = value;
         }
-        self.allowed_origins = out;
-        Ok(&self.allowed_origins)
+        Ok(shortcut)
     }
 
     /// Initialization script for a dashboard page. It defines
-    /// `window.__DOCKPANDA__` only when the page's own origin is one of the
-    /// paired websites, so no other page ever sees the token.
+    /// `window.__DOCKPANDA__` only when the page's own origin has a grant, so
+    /// no other page ever sees the token.
     pub fn dashboard_bridge_script(&self, endpoint: &str, token: &str, version: &str) -> String {
-        dashboard_bridge_script(&self.allowed_origins, endpoint, token, version)
+        let origins: Vec<String> = self
+            .grants
+            .iter()
+            .filter(|g| !g.is_local())
+            .map(|g| g.origin.clone())
+            .collect();
+        dashboard_bridge_script(&origins, endpoint, token, version)
     }
 
+    /// True when a web origin has a grant (it may call the API from a browser page).
     pub fn origin_allowed(&self, origin: &str) -> bool {
-        normalize_origin(origin).is_ok_and(|o| self.allowed_origins.contains(&o))
+        normalize_origin(origin).is_ok_and(|o| self.grants.iter().any(|g| g.origin == o))
     }
 
     /// Removes a shortcut and returns it, so callers can close its panel.
@@ -419,7 +510,7 @@ mod tests {
         assert!(!old.dashboard);
         let mut state = PersistedState::default();
         state
-            .set_allowed_origins(&["https://wick.example.com".to_owned()])
+            .upsert_grant("https://wick.example.com", "Wick", hash_token("t"), 1)
             .unwrap();
         let script =
             state.dashboard_bridge_script("http://127.0.0.1:19340/v1", "tok\"</script>", "0.2.0");
@@ -448,49 +539,13 @@ mod tests {
     }
 
     #[test]
-    fn pairs_only_clean_origins() {
-        let mut state = PersistedState::default();
-        let list = state
-            .set_allowed_origins(&[
-                "https://Wick.Example.com:443/".into(),
-                "http://localhost:8080".into(),
-                "https://wick.example.com".into(),
-            ])
-            .unwrap()
-            .to_vec();
-        assert_eq!(list, ["https://wick.example.com", "http://localhost:8080"]);
-        assert!(state.origin_allowed("https://wick.example.com"));
-        assert!(!state.origin_allowed("https://evil.example.com"));
-        for bad in [
-            "wick.example.com",
-            "https://wick.example.com/path",
-            "https://user@wick.example.com",
-            "https://wick.example.com/?q=1",
-            "file:///tmp",
-            "null",
-        ] {
-            assert_eq!(
-                state.set_allowed_origins(&[bad.into()]),
-                Err(DomainError::InvalidOrigin),
-                "{bad}"
-            );
-        }
-        let many: Vec<String> = (0..=MAX_ALLOWED_ORIGINS)
-            .map(|i| format!("https://h{i}.example.com"))
-            .collect();
-        assert_eq!(
-            state.set_allowed_origins(&many),
-            Err(DomainError::TooManyOrigins)
-        );
-    }
-
-    #[test]
     fn old_shortcuts_load_without_the_app_fields() {
         let old: Shortcut = serde_json::from_str(
             r#"{"id":"00000000-0000-0000-0000-000000000001","name":"a","url":"https://example.com/","profileId":"00000000-0000-0000-0000-000000000002"}"#,
         )
         .unwrap();
         assert!(old.icon.is_none() && old.theme_color.is_none() && !old.standalone);
+        assert!(!old.show_address_bar);
         let json = serde_json::to_value(&old).unwrap();
         assert!(json.get("themeColor").is_some() && json["standalone"] == false);
     }
@@ -563,6 +618,42 @@ mod tests {
             "app-café-ünï"
         );
         assert_eq!(state.profiles.len(), 6);
+    }
+
+    #[test]
+    fn app_view_changes_profile_and_address_bar() {
+        let mut state = PersistedState::default();
+        let id = state
+            .create_app_shortcut(NewShortcut {
+                name: "Acme Mail".into(),
+                url: "https://mail.example.com".into(),
+                show_address_bar: true,
+                ..NewShortcut::default()
+            })
+            .unwrap()
+            .id;
+        assert!(state.shortcuts[&id].show_address_bar);
+        let work = state.create_profile("work").unwrap().id;
+        let moved = state
+            .update_shortcut_view(id, Some("work"), Some(false))
+            .unwrap();
+        assert_eq!(moved.profile_id, work);
+        assert!(!moved.show_address_bar);
+        // A missing field is left alone, and failures change nothing.
+        let kept = state.update_shortcut_view(id, None, None).unwrap().clone();
+        assert_eq!(kept.profile_id, work);
+        let before = state.clone();
+        assert_eq!(
+            state.update_shortcut_view(id, Some("nope"), Some(true)),
+            Err(DomainError::ProfileNotFound)
+        );
+        assert_eq!(
+            state.update_shortcut_view(Uuid::new_v4(), None, Some(true)),
+            Err(DomainError::ShortcutNotFound)
+        );
+        assert_eq!(state, before);
+        let json = serde_json::to_value(&state.shortcuts[&id]).unwrap();
+        assert_eq!(json["showAddressBar"], false);
     }
 
     #[test]
@@ -654,6 +745,7 @@ mod tests {
         let json = r#"{"schema_version":1,"profiles":{},"shortcuts":{}}"#;
         let state: PersistedState = serde_json::from_str(json).unwrap();
         assert!(state.allowed_origins.is_empty());
+        assert!(state.grants.is_empty());
     }
 
     #[test]
@@ -668,5 +760,58 @@ mod tests {
             state.create_profile("office"),
             Err(DomainError::DuplicateProfile)
         );
+    }
+
+    #[test]
+    fn settings_default_to_off_and_old_state_files_still_load() {
+        let state = PersistedState::default();
+        assert_eq!(state.settings, Settings::default());
+        assert!(!state.settings.close_to_tray && !state.settings.start_minimized);
+        let mut json = serde_json::to_value(&state).unwrap();
+        json.as_object_mut().unwrap().remove("settings");
+        let old: PersistedState = serde_json::from_value(json).unwrap();
+        assert_eq!(old.settings, Settings::default());
+        let partial: Settings = serde_json::from_str(r#"{"closeToTray":true}"#).unwrap();
+        assert!(partial.close_to_tray && !partial.start_minimized);
+    }
+
+    #[test]
+    fn native_shortcuts_round_trip_and_old_state_stays_web() {
+        let mut state = PersistedState::default();
+        let target = NativeTarget {
+            exe_path: " C:\\Tools\\Editor.exe ".into(),
+            window_title: Some("notes".into()),
+        };
+        let shortcut = state
+            .create_native_shortcut("Editor", target)
+            .unwrap()
+            .clone();
+        assert_eq!(shortcut.kind, ShortcutKind::Native);
+        assert!(shortcut.url.is_empty());
+        assert_eq!(
+            shortcut.native.as_ref().unwrap().exe_path,
+            "C:\\Tools\\Editor.exe"
+        );
+        let json = serde_json::to_string(&state).unwrap();
+        let back: PersistedState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state);
+        assert!(state
+            .create_native_shortcut(
+                "Bad",
+                NativeTarget {
+                    exe_path: String::new(),
+                    window_title: None
+                }
+            )
+            .is_err());
+        let web = state
+            .create_shortcut("Site", "https://a.example.com", None)
+            .unwrap()
+            .clone();
+        let mut value = serde_json::to_value(&web).unwrap();
+        value.as_object_mut().unwrap().remove("kind");
+        let old: Shortcut = serde_json::from_value(value).unwrap();
+        assert_eq!(old.kind, ShortcutKind::Web);
+        assert!(old.native.is_none());
     }
 }

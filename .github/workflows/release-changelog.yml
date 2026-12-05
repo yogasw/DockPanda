@@ -56,6 +56,10 @@ jobs:
           branch=automation/changelog
           remote_sha=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
           git push --force-with-lease="refs/heads/$branch:$remote_sha" origin "HEAD:refs/heads/$branch"
-          if [[ -z $(gh pr list --base develop --head "$branch" --json number --jq '.[0].number // empty') ]]; then
+          pr=$(gh pr list --base develop --head "$branch" --json number --jq '.[0].number // empty')
+          if [[ -z $pr ]]; then
             gh pr create --base develop --head "$branch" --title "chore: sync changelog" --body "Update Unreleased and the published version notes."
           fi
+          # The PR only touches CHANGELOG.md: merge it right away instead of
+          # leaving it open (squash keeps develop's history tidy).
+          gh pr merge "$branch" --squash --delete-branch --subject "chore: sync changelog" || echo "::warning::Could not merge the changelog PR automatically; merge it by hand."
