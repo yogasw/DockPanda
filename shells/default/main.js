@@ -5,6 +5,8 @@
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
 
+import { actionFor, chromeSizes, describeProblems } from "./manifest.js";
+
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
 const address = $("#address");
@@ -27,6 +29,7 @@ const state = {
   app: null, // the focused app (a saved shortcut), or null on Home and when browsing
   browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
   mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
+  draft: null, manifestTouched: false, // the Add server dialog's manifest
 };
 
 /* ---------- helpers ---------- */
@@ -167,6 +170,8 @@ function renderChrome() {
   }
   renderBackdrop();
   renderRail();
+  applyAppChrome();
+  applyEffectiveTheme();
 }
 function renderBackdrop() {
   const app = state.app;
@@ -312,18 +317,30 @@ function applyTheme(value) {
   for (const button of document.querySelectorAll("#theme-modes [data-theme-mode]")) button.setAttribute("aria-checked", String(button.dataset.themeMode === theme.mode));
   $("#theme-reset").disabled = !isCustomTheme(theme);
 }
-listen("theme-changed", ({ payload }) => applyTheme(payload));
+// The theme in force is the one a connected app set, unless the focused app's manifest has its own.
+let globalTheme = null;
+let appliedThemeKey = "";
+function applyEffectiveTheme() {
+  const own = state.app && state.app.manifest && state.app.manifest.theme;
+  const next = own || globalTheme || {};
+  const key = JSON.stringify([own ? state.app.id : "", next]);
+  if (key === appliedThemeKey) return;
+  appliedThemeKey = key;
+  applyTheme(next);
+}
+function applyGlobalTheme(value) { globalTheme = value; applyEffectiveTheme(); }
+listen("theme-changed", ({ payload }) => applyGlobalTheme(payload));
 // The host may still be starting its local API: ask again a few times before giving up.
-(async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
+(async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyGlobalTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
 $("#theme-modes").addEventListener("click", (event) => {
   const button = event.target.closest("[data-theme-mode]");
   if (!button) return;
   closePopovers(false);
-  invoke("set_theme_mode", { mode: button.dataset.themeMode }).then(applyTheme).catch((error) => toast(messageOf(error)));
+  invoke("set_theme_mode", { mode: button.dataset.themeMode }).then(applyGlobalTheme).catch((error) => toast(messageOf(error)));
 });
 $("#theme-reset").addEventListener("click", () => {
   closePopovers(false);
-  invoke("reset_theme").then(applyTheme).catch((error) => toast(messageOf(error)));
+  invoke("reset_theme").then(applyGlobalTheme).catch((error) => toast(messageOf(error)));
 });
 
 /* ---------- popovers (menu and profile): custom, keyboard friendly ---------- */
@@ -396,6 +413,7 @@ $("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerD
 $("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton, null); });
 $("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
 $("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
+$("#menu-manifest").addEventListener("click", () => { closeMenu(); if (state.app) void openManifestDialog(state.app, menuButton); });
 $("#menu-desktop").addEventListener("click", () => { closePopovers(false); if (state.app) void createDesktopShortcut(state.app); });
 $("#menu-about").addEventListener("click", () => { closeMenu(); void openAboutDialog(false); });
 $("#about-close").addEventListener("click", () => $("#about-dialog").close());
@@ -628,6 +646,7 @@ function renderNativeWindows() {
 function openServerDialog(trigger) {
   closeMenu();
   $("#server-form").reset();
+  resetManifestDraft();
   setServerTab("web");
   state.nameEdited = false;
   setPreset(false);
@@ -761,22 +780,35 @@ $("#server-form").addEventListener("submit", async (event) => {
   try {
     if (state.inspecting) await state.inspecting;
     const found = state.inspection && state.inspection.requested === url ? state.inspection.found : null;
-    const isolated = serverIsolated.checked;
-    const created = await invoke("create_shortcut", {
-      name, url: appStartUrl(url, found),
-      profile: isolated ? undefined : $("#server-profile").value,
-      fullscreen: $("#server-fullscreen").checked,
-      icon: found && found.icon ? found.icon : undefined,
-      themeColor: found && found.themeColor ? found.themeColor : undefined,
-      standalone: true,
-      showAddressBar: $("#server-address").checked,
-      isolated,
-    });
-    state.shortcuts.push(created);
-    if (isolated) state.profiles = await invoke("list_profiles");
+    let created;
+    if (state.manifestTouched) {
+      const checked = await checkManifestText(manifestJson.value, manifestStatus);
+      if (!checked) { $("#manifest-advanced").open = true; setStatus(status, "Fix the manifest first.", true); return; }
+      const manifest = { ...checked.value };
+      if (found && found.icon && !manifest.icon) manifest.icon = found.icon;
+      if (found && found.themeColor && !manifest.themeColor) manifest.themeColor = found.themeColor;
+      const id = await invoke("create_from_manifest", { manifest });
+      state.profiles = await invoke("list_profiles");
+      state.shortcuts = await invoke("list_shortcuts");
+      created = state.shortcuts.find((item) => item.id === id);
+    } else {
+      const isolated = serverIsolated.checked;
+      created = await invoke("create_shortcut", {
+        name, url: appStartUrl(url, found),
+        profile: isolated ? undefined : $("#server-profile").value,
+        fullscreen: $("#server-fullscreen").checked,
+        icon: found && found.icon ? found.icon : undefined,
+        themeColor: found && found.themeColor ? found.themeColor : undefined,
+        standalone: true,
+        showAddressBar: $("#server-address").checked,
+        isolated,
+      });
+      state.shortcuts.push(created);
+      if (isolated) state.profiles = await invoke("list_profiles");
+    }
     renderShortcuts();
     serverDialog.close();
-    announce(`${name} saved.`);
+    announce(`${created.name} saved.`);
     if ($("#server-desktop").checked && !state.mobile) await createDesktopShortcut(created);
     if (mode === "open") await focusApp(created, null);
   } catch (error) { setStatus(status, messageOf(error), true); }
@@ -1064,6 +1096,12 @@ void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt);
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {
+  // Keys the focused app's manifest binds. Bare keys are left alone inside text fields.
+  if (state.app && state.app.manifest && !dialogOpen() && !event.defaultPrevented) {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
+    const action = typing && !(event.ctrlKey || event.altKey || event.metaKey) ? null : actionFor(event, state.app.manifest.shortcuts, /Mac|iPhone|iPad/.test(navigator.platform));
+    if (action) { event.preventDefault(); void runAppAction(action); return; }
+  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
     event.preventDefault();
     if (state.app && !state.app.showAddressBar) void setAddressBar(true);
@@ -1072,6 +1110,207 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape" && !openPop && !dialogOpen() && state.fullscreen) void setFullscreen(false);
 });
+
+/* ---------- app manifest: auto-hide, shortcut keys, editors ---------- */
+
+// An app can hide the rail and the header (manifest display.autoHideSidebar / autoHideHeader).
+// A thin strip stays; touching it, or focusing inside it, brings the part back until the pointer leaves.
+const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "false|false", timers: {} };
+function applyAppChrome() {
+  const id = state.app ? state.app.id : null;
+  if (id !== chrome.appId) {
+    chrome.appId = id;
+    chrome.override = { sidebar: null, header: null };
+    chrome.reveal = { sidebar: false, header: false };
+  }
+  const sizes = chromeSizes(state.app && state.app.manifest && state.app.manifest.display, chrome.override, chrome.reveal);
+  const body = document.body.classList;
+  body.toggle("autohide-sidebar", sizes.wantSidebar);
+  body.toggle("autohide-header", sizes.wantHeader);
+  body.toggle("reveal-sidebar", sizes.wantSidebar && chrome.reveal.sidebar);
+  body.toggle("reveal-header", sizes.wantHeader && chrome.reveal.header);
+  const key = `${sizes.sidebar}|${sizes.header}`;
+  if (key !== chrome.sent) { chrome.sent = key; void safe("set_chrome_collapsed", { sidebar: sizes.sidebar, header: sizes.header }); }
+}
+function setReveal(part, on) {
+  clearTimeout(chrome.timers[part]);
+  if (on) { if (!chrome.reveal[part]) { chrome.reveal[part] = true; applyAppChrome(); } return; }
+  chrome.timers[part] = setTimeout(() => {
+    const zone = part === "sidebar" ? $("#rail") : $("#toolbar");
+    if (zone.matches(":hover") || zone.matches(":focus-within")) return;
+    chrome.reveal[part] = false;
+    applyAppChrome();
+  }, 350);
+}
+for (const [part, node] of [["sidebar", $("#rail")], ["header", $("#toolbar")]]) {
+  node.addEventListener("pointerenter", () => setReveal(part, true));
+  node.addEventListener("pointerleave", () => setReveal(part, false));
+  node.addEventListener("focusout", () => setReveal(part, false));
+}
+// The pointer leaving the window onto a page panel does not always reach the rail or the header.
+document.documentElement.addEventListener("pointerleave", () => { setReveal("sidebar", false); setReveal("header", false); });
+function toggleChrome(part) {
+  const display = (state.app && state.app.manifest && state.app.manifest.display) || {};
+  const current = chrome.override[part] ?? Boolean(part === "sidebar" ? display.autoHideSidebar : display.autoHideHeader);
+  chrome.override[part] = !current;
+  chrome.reveal[part] = false;
+  applyAppChrome();
+}
+
+/** Runs an action of the focused app's manifest shortcuts. */
+async function runAppAction(action) {
+  const app = state.app;
+  if (!app) return;
+  if (action === "reload" || action === "back" || action === "forward") return navigate(action);
+  if (action === "fullscreen") return setFullscreen(null);
+  if (action === "toggleSidebar") return toggleChrome("sidebar");
+  if (action === "toggleHeader") return toggleChrome("header");
+  if (action === "focusAddress") {
+    if (!app.showAddressBar) await setAddressBar(true);
+    address.focus(); address.select();
+    return;
+  }
+  if (action === "openDevtools") {
+    try { await invoke("open_devtools"); } catch { toast("Developer tools are not available in this build."); }
+    return;
+  }
+  if (action.startsWith("navigate:")) {
+    let target;
+    try { target = new URL(action.slice("navigate:".length), app.url); } catch { return; }
+    if (target.origin !== new URL(app.url).origin) return; // a manifest can never send an app elsewhere
+    address.value = target.href;
+    await run(target.href, () => invoke("open_web_window", { url: target.href, profile: profileName(app.profileId) }));
+  }
+}
+listen("manifest-changed", () => { void loadShortcuts(); });
+
+/** Parses the text, asks the host to validate it and shows the result. Resolves with the parsed manifest, or null. */
+let manifestSeq = 0;
+async function checkManifestText(text, node) {
+  let value;
+  try { value = JSON.parse(text); } catch (error) { node.classList.remove("is-ok"); setStatus(node, `Not valid JSON: ${error.message}`, true); return null; }
+  const seq = ++manifestSeq;
+  let report;
+  try { report = await invoke("validate_manifest", { manifest: value }); } catch (error) { setStatus(node, messageOf(error), true); return null; }
+  if (seq !== manifestSeq) return null; // a newer edit is being checked
+  node.classList.toggle("is-ok", report.valid);
+  if (report.valid) setStatus(node, report.warnings.length ? `Valid.\n${describeProblems(report.warnings)}` : "Valid.");
+  else setStatus(node, describeProblems(report.errors), true);
+  return report.valid ? { value, report } : null;
+}
+const debounced = (task, wait = 250) => { let timer = 0; return (...args) => { clearTimeout(timer); timer = setTimeout(() => task(...args), wait); }; };
+
+/* Add server: Advanced -> manifest, kept in sync with the simple fields */
+const manifestJson = $("#manifest-json");
+const manifestStatus = $("#manifest-status");
+let manifestTemplates = [];
+function resetManifestDraft() {
+  state.draft = null;
+  state.manifestTouched = false;
+  $("#manifest-advanced").open = false;
+  manifestJson.value = "";
+  manifestStatus.classList.remove("is-ok");
+  setStatus(manifestStatus, "");
+  $("#manifest-template").value = "";
+  void loadTemplates();
+}
+async function loadTemplates() {
+  if (manifestTemplates.length) return;
+  try { manifestTemplates = (await invoke("list_templates")).templates; } catch { return; }
+  $("#manifest-template").append(...manifestTemplates.map((item) => el("option", { value: item.id, text: item.name, title: item.description })));
+}
+function draftFromForm() {
+  const draft = state.draft ? structuredClone(state.draft) : { schema: "dockpanda.manifest/v1" };
+  draft.name = serverName.value.trim();
+  let start = serverUrl.value.trim();
+  try { start = normalizeUrl(start); } catch { /* the validator reports it */ }
+  draft.url = start;
+  const display = draft.display && typeof draft.display === "object" ? draft.display : {};
+  draft.display = { ...display, standalone: display.standalone ?? true, addressBar: $("#server-address").checked, fullscreen: $("#server-fullscreen").checked };
+  if (serverIsolated.checked) { draft.isolated = true; delete draft.profile; } else { delete draft.isolated; draft.profile = $("#server-profile").value; }
+  return draft;
+}
+function formFromDraft(draft) {
+  if (typeof draft.name === "string") { serverName.value = draft.name; state.nameEdited = draft.name.trim() !== ""; }
+  if (typeof draft.url === "string") serverUrl.value = draft.url;
+  serverIsolated.checked = draft.isolated === true;
+  const select = $("#server-profile");
+  select.disabled = serverIsolated.checked;
+  if (typeof draft.profile === "string" && [...select.options].some((option) => option.value === draft.profile)) select.value = draft.profile;
+  const display = draft.display && typeof draft.display === "object" ? draft.display : {};
+  $("#server-address").checked = display.addressBar === true;
+  $("#server-fullscreen").checked = display.fullscreen === true;
+}
+const checkDraftSoon = debounced(() => void checkManifestText(manifestJson.value, manifestStatus));
+function showDraft(draft) {
+  state.draft = draft;
+  manifestJson.value = JSON.stringify(draft, null, 2);
+  checkDraftSoon();
+}
+/** A simple field changed: the JSON follows, but only once the section is open. */
+function syncManifestFromForm() { if ($("#manifest-advanced").open) showDraft(draftFromForm()); }
+$("#manifest-advanced").addEventListener("toggle", () => { if ($("#manifest-advanced").open && !state.draft) showDraft(draftFromForm()); });
+for (const field of [serverUrl, serverName, serverIsolated, $("#server-profile"), $("#server-address"), $("#server-fullscreen")]) {
+  field.addEventListener(field.type === "checkbox" || field.tagName === "SELECT" ? "change" : "input", syncManifestFromForm);
+}
+manifestJson.addEventListener("input", () => {
+  state.manifestTouched = true;
+  let parsed;
+  try { parsed = JSON.parse(manifestJson.value); } catch { checkDraftSoon(); return; }
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { state.draft = parsed; formFromDraft(parsed); }
+  checkDraftSoon();
+});
+$("#manifest-template").addEventListener("change", (event) => {
+  const picked = manifestTemplates.find((item) => item.id === event.target.value);
+  if (!picked) return;
+  const draft = structuredClone(picked.manifest);
+  if (state.nameEdited && serverName.value.trim()) draft.name = serverName.value.trim();
+  if (serverUrl.value.trim()) { try { draft.url = normalizeUrl(serverUrl.value); } catch { draft.url = serverUrl.value.trim(); } }
+  state.manifestTouched = true;
+  $("#manifest-advanced").open = true;
+  formFromDraft(draft);
+  showDraft(draft);
+});
+
+/* Edit manifest (three-dot menu): the whole manifest of one app */
+const manifestDialog = $("#manifest-dialog");
+const editJson = $("#manifest-edit-json");
+const editStatus = $("#manifest-edit-status");
+const editSave = $("#manifest-save");
+let editing = null;
+async function openManifestDialog(item, trigger) {
+  editing = item;
+  editJson.value = "";
+  editSave.disabled = true;
+  editStatus.classList.remove("is-ok");
+  setStatus(editStatus, "Loading…");
+  $("#manifest-title").textContent = `Edit manifest: ${item.name}`;
+  void openDialog(manifestDialog, trigger, editJson);
+  try {
+    editJson.value = JSON.stringify(await invoke("get_manifest", { id: item.id }), null, 2);
+    editStatus.classList.add("is-ok");
+    setStatus(editStatus, "Valid.");
+    editSave.disabled = false;
+  } catch (error) { setStatus(editStatus, messageOf(error), true); }
+}
+const checkEditSoon = debounced(async () => { editSave.disabled = !(await checkManifestText(editJson.value, editStatus)); });
+editJson.addEventListener("input", () => { editSave.disabled = true; checkEditSoon(); });
+$("#manifest-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editing) return;
+  const checked = await checkManifestText(editJson.value, editStatus);
+  if (!checked) { editSave.disabled = true; return; }
+  editSave.disabled = true;
+  try {
+    await invoke("set_manifest", { id: editing.id, manifest: checked.value });
+    state.profiles = await invoke("list_profiles");
+    await loadShortcuts();
+    manifestDialog.close();
+    toast("Manifest saved.", "ok");
+  } catch (error) { editSave.disabled = false; setStatus(editStatus, messageOf(error), true); }
+});
+$("#manifest-cancel").addEventListener("click", () => manifestDialog.close());
+$("#manifest-edit-cancel").addEventListener("click", () => manifestDialog.close());
 
 /* ---------- start ---------- */
 

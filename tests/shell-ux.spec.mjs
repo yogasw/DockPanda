@@ -524,3 +524,168 @@ for (const scheme of SCHEMES) {
     } finally { await close(); }
   });
 }
+
+/* ---------- app manifest: editor, templates, auto-hide and shortcut keys ---------- */
+
+const bodyClasses = (page) => page.evaluate(() => [...document.body.classList].sort());
+const railWidth = (page) => page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().width));
+const toolbarHeight = (page) => page.evaluate(() => Math.round(document.querySelector("#toolbar").getBoundingClientRect().height));
+const calls = (page, name) => page.evaluate((command) => window.__calls.filter((item) => item === command).length, name);
+
+/** Adds a server from the Kiosk template through the dialog and opens it. */
+async function addKiosk(page) {
+  await page.click("#rail-add");
+  await page.fill("#server-url", "https://wall.example.com");
+  await page.click("#manifest-advanced > summary");
+  await page.selectOption("#manifest-template", "kiosk");
+  await page.click("#server-save-open");
+  await page.waitForFunction(() => document.body.dataset.mode === "app");
+}
+
+test("Advanced: manifest stays in sync with the simple fields and validates live", async () => {
+  const { page, close, problems } = await open({ scheme: "dark" });
+  try {
+    await page.click("#rail-add");
+    await page.fill("#server-url", "https://board.example.com");
+    await page.fill("#server-name", "Board");
+    await page.click("#manifest-advanced > summary");
+    const draft = async () => JSON.parse(await page.inputValue("#manifest-json"));
+    assert.equal((await draft()).name, "Board");
+    assert.equal((await draft()).display.addressBar, false);
+    await page.check("#server-address");
+    assert.equal((await draft()).display.addressBar, true, "a switch updates the JSON");
+    await page.waitForFunction(() => document.querySelector("#manifest-status").textContent.startsWith("Valid"));
+
+    // Editing the JSON updates the fields, and unknown keys are kept with a warning.
+    await page.fill("#manifest-json", JSON.stringify({ name: "Renamed", url: "https://board.example.com", display: { addressBar: false, fullscreen: true }, "x-future": 1 }));
+    await page.waitForFunction(() => document.querySelector("#server-name").value === "Renamed");
+    assert.equal(await page.isChecked("#server-fullscreen"), true);
+    assert.equal(await page.isChecked("#server-address"), false);
+    await page.waitForFunction(() => /unknown key/.test(document.querySelector("#manifest-status").textContent));
+    await shot(page, "manifest-add-dark-desktop");
+
+    // Problems come with their JSON pointer; broken JSON says so; Save & open refuses.
+    await page.fill("#manifest-json", JSON.stringify({ name: "x", url: "https://board.example.com", display: { sidebar: true }, shortcuts: [{ key: "Ctrl+R", action: "explode" }] }));
+    await page.waitForFunction(() => /\/display\/sidebar: unknown field/.test(document.querySelector("#manifest-status").textContent));
+    assert.match(await page.textContent("#manifest-status"), /\/shortcuts\/0\/action/);
+    await page.fill("#manifest-json", "{ nope");
+    await page.waitForFunction(() => /Not valid JSON/.test(document.querySelector("#manifest-status").textContent));
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.querySelector("#server-status").textContent === "Fix the manifest first.");
+    assert.equal(await calls(page, "create_from_manifest"), 0);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+for (const scheme of SCHEMES) {
+  test(`a kiosk template hides the rail and header until the pointer touches the edge (${scheme})`, async () => {
+    const { page, close, problems } = await open({ scheme });
+    try {
+      await addKiosk(page);
+      assert.deepEqual((await bodyClasses(page)).filter((name) => /autohide|reveal/.test(name)), ["autohide-header", "autohide-sidebar"]);
+      assert.equal(await railWidth(page), 6, "only a thin strip of the rail is left");
+      assert.equal(await toolbarHeight(page), 6, "only a thin strip of the header is left");
+      assert.equal(await page.evaluate(() => document.querySelector("#rail-apps").getBoundingClientRect().width > 0 && getComputedStyle(document.querySelector("#rail-apps")).visibility), "hidden");
+      assert.ok(await calls(page, "set_chrome_collapsed") >= 1, "the host is told to give the room to the page");
+      await shot(page, `manifest-kiosk-${scheme}-desktop`);
+
+      await page.mouse.move(2, 400);
+      await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
+      assert.equal(await railWidth(page), 64, "touching the left edge brings the rail back");
+      await shot(page, `manifest-kiosk-${scheme}-revealed`);
+      await page.mouse.move(700, 450);
+      await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));
+      assert.equal(await railWidth(page), 6);
+
+      await page.mouse.move(700, 2);
+      await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
+      assert.equal(await toolbarHeight(page), 58, "touching the top edge brings the header back");
+      await page.mouse.move(700, 450);
+      await page.waitForFunction(() => !document.body.classList.contains("reveal-header"));
+
+      // The template's shortcut keys: Ctrl+Shift+H shows the header for good, again hides it.
+      await page.keyboard.press("Control+Shift+H");
+      await page.waitForFunction(() => !document.body.classList.contains("autohide-header"));
+      assert.equal(await toolbarHeight(page), 58);
+      await page.keyboard.press("Control+Shift+H");
+      await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
+
+      // Leaving the app brings the full chrome back.
+      await page.mouse.move(2, 400);
+      await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
+      await page.click("#rail-home");
+      await page.waitForFunction(() => document.body.dataset.mode === "home");
+      assert.deepEqual((await bodyClasses(page)).filter((name) => /autohide|reveal/.test(name)), []);
+      assert.equal(await railWidth(page), 64);
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  });
+}
+
+test("the kiosk strip works on a phone-sized window too", async () => {
+  const { page, close } = await open({ viewport: "mobile", scheme: "dark" });
+  try {
+    await page.click("#start-add");
+    await page.fill("#server-url", "https://wall.example.com");
+    await page.click("#manifest-advanced > summary");
+    await page.selectOption("#manifest-template", "kiosk");
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    const bar = await page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().height));
+    assert.ok(bar <= 6 + 1, `the bottom bar is a strip (${bar}px)`);
+    await shot(page, "manifest-kiosk-dark-mobile");
+  } finally { await close(); }
+});
+
+test("Edit manifest in the menu changes the app, rejects problems and the menu stays a menu", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.click("#menu-button");
+    assert.equal(await page.evaluate(() => document.querySelector("#menu").getAttribute("role")), "menu");
+    await page.click("#menu-manifest");
+    await page.waitForSelector("#manifest-dialog[open]");
+    await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+    const manifest = JSON.parse(await page.inputValue("#manifest-edit-json"));
+    assert.equal(manifest.name, "Docs");
+    assert.equal(manifest.display.addressBar, true, "the old showAddressBar field is in the manifest");
+    await shot(page, "manifest-edit-light-desktop");
+
+    manifest.shortcuts = [{ key: "Ctrl+R", action: "explode" }];
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    await page.waitForFunction(() => /\/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await page.isDisabled("#manifest-save"), true);
+
+    manifest.shortcuts = [{ key: "Alt+K", action: "focusAddress" }];
+    manifest.display.autoHideHeader = true;
+    manifest.theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    await page.waitForFunction(() => !document.querySelector("#manifest-save").disabled);
+    await page.click("#manifest-save");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
+    // The app's own theme applies while it is focused and goes away when the app does.
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+    assert.match(await page.evaluate(() => document.documentElement.style.cssText), /--accent: #ff6600/);
+    await page.keyboard.press("Alt+K");
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === "address");
+    await page.click("#rail-home");
+    await page.waitForFunction(() => document.body.dataset.mode === "home");
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme ?? null), null, "the global look is back");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("a manifest page works in a narrow dark window without horizontal scrolling", async () => {
+  const { page, close } = await open({ viewport: "mobile", scheme: "dark", hash: "#seed" });
+  try {
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.click("#menu-button");
+    await page.click("#menu-manifest");
+    await page.waitForSelector("#manifest-dialog[open]");
+    await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await shot(page, "manifest-edit-dark-mobile");
+  } finally { await close(); }
+});

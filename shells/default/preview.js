@@ -58,6 +58,47 @@ export function previewListen(name, handler) { previewListeners.set(name, handle
 function previewEmit(name, payload) { const handler = previewListeners.get(name); if (handler) handler({ payload }); }
 window.__previewEmit = previewEmit; // lets a test act as the host (for example a theme change from a connected app)
 const previewTheme = () => previewData.theme ?? { mode: "system", tokens: {} };
+/* ---- App manifest mock: the host validates and stores these; this is a small stand-in ---- */
+const PREVIEW_ACTIONS = ["reload", "back", "forward", "fullscreen", "toggleSidebar", "toggleHeader", "focusAddress", "openDevtools"];
+const PREVIEW_TEMPLATES = [
+  { id: "web-app", name: "Plain web app", description: "A website as an app: its own icon in the rail, no address bar.", manifest: { schema: "dockpanda.manifest/v1", name: "Web app", display: { standalone: true }, shortcuts: [{ key: "Ctrl+R", action: "reload" }] } },
+  { id: "wick-workspace", name: "wick workspace", description: "A wick server with its own profile, asking to connect as a dashboard.", manifest: { schema: "dockpanda.manifest/v1", name: "wick", isolated: true, dashboard: true, display: { standalone: true }, permissions: ["windows", "panels", "theme"], shortcuts: [{ key: "Ctrl+R", action: "reload" }, { key: "Alt+Left", action: "back" }] } },
+  { id: "kiosk", name: "Kiosk / fullscreen", description: "Fullscreen with the rail and header hidden until the pointer touches the edge.", manifest: { schema: "dockpanda.manifest/v1", name: "Kiosk", display: { standalone: true, fullscreen: true, autoHideSidebar: true, autoHideHeader: true }, shortcuts: [{ key: "F11", action: "fullscreen" }, { key: "Ctrl+Shift+H", action: "toggleHeader" }, { key: "Ctrl+Shift+B", action: "toggleSidebar" }] } },
+  { id: "chat-app", name: "Chat app with unread badge", description: "Shows an unread dot in the rail and stays in the tray when the window closes.", manifest: { schema: "dockpanda.manifest/v1", name: "Chat", isolated: true, display: { standalone: true }, window: { closeToTray: true }, permissions: ["notifications"], shortcuts: [{ key: "Ctrl+R", action: "reload" }], extensions: { unreadBadge: true } } },
+];
+const DISPLAY_KEYS = ["standalone", "addressBar", "fullscreen", "autoHideSidebar", "autoHideHeader", "startMinimized"];
+function previewNormalizeManifest(input) {
+  const display = Object.fromEntries(DISPLAY_KEYS.map((key) => [key, Boolean(input.display && input.display[key])]));
+  return { ...input, schema: "dockpanda.manifest/v1", display, shortcuts: input.shortcuts ?? [], window: { closeToTray: false, ...(input.window ?? {}) }, permissions: input.permissions ?? [] };
+}
+function previewValidateManifest(input) {
+  const errors = [];
+  const bad = (pointer, message) => errors.push({ pointer, message });
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { valid: false, errors: [{ pointer: "", message: "a manifest must be a JSON object" }], warnings: [] };
+  if (typeof input.name !== "string" || !input.name.trim()) bad("/name", "name is required");
+  if (typeof input.url !== "string" || !/^https?:\/\/[^/\s]+/.test(input.url)) bad("/url", input.url == null ? "url is required" : "must be an absolute HTTP or HTTPS URL");
+  if (input.display != null) for (const key of Object.keys(input.display)) if (!DISPLAY_KEYS.includes(key)) bad(`/display/${key}`, "unknown field");
+  (input.shortcuts ?? []).forEach((item, index) => {
+    if (!PREVIEW_ACTIONS.includes(item.action) && !/^navigate:\/(?!\/)\S*$/.test(item.action ?? "")) bad(`/shortcuts/${index}/action`, "unknown action");
+  });
+  if (errors.length) return { valid: false, errors, warnings: [] };
+  const known = ["schema", "name", "url", "native", "icon", "iconId", "description", "themeColor", "profile", "isolated", "dashboard", "display", "shortcuts", "window", "theme", "permissions", "extensions"];
+  const warnings = Object.keys(input).filter((key) => !known.includes(key)).map((key) => ({ pointer: `/${key}`, message: "unknown key, kept as it is" }));
+  return { valid: true, errors: [], warnings, manifest: previewNormalizeManifest(input) };
+}
+function previewManifestOf(item, data) {
+  if (item.manifest) return item.manifest;
+  const profile = data.profiles.find((candidate) => candidate.id === item.profileId);
+  return previewNormalizeManifest({ name: item.name, url: item.url, profile: profile ? profile.name : "default", ...(item.icon ? { icon: item.icon } : {}), ...(item.themeColor ? { themeColor: item.themeColor } : {}), display: { standalone: Boolean(item.standalone), addressBar: Boolean(item.showAddressBar), fullscreen: Boolean(item.fullscreen) } });
+}
+function previewApplyManifest(data, item, manifest) {
+  const profile = manifest.isolated ? { id: `p${Date.now()}`, name: `app-${manifest.name.toLowerCase().replace(/\W+/g, "-")}` } : data.profiles.find((candidate) => candidate.name === manifest.profile) ?? data.profiles[0];
+  if (manifest.isolated) data.profiles.push(profile);
+  const stored = { ...manifest, profile: profile.name }; delete stored.isolated;
+  Object.assign(item, { name: manifest.name, url: manifest.url, profileId: profile.id, fullscreen: manifest.display.fullscreen, standalone: manifest.display.standalone, showAddressBar: manifest.display.addressBar, themeColor: manifest.themeColor ?? null, icon: manifest.icon ?? null, manifest: stored });
+  previewSave();
+  return stored;
+}
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
   (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
@@ -69,7 +110,7 @@ export async function previewInvoke(command, args = {}) {
       if (data.profiles.some((item) => item.name.toLowerCase() === args.name.toLowerCase())) throw new Error("profile already exists");
       const created = { id: `p${Date.now()}`, name: args.name }; data.profiles.push(created); previewSave(); return created;
     }
-    case "list_shortcuts": return [...data.shortcuts];
+    case "list_shortcuts": return data.shortcuts.map((item) => ({ ...item, manifest: previewManifestOf(item, data) }));
     case "create_shortcut": {
       let profile = data.profiles.find((item) => item.name === args.profile) || data.profiles[0];
       if (args.isolated) {
@@ -139,7 +180,20 @@ export async function previewInvoke(command, args = {}) {
     case "set_theme_mode": data.theme = { ...previewTheme(), mode: args.mode }; previewSave(); return data.theme;
     case "reset_theme": data.theme = undefined; previewSave(); return previewTheme();
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
-    default: return null; // hide/show panel, navigation
+    case "list_templates": return { templates: PREVIEW_TEMPLATES };
+    case "validate_manifest": return previewValidateManifest(args.manifest);
+    case "get_manifest": { const found = data.shortcuts.find((item) => item.id === args.id); if (!found) throw new Error("shortcut was not found"); return previewManifestOf(found, data); }
+    case "set_manifest": {
+      const found = data.shortcuts.find((item) => item.id === args.id); if (!found) throw new Error("shortcut was not found");
+      const report = previewValidateManifest(args.manifest); if (!report.valid) throw new Error(report.errors.map((e) => `${e.pointer}: ${e.message}`).join("; "));
+      return previewApplyManifest(data, found, report.manifest);
+    }
+    case "create_from_manifest": {
+      const report = previewValidateManifest(args.manifest); if (!report.valid) throw new Error(report.errors.map((e) => `${e.pointer}: ${e.message}`).join("; "));
+      const created = { id: `s${Date.now()}`, kind: "web", iconId: null, dashboard: false };
+      data.shortcuts.push(created); previewApplyManifest(data, created, report.manifest); return created.id;
+    }
+    default: return null; // hide/show panel, navigation, set_chrome_collapsed
   }
 }
 /** #connect shows a pairing card for a site, #connect-local for a local script, #connect-long for a long name. */
