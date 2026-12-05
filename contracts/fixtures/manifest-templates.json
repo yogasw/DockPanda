@@ -1,0 +1,174 @@
+{
+  "description": "List the built-in templates, then create a shortcut from one with overrides. A template needs a url from the caller.",
+  "steps": [
+    {
+      "sdk": {
+        "call": "templates.list",
+        "args": []
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/templates"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "templates": "$any"
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "shortcuts.createFromTemplate",
+        "args": [
+          "kiosk",
+          {
+            "name": "Wall display"
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/shortcuts/from-template",
+        "body": {
+          "templateId": "kiosk",
+          "overrides": {
+            "name": "Wall display"
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "code": "invalid_manifest",
+            "message": "$string",
+            "details": [
+              {
+                "pointer": "/url",
+                "message": "$string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "shortcuts.createFromTemplate",
+        "args": [
+          "kiosk",
+          {
+            "name": "Wall display",
+            "url": "https://status.example.com"
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/shortcuts/from-template",
+        "body": {
+          "templateId": "kiosk",
+          "overrides": {
+            "name": "Wall display",
+            "url": "https://status.example.com"
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "$uuid",
+          "kind": "web",
+          "name": "Wall display",
+          "url": "https://status.example.com/",
+          "profileId": "$uuid",
+          "fullscreen": true,
+          "iconId": null,
+          "dashboard": false,
+          "icon": null,
+          "themeColor": null,
+          "standalone": true,
+          "showAddressBar": false,
+          "manifest": "$any"
+        }
+      },
+      "capture": {
+        "shortcutId": "id"
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.get",
+        "args": [
+          "${shortcutId}"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/shortcuts/${shortcutId}/manifest"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "schema": "dockpanda.manifest/v1",
+          "name": "Wall display",
+          "url": "https://status.example.com/",
+          "profile": "default",
+          "display": {
+            "standalone": true,
+            "addressBar": false,
+            "fullscreen": true,
+            "autoHideSidebar": true,
+            "autoHideHeader": true,
+            "startMinimized": false
+          },
+          "shortcuts": [
+            {
+              "key": "F11",
+              "action": "fullscreen"
+            },
+            {
+              "key": "Ctrl+Shift+H",
+              "action": "toggleHeader"
+            },
+            {
+              "key": "Ctrl+Shift+B",
+              "action": "toggleSidebar"
+            }
+          ],
+          "window": {
+            "closeToTray": false
+          },
+          "permissions": []
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "shortcuts.createFromTemplate",
+        "args": [
+          "missing",
+          {}
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/shortcuts/from-template",
+        "body": {
+          "templateId": "missing",
+          "overrides": {}
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "template_not_found",
+            "message": "$string"
+          }
+        }
+      }
+    }
+  ]
+}

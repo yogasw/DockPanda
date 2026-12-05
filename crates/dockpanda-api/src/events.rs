@@ -41,9 +41,12 @@ pub struct EventBus {
     last_window: Mutex<Option<super::WindowState>>,
     /// The host's hook for theme changes (it tells the local shell).
     theme_listener: Mutex<Option<ThemeListener>>,
+    /// The host's hook for manifest changes (it tells the local shell).
+    manifest_listener: Mutex<Option<ManifestListener>>,
 }
 
 type ThemeListener = Box<dyn Fn(&dockpanda_core::Theme) + Send + Sync>;
+type ManifestListener = Box<dyn Fn(Uuid) + Send + Sync>;
 
 impl EventBus {
     pub fn new() -> Self {
@@ -53,12 +56,30 @@ impl EventBus {
             live: broadcast::channel(RETAINED_EVENTS).0,
             last_window: Mutex::new(None),
             theme_listener: Mutex::new(None),
+            manifest_listener: Mutex::new(None),
         }
     }
 
     pub fn set_theme_listener(&self, listener: ThemeListener) {
         if let Ok(mut slot) = self.theme_listener.lock() {
             *slot = Some(listener);
+        }
+    }
+
+    pub fn set_manifest_listener(&self, listener: ManifestListener) {
+        if let Ok(mut slot) = self.manifest_listener.lock() {
+            *slot = Some(listener);
+        }
+    }
+
+    /// A shortcut's manifest changed (or the shortcut was created from one).
+    pub fn manifest_changed(&self, id: Uuid, manifest: &dockpanda_core::Manifest) {
+        let payload = serde_json::json!({ "shortcutId": id, "manifest": manifest.to_value() });
+        self.emit_global("shortcut.manifest.changed", payload);
+        if let Ok(slot) = self.manifest_listener.lock() {
+            if let Some(listener) = slot.as_ref() {
+                listener(id);
+            }
         }
     }
 

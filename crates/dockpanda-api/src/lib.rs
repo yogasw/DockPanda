@@ -4,6 +4,7 @@ mod connect;
 mod events;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
+mod manifest;
 mod panels;
 mod theme;
 pub mod update;
@@ -361,6 +362,15 @@ impl ApiServer {
                 axum::routing::patch(update_shortcut).delete(delete_shortcut),
             )
             .route("/v1/shortcuts/{id}/open", post(open_shortcut))
+            .route(
+                "/v1/shortcuts/{id}/manifest",
+                get(manifest::get_manifest)
+                    .put(manifest::put_manifest)
+                    .patch(manifest::patch_manifest),
+            )
+            .route("/v1/manifests/validate", post(manifest::validate))
+            .route("/v1/templates", get(manifest::list_templates))
+            .route("/v1/shortcuts/from-template", post(manifest::from_template))
             .route("/v1/connect", post(connect::request_connect))
             .route("/v1/connect/{id}", get(connect::poll_connect))
             .route(
@@ -513,6 +523,7 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         "events",
         "appInspect",
         "theme",
+        "manifest",
     ] {
         features.insert(
             name,
@@ -847,6 +858,11 @@ async fn create_shortcut(
             "unauthorized",
             "A valid local bearer token is required",
         );
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if value.get("manifest").is_some() {
+            return manifest::create_from_body(&state, &value);
+        }
     }
     let input: CreateShortcut = match serde_json::from_slice(&body) {
         Ok(input) => input,
@@ -3737,5 +3753,173 @@ mod tests {
         let auth = ("authorization", "Bearer secret");
         let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(caps["features"]["theme"]["available"], true);
+    }
+    #[tokio::test]
+    async fn manifests_validate_create_patch_and_replace_with_events_and_old_clients_in_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = theme_router(dir.path());
+        let changed = Arc::new(Mutex::new(Vec::new()));
+        let seen = changed.clone();
+        server.set_manifest_notifier(move |id| seen.lock().unwrap().push(id));
+        let auth = ("authorization", "Bearer secret");
+
+        // Grant tokens use the same model as other shortcut writes.
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        let site = [
+            ("authorization", "Bearer site-token"),
+            ("origin", "https://app.example.com"),
+        ];
+        let created = call(&router, "POST", "/v1/shortcuts", &site, r#"{"manifest":{"name":"Acme","url":"https://acme.example.com","isolated":true,"display":{"autoHideHeader":true}}}"#).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created = json_body(created).await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["manifest"]["profile"], "app-acme");
+        assert_eq!(created["standalone"], false);
+        assert_eq!(changed.lock().unwrap().len(), 1);
+
+        // The classic fields and the manifest agree, and an old-style PATCH shows in the manifest.
+        let path = format!("/v1/shortcuts/{id}/manifest");
+        call(
+            &router,
+            "PATCH",
+            &format!("/v1/shortcuts/{id}"),
+            &[auth],
+            r#"{"showAddressBar":true,"name":"Acme 2"}"#,
+        )
+        .await;
+        let read = json_body(call(&router, "GET", &path, &[auth], "").await).await;
+        assert_eq!(read["name"], "Acme 2");
+        assert_eq!(read["display"]["addressBar"], true);
+        assert_eq!(read["display"]["autoHideHeader"], true);
+
+        // Merge patch keeps the rest; null removes a key; the classic fields follow.
+        let patched = json_body(
+            call(
+                &router,
+                "PATCH",
+                &path,
+                &[auth],
+                r#"{"description":"Mail","display":{"addressBar":false},"x-future":{"k":1}}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(patched["description"], "Mail");
+        assert_eq!(patched["x-future"]["k"], 1);
+        let list = json_body(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        assert_eq!(list[0]["showAddressBar"], false);
+        assert_eq!(list[0]["manifest"]["description"], "Mail");
+        let cleared =
+            json_body(call(&router, "PATCH", &path, &[auth], r#"{"description":null}"#).await)
+                .await;
+        assert!(cleared.get("description").is_none());
+
+        // A rejected change reports pointers and changes nothing.
+        let before = call(&router, "GET", &path, &[auth], "").await;
+        let before = json_body(before).await;
+        let bad = call(&router, "PUT", &path, &[auth], r#"{"name":"Acme","url":"https://acme.example.com","shortcuts":[{"key":"Ctrl+R","action":"nope"}],"window":{"width":5}}"#).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let bad = json_body(bad).await;
+        assert_eq!(bad["error"]["code"], "invalid_manifest");
+        let pointers: Vec<_> = bad["error"]["details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["pointer"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(pointers, ["/shortcuts/0/action", "/window/width"]);
+        assert_eq!(
+            json_body(call(&router, "GET", &path, &[auth], "").await).await,
+            before
+        );
+        let missing_profile = call(
+            &router,
+            "PUT",
+            &path,
+            &[auth],
+            r#"{"name":"Acme","url":"https://acme.example.com","profile":"nope"}"#,
+        )
+        .await;
+        assert_eq!(missing_profile.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            call(&router, "PATCH", &path, &[auth], "[1]").await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"manifest":{"name":"a","url":"https://a.example.com"},"name":"b"}"#
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+        for method in ["GET", "PUT", "PATCH"] {
+            assert_eq!(
+                call(&router, method, &path, &[], "{}").await.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method}"
+            );
+        }
+        assert_eq!(
+            server.manifest(Uuid::parse_str(&id).unwrap()).unwrap()["name"],
+            "Acme 2"
+        );
+    }
+
+    #[tokio::test]
+    async fn templates_list_and_create_and_a_dry_run_never_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let listed = json_body(call(&router, "GET", "/v1/templates", &[auth], "").await).await;
+        let ids: Vec<_> = listed["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, ["web-app", "wick-workspace", "kiosk", "chat-app"]);
+        let report = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/manifests/validate",
+                &[auth],
+                r#"{"name":"a","url":"https://a.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(report["valid"], true);
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/v1/manifests/validate",
+                &[auth],
+                "not json"
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(
+            json_body(call(&router, "GET", "/v1/shortcuts", &[auth], "").await)
+                .await
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let made = call(&router, "POST", "/v1/shortcuts/from-template", &[auth], r#"{"templateId":"chat-app","overrides":{"name":"Team chat","url":"https://chat.example.com"}}"#).await;
+        assert_eq!(made.status(), StatusCode::CREATED);
+        let made = json_body(made).await;
+        assert_eq!(made["manifest"]["window"]["closeToTray"], true);
+        assert_eq!(made["manifest"]["extensions"]["unreadBadge"], true);
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["manifest"]["available"], true);
     }
 }
