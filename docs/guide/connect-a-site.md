@@ -28,7 +28,7 @@ A website that was paired in an older version appears here as *asks again next t
 - The key belongs to **one origin**. A key used from any other origin is refused, even by a site you also connected. Keep it in that site's own storage.
 - A local script (no browser) is identified by the name it gives and may only use its key without an `Origin` header.
 - DockPanda stores only a hash of each key. Nobody, including you, can read a key back from the state file.
-- An allowed app can open pages and manage panels and shortcuts. It never gets other profiles' data, and it cannot connect other apps or read the master token.
+- An allowed app can open pages and manage panels and shortcuts. Starting programs installed on this computer is a separate permission an app must ask for (`scopes: ["apps.launch"]`); the card lists it when asked. See [Launch installed apps](./launch-installed-apps). It never gets other profiles' data, and it cannot connect other apps or read the master token.
 
 ## Rules for asking
 

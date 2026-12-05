@@ -135,8 +135,33 @@ export async function previewInvoke(command, args = {}) {
         const profile = data.profiles.find((item) => item.name === args.profile);
         if (!profile) throw new Error("profile not found");
         found.profileId = profile.id;
+        found.profileIds = [...new Set([...(found.profileIds ?? []), profile.id])];
       }
       if (args.showAddressBar != null) found.showAddressBar = Boolean(args.showAddressBar);
+      previewSave(); return { ...found };
+    }
+    case "add_app_profile": {
+      const found = data.shortcuts.find((item) => item.id === args.id);
+      if (!found) throw new Error("shortcut not found");
+      let profile = args.existing ? data.profiles.find((item) => item.name === args.existing) : null;
+      if (!profile) {
+        let name = String(args.name || "").trim();
+        if (!name) throw new Error("profile name is empty or invalid");
+        if (data.profiles.some((item) => item.name.toLowerCase() === name.toLowerCase())) name = `${found.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}-${name}`;
+        profile = { id: `p${Date.now()}`, name };
+        data.profiles.push(profile);
+      }
+      found.profileIds = [...new Set([...(found.profileIds ?? [found.profileId]), profile.id])];
+      previewSave(); return { ...found };
+    }
+    case "remove_app_profile": {
+      const found = data.shortcuts.find((item) => item.id === args.id);
+      if (!found) throw new Error("shortcut not found");
+      const held = found.profileIds ?? [found.profileId];
+      if (!held.includes(args.profileId)) throw new Error("the app does not hold that profile");
+      if (held.length < 2) throw new Error("an app keeps at least one profile");
+      found.profileIds = held.filter((id) => id !== args.profileId);
+      if (found.profileId === args.profileId) found.profileId = found.profileIds[0];
       previewSave(); return { ...found };
     }
     case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }

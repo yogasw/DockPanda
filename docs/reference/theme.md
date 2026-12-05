@@ -114,6 +114,11 @@ The bar above the page: app name, back/forward/reload, address field, three-dot 
 
 | Token | Default | Controls |
 |---|---|---|
+| `--app-profile-button-fg` | `var(--muted)` | Icon color of the profile button on an app card. |
+| `--app-profile-button-hover-fg` | `var(--accent)` | Icon color of that button on hover and while its menu is open. |
+| `--app-profile-button-hover-bg` | `var(--accent-soft)` | Fill of that button on hover and while its menu is open. |
+| `--app-profile-row-bg` | `var(--surface-2)` | Fill of a row in the "Profiles of this app" dialog. |
+| `--app-profile-row-border` | `var(--border)` | Outline of a row in that dialog. |
 | `--header-bg` | `var(--surface)` | Fill of the header (gradient allowed). |
 | `--header-fg` | `var(--text)` | Text and icon color in the header. |
 | `--header-muted` | `var(--muted)` | Back, forward and reload icons. |
@@ -247,7 +252,7 @@ Keep `--text` on `--bg` and `--surface`, `--header-fg` on `--header-bg`, `--menu
 
 ## Parts
 
-For a stylesheet in `css`, the main areas of the shell carry a stable `data-part` attribute, so you do not depend on class names: `shell`, `rail`, `toolbar`, `menu`, `profile-menu`, `stage`, `app-grid`, `card` and `dialog`. New UI parts get a `data-part` too.
+For a stylesheet in `css`, the main areas of the shell carry a stable `data-part` attribute, so you do not depend on class names: `shell`, `rail`, `toolbar`, `menu`, `profile-menu`, `app-profile-menu`, `stage`, `app-grid`, `card` and `dialog`. New UI parts get a `data-part` too.
 
 ```css
 [data-part="rail"] { border-right: 2px solid var(--accent); }

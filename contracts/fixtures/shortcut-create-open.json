@@ -12,6 +12,7 @@
           "name": "Office",
           "url": "https://example.com/app",
           "profileId": "$uuid",
+          "profileIds": ["$uuid"],
           "fullscreen": false,
           "iconId": null,
           "dashboard": false,

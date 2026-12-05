@@ -1,0 +1,61 @@
+{
+  "description": "An app holds several profiles; opening with one of them leaves the default alone, and a profile the app does not hold is refused.",
+  "steps": [
+    {
+      "sdk": { "call": "shortcuts.create", "args": [{ "name": "Mail", "url": "https://mail.example.com" }] },
+      "request": { "method": "POST", "path": "/v1/shortcuts", "body": { "name": "Mail", "url": "https://mail.example.com" } },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "$uuid",
+          "kind": "web",
+          "name": "Mail",
+          "url": "https://mail.example.com/",
+          "profileId": "$uuid",
+          "profileIds": ["$uuid"],
+          "fullscreen": false,
+          "iconId": null,
+          "dashboard": false,
+          "icon": null,
+          "themeColor": null,
+          "standalone": false,
+          "showAddressBar": false
+        }
+      },
+      "capture": { "shortcutId": "id" }
+    },
+    {
+      "sdk": { "call": "shortcuts.addProfile", "args": ["${shortcutId}", { "name": "work" }] },
+      "request": { "method": "POST", "path": "/v1/shortcuts/${shortcutId}/profiles", "body": { "name": "work" } },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "$uuid",
+          "kind": "web",
+          "name": "Mail",
+          "url": "https://mail.example.com/",
+          "profileId": "$uuid",
+          "profileIds": ["$uuid", "$uuid"],
+          "fullscreen": false,
+          "iconId": null,
+          "dashboard": false,
+          "icon": null,
+          "themeColor": null,
+          "standalone": false,
+          "showAddressBar": false,
+          "manifest": "$any"
+        }
+      }
+    },
+    {
+      "sdk": { "call": "shortcuts.open", "args": ["${shortcutId}", { "profile": "work" }] },
+      "request": { "method": "POST", "path": "/v1/shortcuts/${shortcutId}/open", "body": { "profile": "work" } },
+      "response": { "status": 200, "body": { "windowId": "win-test", "profile": "work" } }
+    },
+    {
+      "sdk": { "call": "shortcuts.open", "args": ["${shortcutId}", { "profile": "elsewhere" }] },
+      "request": { "method": "POST", "path": "/v1/shortcuts/${shortcutId}/open", "body": { "profile": "elsewhere" } },
+      "response": { "status": 404, "body": { "error": { "code": "profile_not_found", "message": "$string" } } }
+    }
+  ]
+}

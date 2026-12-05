@@ -56,6 +56,7 @@ if [[ $draft != false ]]; then
       if [[ -n $previous ]]; then
         printf '\n[Compare changes](https://github.com/%s/compare/%s...%s)\n' "$GITHUB_REPOSITORY" "$previous" "$tag"
       fi
+      printf '\n### Opening DockPanda on macOS\n\nThe app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:\n\n```sh\nxattr -d com.apple.quarantine /Applications/DockPanda.app\n```\n\nSee the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).\n'
     } > "$work/notes.md"
     gh release create "$tag" --target "$head" --title "$tag" --notes-file "$work/notes.md" --draft
   fi

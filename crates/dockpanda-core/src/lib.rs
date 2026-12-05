@@ -1,5 +1,6 @@
 //! Domain model and persistence for DockPanda. This crate has no GUI or OS dependencies.
 
+pub mod apps;
 pub mod chrome;
 mod connect;
 mod deeplink;
@@ -11,9 +12,10 @@ pub mod theme;
 pub mod update;
 
 pub use connect::{
-    hash_token, local_origin, new_grant_token, unix_now, validate_connect_name, ConnectBroker,
-    ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant, DENY_COOLDOWN_SECS,
-    LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+    hash_token, local_origin, new_grant_token, normalize_scopes, unix_now, validate_connect_name,
+    ConnectBroker, ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant,
+    DENY_COOLDOWN_SECS, KNOWN_SCOPES, LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
+    SCOPE_APPS_LAUNCH,
 };
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 pub use manifest::{
@@ -53,7 +55,14 @@ pub struct Shortcut {
     pub id: Uuid,
     pub name: String,
     pub url: String,
+    /// The app's default profile: what opens when no other is chosen.
     pub profile_id: Uuid,
+    /// Every profile this app holds, like the profiles of a browser: the user
+    /// picks one when opening it. Always contains `profile_id`. Saved state
+    /// from before per-app profiles has none; [`PersistedState::reconcile_app_profiles`]
+    /// fills it in on load.
+    #[serde(default)]
+    pub profile_ids: Vec<Uuid>,
     #[serde(default)]
     pub fullscreen: bool,
     #[serde(default)]
@@ -202,6 +211,12 @@ pub enum DomainError {
     TooManyGrants,
     #[error("app name must be 1 to 64 characters without control characters")]
     InvalidConnectName,
+    #[error("the app does not hold that profile")]
+    ProfileNotInApp,
+    #[error("an app keeps at least one profile")]
+    LastAppProfile,
+    #[error("unknown permission scope")]
+    InvalidScope,
     #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
@@ -360,6 +375,7 @@ impl PersistedState {
                 name: name.to_owned(),
                 url,
                 profile_id,
+                profile_ids: vec![profile_id],
                 fullscreen: false,
                 icon_id: None,
                 dashboard: false,
@@ -430,6 +446,141 @@ impl PersistedState {
         Ok(self.shortcuts.get(&id).expect("created shortcut"))
     }
 
+    /// Makes every shortcut's profile list consistent: the default profile is
+    /// in it (first when the list was empty), profiles that no longer exist
+    /// are dropped, and duplicates go. Returns true when something changed.
+    /// This is the migration for state saved before per-app profiles.
+    pub fn reconcile_app_profiles(&mut self) -> bool {
+        let known: std::collections::HashSet<Uuid> = self.profiles.keys().copied().collect();
+        let mut changed = false;
+        for shortcut in self.shortcuts.values_mut() {
+            let mut next: Vec<Uuid> = Vec::new();
+            if !shortcut.profile_ids.contains(&shortcut.profile_id)
+                && known.contains(&shortcut.profile_id)
+            {
+                next.push(shortcut.profile_id);
+            }
+            for id in &shortcut.profile_ids {
+                if known.contains(id) && !next.contains(id) {
+                    next.push(*id);
+                }
+            }
+            if next != shortcut.profile_ids {
+                shortcut.profile_ids = next;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The profiles an app holds, default first.
+    pub fn shortcut_profiles(&self, id: Uuid) -> Result<Vec<&Profile>, DomainError> {
+        let shortcut = self
+            .shortcuts
+            .get(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        let mut ids = vec![shortcut.profile_id];
+        ids.extend(
+            shortcut
+                .profile_ids
+                .iter()
+                .copied()
+                .filter(|p| *p != shortcut.profile_id),
+        );
+        Ok(ids.iter().filter_map(|p| self.profiles.get(p)).collect())
+    }
+
+    /// Gives an app another profile. `label` makes a new one (its name is
+    /// `label`, or `<app>-<label>` when another app already uses that name);
+    /// `existing` attaches a profile that already exists. Exactly one is used.
+    pub fn add_shortcut_profile(
+        &mut self,
+        id: Uuid,
+        label: Option<&str>,
+        existing: Option<&str>,
+    ) -> Result<&Shortcut, DomainError> {
+        let app_name = self
+            .shortcuts
+            .get(&id)
+            .ok_or(DomainError::ShortcutNotFound)?
+            .name
+            .clone();
+        let profile_id = match (label, existing) {
+            (Some(label), None) => {
+                let label = label.trim();
+                let taken = |s: &Self, n: &str| s.profile_by_name(n).is_some();
+                let mut name = label.to_owned();
+                if taken(self, &name) {
+                    name = format!("{}-{}", slugify(&app_name), slugify(label));
+                }
+                let mut n = 2;
+                let base = name.clone();
+                while taken(self, &name) && n < 1000 {
+                    name = format!("{base}-{n}");
+                    n += 1;
+                }
+                self.create_profile(&name)?.id
+            }
+            (None, Some(name)) => self.resolve_profile(Some(name))?.id,
+            _ => return Err(DomainError::InvalidProfileName),
+        };
+        let shortcut = self.shortcuts.get_mut(&id).expect("checked above");
+        if !shortcut.profile_ids.contains(&profile_id) {
+            shortcut.profile_ids.push(profile_id);
+        }
+        Ok(shortcut)
+    }
+
+    /// Takes a profile off an app. The profile itself and its stored data stay.
+    /// An app keeps at least one; removing its default makes the next one the default.
+    pub fn remove_shortcut_profile(
+        &mut self,
+        id: Uuid,
+        profile_id: Uuid,
+    ) -> Result<&Shortcut, DomainError> {
+        let shortcut = self
+            .shortcuts
+            .get_mut(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        if !shortcut.profile_ids.contains(&profile_id) && shortcut.profile_id != profile_id {
+            return Err(DomainError::ProfileNotInApp);
+        }
+        let remaining: Vec<Uuid> = shortcut
+            .profile_ids
+            .iter()
+            .copied()
+            .filter(|p| *p != profile_id)
+            .collect();
+        let Some(first) = remaining.first().copied() else {
+            return Err(DomainError::LastAppProfile);
+        };
+        if shortcut.profile_id == profile_id {
+            shortcut.profile_id = first;
+        }
+        shortcut.profile_ids = remaining;
+        Ok(shortcut)
+    }
+
+    /// The profile an app opens with: the default, or the named one when the
+    /// app holds it. Opening never changes which profile is the default.
+    pub fn profile_for_open(&self, id: Uuid, name: Option<&str>) -> Result<&Profile, DomainError> {
+        let shortcut = self
+            .shortcuts
+            .get(&id)
+            .ok_or(DomainError::ShortcutNotFound)?;
+        let Some(name) = name else {
+            return self
+                .profiles
+                .get(&shortcut.profile_id)
+                .ok_or(DomainError::ProfileNotFound);
+        };
+        let profile = self.resolve_profile(Some(name))?;
+        if profile.id != shortcut.profile_id && !shortcut.profile_ids.contains(&profile.id) {
+            return Err(DomainError::ProfileNotInApp);
+        }
+        Ok(profile)
+    }
+
     /// Changes how the shell presents one app: which profile it uses and
     /// whether its address bar is shown. `None` leaves a field as it is.
     pub fn update_shortcut_view(
@@ -448,6 +599,9 @@ impl PersistedState {
             .ok_or(DomainError::ShortcutNotFound)?;
         if let Some(profile_id) = profile_id {
             shortcut.profile_id = profile_id;
+            if !shortcut.profile_ids.contains(&profile_id) {
+                shortcut.profile_ids.push(profile_id);
+            }
         }
         if let Some(value) = show_address_bar {
             shortcut.show_address_bar = value;

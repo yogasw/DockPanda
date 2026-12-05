@@ -62,6 +62,7 @@ It tries, in order:
 | Option | Default | |
 |---|---|---|
 | `name` | none | **Required.** Shown on the Allow / Deny card. 1 to 64 characters. |
+| `scopes` | `[]` | Extra permissions to ask for, such as `["apps.launch"]`, listed on the card. A saved key that lacks one is not reused: the user is asked. See [Launch installed apps](../guide/launch-installed-apps). |
 | `baseUrl` | `http://127.0.0.1:19340/v1` | Change when the API port differs. |
 | `fetch` | `globalThis.fetch` | Inject a custom or mock `fetch`. |
 | `storage` | `localStorage` | Anything with `getItem`, `setItem`, `removeItem`. In Node there is no `localStorage`, so pass your own to keep the key between runs; otherwise the script asks every time. |
@@ -113,7 +114,9 @@ const dockpanda = DockPandaClient.fromWindow();
 | `shortcuts.create(input)` | `POST /shortcuts` | `Shortcut` |
 | `shortcuts.update(id, changes)` (`icon` and `themeColor` accept `null`) | `PATCH /shortcuts/{id}` | `Shortcut` |
 | `shortcuts.remove(id)` | `DELETE /shortcuts/{id}` | `void` |
-| `shortcuts.open(id, { url? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` |
+| `shortcuts.open(id, { url?, profile? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` (`profile` picks one of the app's profiles) |
+| `shortcuts.addProfile(id, { name } \| { profile })` <Badge type="tip" text="new" /> | `POST /shortcuts/{id}/profiles` | `Shortcut` (`profileIds` lists the app's profiles) |
+| `shortcuts.removeProfile(id, profileId)` <Badge type="tip" text="new" /> | `DELETE /shortcuts/{id}/profiles/{profileId}` | `Shortcut` |
 | `openPanel({ target, profile?, slotId? })` | `POST /panels` | `Panel` |
 | `panels.list()` | `GET /panels` | `Panel[]` |
 | `panels.open({ url, profile?, x?, y?, width?, height?, visible? })` <Badge type="tip" text="new" /> | `POST /panels` | `Panel` |
@@ -135,8 +138,10 @@ const dockpanda = DockPandaClient.fromWindow();
 | `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |
 | `grants.revoke(origin)` <Badge type="tip" text="new" /> | `DELETE /grants?origin=` | `void` (master token only) |
 | `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
+| `installedApps.list()` <Badge type="tip" text="new" /> | `GET /installed-apps` | `{ apps: InstalledApp[] }` (needs the `apps.launch` scope) |
+| `installedApps.launch(id)` <Badge type="tip" text="new" /> | `POST /installed-apps/{id}/launch` | `{ launched: true, app }` (needs the `apps.launch` scope) |
 | `events.subscribe({ signal?, lastEventId? })` | `GET /events` | `AsyncIterable<DockPandaEvent>` |
-| `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Unsupported today (`422`) |
+| `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Running apps with embeddable windows (Windows); `422` elsewhere |
 | `notifications.*`, `audio.*` | per-panel routes | Unsupported today (`422`) |
 
 ## Types
