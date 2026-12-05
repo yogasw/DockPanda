@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Continuous integration checks now run only on platforms and scopes affected by the changed files, based on whether the changes involve workflows, shell, SDK, tests, or other files. ([#51](https://github.com/yogasw/DockPanda/pull/51))
-- The CI process now automatically merges promote release pull requests into master and master into release, followed by syncing the main branch. ([#49](https://github.com/yogasw/DockPanda/pull/49))
-- The continuous integration configuration was updated to cache Playwright browsers, Gradle downloads, and npm packages using a specific version of the cache action. ([#47](https://github.com/yogasw/DockPanda/pull/47))
+- The profile switch was moved into the three-dot menu and the rail tiles were updated to have a uniform size. ([#56](https://github.com/yogasw/DockPanda/pull/56))
+- Continuous integration checks are now scoped to run only the platform builds, verifications, or YAML parsing that are affected by the specific files changed. ([#51](https://github.com/yogasw/DockPanda/pull/51))
+- ci: merge release PRs automatically ([#49](https://github.com/yogasw/DockPanda/pull/49))
+- ci: cache Playwright browsers and Gradle ([#47](https://github.com/yogasw/DockPanda/pull/47))
 
 ## v0.4.0 (2026-12-05)
 
