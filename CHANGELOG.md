@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- The update enables the Developer tools menu item for release builds and adds a shell notification whenever a permission request is received. ([#125](https://github.com/yogasw/DockPanda/pull/125))
-- ci: optional release publication and mandatory full promotion CI ([#120](https://github.com/yogasw/DockPanda/pull/120))
+- chore: bump VERSION to 0.5.2 ([c3eae33](https://github.com/yogasw/DockPanda/commit/c3eae33cce9c4b0b783158bd30bae3522783df05))
+- This change enables the Developer tools menu item, adds Tauri's devtools feature for release builds, and makes the shell show a notice and log to the console whenever it receives a permission request. ([#125](https://github.com/yogasw/DockPanda/pull/125))
+- The update adds an optional release PR checkbox and requires full Rust, SDK, UX, and target build tests to pass before automatically squash-merging promotion PRs. ([#120](https://github.com/yogasw/DockPanda/pull/120))
 
 ## v0.5.1 (2026-12-05)
 
