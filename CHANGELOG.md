@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Update menu order test for the Clear offline cache item ([c8d3c48](https://github.com/yogasw/DockPanda/commit/c8d3c48c253f3e5eb228a3086b26ae9204e190aa))
 - chore: bump version to 0.5.0 ([3b659f1](https://github.com/yogasw/DockPanda/commit/3b659f12ee3af18a4d1c6c136195d2c45c7b68ac))
 - style: rustfmt ([1d61c47](https://github.com/yogasw/DockPanda/commit/1d61c4748cbb4272d7c0b3f6086c77497ebf2eb4))
 - docs: rewrite or remove examples and pages that described the old loopback API, tokens and pairing ([339cfea](https://github.com/yogasw/DockPanda/commit/339cfeaf0c495f52fbbabd70d0c3ebb4577da2e0))
