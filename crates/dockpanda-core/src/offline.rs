@@ -239,6 +239,13 @@ impl DiskCache {
         Some((body, entry.content_type))
     }
 
+    /// Is this URL cached? Unlike `read`, it does not count as a use.
+    pub fn contains(&self, profile: Uuid, url: &str) -> bool {
+        cache_key(profile, url).is_some_and(|key| {
+            self.load_index(profile).get(&key).is_some() && self.dir(profile).join(key).is_file()
+        })
+    }
+
     /// Bytes this profile's cache holds.
     pub fn size(&self, profile: Uuid) -> u64 {
         self.load_index(profile).total_bytes()
@@ -254,6 +261,97 @@ impl DiskCache {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+}
+
+/// Does a `Cache-Control` header allow keeping the response? `no-store` means
+/// the server asked for no copy on disk, so none is made.
+pub fn allows_storage(cache_control: Option<&str>) -> bool {
+    !cache_control.is_some_and(|value| {
+        value
+            .split(',')
+            .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"))
+    })
+}
+
+/// The URLs worth fetching for the offline copy after a page loaded: the start
+/// page first, then the same-origin files the page reported (absolute or relative
+/// to the start page), once each, never more than [`MAX_ENTRIES`].
+pub fn fill_urls(app_origin: &str, start_url: &str, reported: &[String]) -> Vec<String> {
+    let Ok(start) = Url::parse(start_url) else {
+        return Vec::new();
+    };
+    let own = |url: &Url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.origin().ascii_serialization() == app_origin
+    };
+    let mut start = start;
+    start.set_fragment(None);
+    if !own(&start) {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert(start.to_string());
+    let mut out = vec![start.to_string()];
+    for raw in reported {
+        if out.len() >= MAX_ENTRIES {
+            break;
+        }
+        let Ok(mut url) = start.join(raw) else {
+            continue;
+        };
+        url.set_fragment(None);
+        if own(&url) && seen.insert(url.to_string()) {
+            out.push(url.to_string());
+        }
+    }
+    out
+}
+
+/// The address a page's offline copy is served from: `base` (the host's private
+/// scheme root) plus the real URL's path and query, so root-relative and relative
+/// references inside the copy resolve to the same files as on the real server.
+pub fn snapshot_url(base: &str, real_url: &str) -> Option<String> {
+    let real = Url::parse(real_url).ok()?;
+    if !matches!(real.scheme(), "http" | "https") || real.host_str().is_none() {
+        return None;
+    }
+    let mut out = Url::parse(base).ok()?;
+    out.set_path(real.path());
+    out.set_query(real.query());
+    Some(out.to_string())
+}
+
+/// The real URL behind a request the offline copy received (`path_and_query` as the
+/// webview sent it). A request that would leave the app's origin has no target.
+pub fn snapshot_target(app_origin: &str, path_and_query: &str) -> Option<String> {
+    if !path_and_query.starts_with('/') || path_and_query.starts_with("//") {
+        return None;
+    }
+    let url = Url::parse(&format!("{app_origin}{path_and_query}")).ok()?;
+    (url.origin().ascii_serialization() == app_origin).then(|| url.to_string())
+}
+
+/// Spaces fills out: one fill per app and profile at most once per `min_gap`
+/// seconds, so a page that reloads often does not refetch its files each time.
+#[derive(Debug, Default)]
+pub struct FillThrottle {
+    last: BTreeMap<String, u64>,
+}
+
+impl FillThrottle {
+    /// True when a fill for `key` may start at `now` (seconds); records it.
+    pub fn allow(&mut self, key: &str, now: u64, min_gap: u64) -> bool {
+        if self
+            .last
+            .get(key)
+            .is_some_and(|last| now < last.saturating_add(min_gap))
+        {
+            return false;
+        }
+        self.last.insert(key.to_owned(), now);
+        true
     }
 }
 
@@ -512,5 +610,107 @@ mod tests {
         backoff.success();
         assert_eq!(backoff.failures(), 0);
         assert_eq!(backoff.failure().as_secs(), 2);
+    }
+
+    #[test]
+    fn no_store_keeps_a_response_off_the_disk() {
+        assert!(allows_storage(None));
+        assert!(allows_storage(Some("max-age=60, private")));
+        assert!(!allows_storage(Some("no-store")));
+        assert!(!allows_storage(Some("private, No-Store, max-age=0")));
+        assert!(allows_storage(Some("no-cache")));
+    }
+
+    #[test]
+    fn a_fill_takes_the_start_page_first_and_only_the_apps_own_files_once() {
+        let start = "https://app.example.com/home/index.html#top";
+        let reported = vec![
+            "/assets/app.js".to_owned(),
+            "https://app.example.com/assets/app.js#again".to_owned(),
+            "style.css".to_owned(),
+            "https://cdn.example.com/lib.js".to_owned(),
+            "http://app.example.com/insecure.js".to_owned(),
+            "data:text/plain,hi".to_owned(),
+            "javascript:alert(1)".to_owned(),
+            "https://app.example.com/home/index.html".to_owned(),
+        ];
+        assert_eq!(
+            fill_urls(APP, start, &reported),
+            [
+                "https://app.example.com/home/index.html",
+                "https://app.example.com/assets/app.js",
+                "https://app.example.com/home/style.css",
+            ]
+        );
+        assert!(fill_urls(APP, "https://other.example.com/", &reported).is_empty());
+        assert!(fill_urls(APP, "not a url", &reported).is_empty());
+    }
+
+    #[test]
+    fn a_fill_never_asks_for_more_than_the_cache_keeps() {
+        let many: Vec<String> = (0..MAX_ENTRIES + 50).map(|n| format!("/f{n}.js")).collect();
+        assert_eq!(
+            fill_urls(APP, "https://app.example.com/", &many).len(),
+            MAX_ENTRIES
+        );
+    }
+
+    #[test]
+    fn the_copy_keeps_the_real_path_so_relative_references_resolve() {
+        let real = "https://app.example.com/app/index.html?tab=1#x";
+        let served = snapshot_url("dpcache://localhost", real).unwrap();
+        assert_eq!(served, "dpcache://localhost/app/index.html?tab=1");
+        assert_eq!(
+            snapshot_url("http://dpcache.localhost", real).unwrap(),
+            "http://dpcache.localhost/app/index.html?tab=1"
+        );
+        assert_eq!(
+            snapshot_url("dpcache://localhost", "ftp://example.com/"),
+            None
+        );
+        assert_eq!(
+            snapshot_target(APP, "/app/index.html?tab=1").as_deref(),
+            Some("https://app.example.com/app/index.html?tab=1")
+        );
+        assert_eq!(
+            snapshot_target(APP, "/").as_deref(),
+            Some("https://app.example.com/")
+        );
+    }
+
+    #[test]
+    fn a_request_cannot_steer_the_copy_to_another_origin() {
+        assert_eq!(snapshot_target(APP, "//evil.example.net/x.js"), None);
+        assert_eq!(snapshot_target(APP, "@evil.example.net/"), None);
+        assert_eq!(snapshot_target(APP, "https://evil.example.net/"), None);
+        assert_eq!(snapshot_target(APP, ""), None);
+        // A backslash is a path character here: it stays on the app's origin.
+        let target = snapshot_target(APP, "/\\evil.example.net/x").unwrap();
+        assert!(target.starts_with("https://app.example.com/"));
+    }
+
+    #[test]
+    fn contains_does_not_count_as_a_use_and_follows_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::new(dir.path());
+        let profile = Uuid::from_u128(7);
+        let url = "https://app.example.com/index.html";
+        assert!(!cache.contains(profile, url));
+        assert!(cache
+            .store(profile, APP, url, "text/html", b"<p>hi</p>", 10)
+            .unwrap());
+        assert!(cache.contains(profile, url));
+        assert!(!cache.contains(Uuid::from_u128(8), url), "another profile");
+        cache.clear(profile).unwrap();
+        assert!(!cache.contains(profile, url));
+    }
+
+    #[test]
+    fn fills_are_spaced_per_key() {
+        let mut gate = FillThrottle::default();
+        assert!(gate.allow("a", 100, 60));
+        assert!(!gate.allow("a", 130, 60));
+        assert!(gate.allow("b", 130, 60), "another key");
+        assert!(gate.allow("a", 160, 60));
     }
 }

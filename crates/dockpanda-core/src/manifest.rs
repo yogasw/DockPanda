@@ -732,7 +732,13 @@ fn parse_window(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
     };
     c.only_known(
         window,
-        &["width", "height", "closeToTray", "pinchZoom", "offlineCache"],
+        &[
+            "width",
+            "height",
+            "closeToTray",
+            "pinchZoom",
+            "offlineCache",
+        ],
         "/window",
     );
     let mut size = |key: &str| -> Option<u32> {
