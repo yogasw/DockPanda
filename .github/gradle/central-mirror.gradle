@@ -1,0 +1,17 @@
+// CI only: Maven Central rate-limits shared GitHub runners (HTTP 429), so
+// resolve from Google's mirror of Maven Central first. Applied to every
+// build, buildSrc included, as a Gradle init script.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def preferMirror = { RepositoryHandler repos ->
+    def m = repos.maven { url mirror; name 'MavenCentralGoogleMirror' }
+    repos.remove(m)
+    repos.addFirst(m)
+}
+beforeSettings { settings ->
+    preferMirror(settings.pluginManagement.repositories)
+    settings.pluginManagement.repositories.gradlePluginPortal()
+}
+allprojects { project ->
+    preferMirror(project.buildscript.repositories)
+    preferMirror(project.repositories)
+}

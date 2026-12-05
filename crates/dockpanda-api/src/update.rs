@@ -7,8 +7,9 @@
 //! `dockpanda_core::update`; the shell never supplies a URL.
 
 use dockpanda_core::update::{
-    checksum_for, evaluate, latest_release_url, pick_assets, trusted_download_url, verify_digest,
-    Platform, Release, Sha256Stream, UpdateInfo, Version, MAX_DOWNLOAD_BYTES,
+    checksum_for, evaluate, latest_release_url, pick_assets, release_by_tag_url,
+    trusted_download_url, verify_digest, Platform, Release, Sha256Stream, UpdateInfo, Version,
+    MAX_DOWNLOAD_BYTES,
 };
 use std::{
     fs,
@@ -35,6 +36,8 @@ pub struct Download {
 
 pub trait UpdateSource {
     fn latest_release(&self, repo: &str) -> Result<Release, String>;
+    /// One release by its tag name (the running version, to reinstall it).
+    fn release_by_tag(&self, repo: &str, tag: &str) -> Result<Release, String>;
     fn open(&self, url: &Url) -> Result<Download, String>;
 }
 
@@ -58,12 +61,11 @@ impl Default for UreqSource {
     }
 }
 
-impl UpdateSource for UreqSource {
-    fn latest_release(&self, repo: &str) -> Result<Release, String> {
-        let url = latest_release_url(repo).map_err(|e| e.to_string())?;
+impl UreqSource {
+    fn release_json(&self, url: &str) -> Result<Release, String> {
         let mut response = self
             .agent
-            .get(&url)
+            .get(url)
             .header("Accept", "application/vnd.github+json")
             .call()
             .map_err(|e| format!("could not reach GitHub: {e}"))?;
@@ -78,6 +80,16 @@ impl UpdateSource for UreqSource {
             return Err("the release information is too large".into());
         }
         serde_json::from_slice(&body).map_err(|e| format!("unexpected release information: {e}"))
+    }
+}
+
+impl UpdateSource for UreqSource {
+    fn latest_release(&self, repo: &str) -> Result<Release, String> {
+        self.release_json(&latest_release_url(repo).map_err(|e| e.to_string())?)
+    }
+
+    fn release_by_tag(&self, repo: &str, tag: &str) -> Result<Release, String> {
+        self.release_json(&release_by_tag_url(repo, tag).map_err(|e| e.to_string())?)
     }
 
     fn open(&self, url: &Url) -> Result<Download, String> {
@@ -185,7 +197,44 @@ pub fn prepare(
     if latest <= current {
         return Err("DockPanda is already up to date".into());
     }
-    let plan = pick_assets(&release, platform).map_err(|e| e.to_string())?;
+    download_verified(source, &release, platform, dir, progress)
+}
+
+/// Downloads and verifies the installer of the running version again, for a
+/// reinstall. The release is looked up by tag (`v<current>`, then
+/// `<current>`), so it never installs a different version, and it goes
+/// through exactly the same checksum verification as an update.
+pub fn prepare_reinstall(
+    source: &dyn UpdateSource,
+    repo: &str,
+    current: &str,
+    platform: Platform,
+    dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Prepared, String> {
+    let current = Version::parse(current)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let release = source
+        .release_by_tag(repo, &format!("v{current}"))
+        .or_else(|first| source.release_by_tag(repo, &current).map_err(|_| first))
+        .map_err(|e| format!("could not find the release of version {current}: {e}"))?;
+    let tag = Version::parse(&release.tag_name).map_err(|e| e.to_string())?;
+    if tag.to_string() != current {
+        return Err("the release does not match the running version".into());
+    }
+    download_verified(source, &release, platform, dir, progress)
+}
+
+fn download_verified(
+    source: &dyn UpdateSource,
+    release: &Release,
+    platform: Platform,
+    dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Prepared, String> {
+    let latest = Version::parse(&release.tag_name).map_err(|e| e.to_string())?;
+    let plan = pick_assets(release, platform).map_err(|e| e.to_string())?;
     let name = plan.installer.name.as_str();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
         return Err("the release lists an invalid file name".into());
@@ -244,6 +293,13 @@ mod tests {
     impl UpdateSource for Fake {
         fn latest_release(&self, _repo: &str) -> Result<Release, String> {
             Ok(self.release.clone())
+        }
+        fn release_by_tag(&self, _repo: &str, tag: &str) -> Result<Release, String> {
+            if tag == format!("v{}", self.release.tag_name.trim_start_matches('v')) {
+                Ok(self.release.clone())
+            } else {
+                Err(format!("404 {tag}"))
+            }
         }
         fn open(&self, url: &Url) -> Result<Download, String> {
             let bytes = self
@@ -317,6 +373,50 @@ mod tests {
         assert_eq!(fs::read(&prepared.path).unwrap(), bytes);
         assert_eq!(seen.last(), Some(&(bytes.len() as u64, bytes.len() as u64)));
         assert!(!dir.path().join("DockPanda_1.4.0_amd64.deb.part").exists());
+    }
+
+    #[test]
+    fn reinstall_downloads_the_running_version_through_the_same_checks() {
+        let bytes = b"installer bytes".to_vec();
+        let sums = format!("{}  DockPanda_1.4.0_amd64.deb\n", sha256_hex(&bytes));
+        let source = fake(&bytes, Some(sums));
+        let dir = tempfile::tempdir().unwrap();
+        let reinstall = |source: &Fake, current: &str, dir: &Path| {
+            prepare_reinstall(
+                source,
+                "acme/app",
+                current,
+                Platform::LinuxDeb,
+                dir,
+                &mut |_, _| {},
+            )
+        };
+        // Not newer than the running version, yet allowed: it is the same version.
+        let prepared = reinstall(&source, "1.4.0", dir.path()).unwrap();
+        assert_eq!(prepared.version, "1.4.0");
+        assert_eq!(fs::read(&prepared.path).unwrap(), bytes);
+        // A different running version has no matching release: nothing is downloaded.
+        let other = tempfile::tempdir().unwrap();
+        let error = reinstall(&source, "1.3.0", other.path()).unwrap_err();
+        assert!(
+            error.contains("could not find the release of version 1.3.0"),
+            "{error}"
+        );
+        assert!(no_leftovers(other.path()));
+        // A wrong checksum still removes the file and fails.
+        let bad = fake(
+            b"installer bytes",
+            Some(format!(
+                "{}  DockPanda_1.4.0_amd64.deb\n",
+                sha256_hex(b"other")
+            )),
+        );
+        let third = tempfile::tempdir().unwrap();
+        assert_eq!(
+            reinstall(&bad, "1.4.0", third.path()).unwrap_err(),
+            "the downloaded file does not match its checksum"
+        );
+        assert!(no_leftovers(third.path()));
     }
 
     #[test]
