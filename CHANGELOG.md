@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- The default shell's manifest edit dialog now features autosave with various debounce times and a new vanilla JSON editor that includes auto-formatting, auto-closing brackets, and smart indentation. ([#85](https://github.com/yogasw/DockPanda/pull/85))
-- Windows now features a custom title bar and new settings to hide window controls and panel icons, with F11 acting as an escape hatch to restore all hidden interface elements. ([#83](https://github.com/yogasw/DockPanda/pull/83))
-- The shell update fixes panel offset and edge reveal bugs for auto-hidden bars by accurately measuring layout dimensions, updating hot zones and timing, and adjusting active panel geometry. ([#81](https://github.com/yogasw/DockPanda/pull/81))
-- Page pinch zoom and several display settings are now turned on by default, and a reset zoom option has been added to the app group menu. ([#79](https://github.com/yogasw/DockPanda/pull/79))
-- fix(shell): keep the app page visible while the menu is open ([#77](https://github.com/yogasw/DockPanda/pull/77))
+- The version has been bumped to 0.4.3 for the next batch release, which includes updates such as a custom title bar, edge reveal, default pinch zoom, menu inset, and manifest editor autosave. ([#86](https://github.com/yogasw/DockPanda/pull/86))
+- The manifest edit dialog in the default shell now features autosave with status updates and an improved, dependency-free JSON code editor with indentation, auto-closing characters, and formatting tools. ([#85](https://github.com/yogasw/DockPanda/pull/85))
+- Windows now features a custom title bar and new settings to hide window controls and panel icons, supported by escape hatches like the F11 key. ([#83](https://github.com/yogasw/DockPanda/pull/83))
+- The shell now accurately measures chrome elements and handles edge-reveal interactions so that app panels no longer get clipped on fractionally scaled displays and properly follow auto-hidden bars. ([#81](https://github.com/yogasw/DockPanda/pull/81))
+- Page pinch zoom is now enabled by default through a new manifest key, and several display settings also default to true. ([#79](https://github.com/yogasw/DockPanda/pull/79))
+- Opening the three-dot menu now shrinks the active app page instead of hiding it, and the menu itself has been reorganized and redesigned. ([#77](https://github.com/yogasw/DockPanda/pull/77))
 
 ## v0.4.2 (2026-12-05)
 
