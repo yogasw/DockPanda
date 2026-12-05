@@ -92,6 +92,7 @@
         <hr class="menu-sep">
         <p class="menu-label" id="menu-app-label">This app</p>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-address"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Show address bar</span><span class="menu-state" id="menu-address-state"></span></button>
+        <button class="menu-item" role="menuitem" type="button" id="menu-app-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles of this app…</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-desktop"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Create desktop shortcut</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-reset-zoom" aria-keyshortcuts="Control+0" hidden><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Reset zoom</span><span class="menu-state">Ctrl+0</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-manifest"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Edit manifest</span></button>
@@ -123,6 +124,11 @@
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
+    </div>
+
+    <div data-part="app-profile-menu" class="popover profile-pop" id="app-profile-pop" role="menu" aria-label="Open with a profile" hidden>
+      <p class="menu-label" id="app-profile-pop-label">Open with</p>
+      <div id="app-profile-list" role="group" aria-labelledby="app-profile-pop-label"></div>
     </div>
 
     <div data-part="profile-menu" class="popover profile-pop" id="profile-pop" role="menu" aria-label="Profile" hidden>
@@ -238,10 +244,20 @@
   </dialog>
 
   <!-- Profiles -->
+  <dialog data-part="dialog" id="app-profile-dialog" aria-labelledby="app-profile-title">
+    <form id="app-profile-form" class="dlg" novalidate data-part="app-profile-dialog">
+      <div class="dlg-head"><h2 id="app-profile-title">Profiles of this app</h2><button class="icon-btn" id="app-profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">Each profile keeps its own cookies and sign-ins for this app. Open the app with any of them from its card; a window that is already open keeps the profile it was opened with.</p>
+      <ul class="profile-rows app-profile-rows" id="app-profile-rows" aria-label="Profiles of this app"></ul>
+      <div class="field"><label for="app-profile-name">New profile</label><div class="input-row"><input id="app-profile-name" maxlength="64" placeholder="Name, for example work" autocomplete="off" required><button class="btn btn-primary" type="submit">Add</button></div></div>
+      <p class="form-status" id="app-profile-status" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+
   <dialog data-part="dialog" id="profile-dialog" aria-labelledby="profile-title">
     <form id="profile-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="profile-title">Profiles</h2><button class="icon-btn" id="profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">A profile keeps its own cookies, sign-ins and history, so you can use two accounts side by side. Each app has one; switch it from the header.</p>
+      <p class="muted">A profile keeps its own cookies, sign-ins and history, so you can use two accounts side by side. This one is for websites you open by address. Each app also has profiles of its own: use the profile button on its card.</p>
       <ul class="profile-rows" id="profile-rows" aria-label="Profiles"></ul>
       <div class="field"><label for="profile-name">New profile</label><div class="input-row"><input id="profile-name" maxlength="64" placeholder="Name, for example work" autocomplete="off" required><button class="btn btn-primary" type="submit">Create</button></div></div>
       <p class="form-status" id="profile-status" role="status" aria-live="polite"></p>

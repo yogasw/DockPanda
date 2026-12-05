@@ -15,6 +15,12 @@ A profile is an isolated browsing identity: its own cookies, site storage and lo
 - A site only ever sees the storage of the profile it was opened in. A page cannot read another profile's data and it never receives the API token.
 - Names must be 1–64 characters and unique.
 
+## Profiles of an app
+
+Each saved app holds its own list of profiles, like a browser. One is the app's **default**; you can open the app with any of the others from its card, and each profile opens in a window of its own. A window that is open keeps its profile: choosing another profile opens a second window and never switches the first. Apps saved before this keep working with just their default, and gain the list automatically. See [Shortcuts & dock](./shortcuts#profiles-of-an-app) and the [API](../reference/api#app-profiles).
+
+The profile in the header menu belongs to the main window: it is used for websites you open by address, not for apps.
+
 ## Use profiles from the API
 
 ```sh
