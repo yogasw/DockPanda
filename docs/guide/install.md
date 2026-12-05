@@ -90,7 +90,13 @@ After the first install DockPanda can update itself; see [Updates](./updates).
 DockPanda is signed ad hoc (no Apple Developer ID), so Gatekeeper does not trust it. On first launch macOS may block it. Either right-click the app, choose **Open**, then **Open** again, or clear the download quarantine once:
 
 ```sh
-xattr -cr /Applications/DockPanda.app
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+If it still says damaged, clear every file inside the bundle instead (some macOS versions have no `xattr -r`):
+
+```sh
+find /Applications/DockPanda.app -print0 | xargs -0 xattr -c
 ```
 
 Releases before 0.4.4 were not signed at all, and on Apple Silicon macOS reports those as "damaged and can't be opened". Clear the quarantine as above, or install 0.4.4 or newer.
