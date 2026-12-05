@@ -234,8 +234,9 @@ async function setFullscreen(enabled) {
   } catch (error) { announce(messageOf(error)); return; }
   const item = $("#fullscreen");
   item.setAttribute("aria-checked", String(state.fullscreen));
-  $("#fullscreen-state").textContent = state.fullscreen ? "On" : "";
+  $("#fullscreen-state").textContent = state.fullscreen ? "On" : "Off";
 }
+$("#menu-exit").addEventListener("click", () => { closePopovers(false); void invoke("shell_exit").catch(() => {}); });
 $("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
 
 /* Settings: window behavior that needs the desktop host and its tray icon. */
