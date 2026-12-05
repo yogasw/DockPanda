@@ -44,6 +44,7 @@ Inside a dashboard that DockPanda opened for a connected origin it returns at on
 | Inspect a site | `apps.inspect(url)` → `{name, shortName, startUrl, display, themeColor, icon, hasManifest}` |
 | Panels (tabs) | `panels.list()`, `open({url, profile?, x?, y?, width?, height?, visible?})`, `navigate(id, url)`, `back/forward/reload/stop(id)`, `focus/hide/show/maximize/close(id)` |
 | Layout | `panels.getLayout()` → `{revision, items}`; `panels.setLayout({revision: read + 1, items})` — list EVERY panel once; overlapping panels need different `z` |
+| Installed OS apps | `connect({name, scopes: ["apps.launch"]})` first (asks the user once), then `installedApps.list()` → `{apps: [{id, name, kind, icon?}]}` and `installedApps.launch(id)` (id from the list only; check `capabilities.get()` feature `installedApps`) |
 | Connected apps | `grants.list()`, `grants.revoke(origin)` (master token only; an app cannot manage other apps) |
 | Window | `window.setFullscreen(bool)`, `capabilities.get()` |
 | Events (SSE) | `for await (const e of dp.events.subscribe()) …` — `panel.opened/changed`, `panel.navigated {url}`, `panel.title {title}`, `panel.newWindow {url}` (popups: open them as a tab yourself), `connect.requested` |

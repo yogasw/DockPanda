@@ -50,6 +50,7 @@ export default defineConfig({
           items: [
             { text: 'Use with wick', link: '/guide/wick' },
             { text: 'Connect a site or app', link: '/guide/connect-a-site' },
+            { text: 'Launch installed apps', link: '/guide/launch-installed-apps' },
             { text: 'Build an in-app browser', link: '/guide/build-a-browser' },
             { text: 'Deep links', link: '/guide/deep-links' },
             { text: 'Android and iOS', link: '/guide/mobile' },

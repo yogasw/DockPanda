@@ -62,6 +62,7 @@ It tries, in order:
 | Option | Default | |
 |---|---|---|
 | `name` | none | **Required.** Shown on the Allow / Deny card. 1 to 64 characters. |
+| `scopes` | `[]` | Extra permissions to ask for, such as `["apps.launch"]`, listed on the card. A saved key that lacks one is not reused: the user is asked. See [Launch installed apps](../guide/launch-installed-apps). |
 | `baseUrl` | `http://127.0.0.1:19340/v1` | Change when the API port differs. |
 | `fetch` | `globalThis.fetch` | Inject a custom or mock `fetch`. |
 | `storage` | `localStorage` | Anything with `getItem`, `setItem`, `removeItem`. In Node there is no `localStorage`, so pass your own to keep the key between runs; otherwise the script asks every time. |
@@ -135,8 +136,10 @@ const dockpanda = DockPandaClient.fromWindow();
 | `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |
 | `grants.revoke(origin)` <Badge type="tip" text="new" /> | `DELETE /grants?origin=` | `void` (master token only) |
 | `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
+| `installedApps.list()` <Badge type="tip" text="new" /> | `GET /installed-apps` | `{ apps: InstalledApp[] }` (needs the `apps.launch` scope) |
+| `installedApps.launch(id)` <Badge type="tip" text="new" /> | `POST /installed-apps/{id}/launch` | `{ launched: true, app }` (needs the `apps.launch` scope) |
 | `events.subscribe({ signal?, lastEventId? })` | `GET /events` | `AsyncIterable<DockPandaEvent>` |
-| `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Unsupported today (`422`) |
+| `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Running apps with embeddable windows (Windows); `422` elsewhere |
 | `notifications.*`, `audio.*` | per-panel routes | Unsupported today (`422`) |
 
 ## Types

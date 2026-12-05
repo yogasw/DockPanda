@@ -20,6 +20,7 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
     "panels":        { "available": true },
     "panelLayout":   { "available": true },
     "fullscreen":    { "available": true },
+    "installedApps": { "available": true },
     "apps":          { "available": false, "reason": "This backend capability is not implemented yet" },
     "nativeWindows": { "available": false, "reason": "This backend capability is not implemented yet" },
     "notifications": { "available": false, "reason": "This backend capability is not implemented yet" },
@@ -43,6 +44,7 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
 | `panels` | `/v1/panels`, panel actions | Available when the host manages panels |
 | `panelLayout` | `/v1/panels/layout`, panel placement and overlap by `z` | Available when the host supports layout |
 | `fullscreen` | `PUT /v1/window/fullscreen` | Available when the host manages panels |
+| `installedApps` | `/v1/installed-apps` (list and launch OS apps; needs the `apps.launch` [scope](./api#scopes)) | Available on Windows, macOS and Linux |
 | `apps`, `nativeWindows` | Native application panels | Not available yet |
 | `notifications`, `audio` | Per-panel notification and audio control | Not available yet |
 | `recipes` | Site integration packages | Not available yet |
