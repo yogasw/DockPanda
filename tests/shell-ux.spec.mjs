@@ -275,7 +275,17 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       await page.waitForSelector("#server-dialog", { state: "hidden" });
       await page.fill("#home-address", "https://fail.example.com");
       await page.keyboard.press("Enter");
-      await page.waitForSelector("#stage[data-view=error]");
+      await page.waitForSelector("#stage[data-view=error]").catch(async (error) => {
+        const state = await page.evaluate(() => ({
+          view: document.querySelector("#stage")?.dataset.view,
+          dialogOpen: [...document.querySelectorAll("dialog")].filter((d) => d.open).map((d) => d.id),
+          popoverOpen: [...document.querySelectorAll("#menu, #profile-pop")].filter((p) => !p.hidden).map((p) => p.id),
+          address: document.querySelector("#home-address")?.value,
+          active: document.activeElement?.id || document.activeElement?.tagName,
+          calls: (window.__calls || []).slice(-12),
+        }));
+        throw new Error(`${error.message.split("\n")[0]} state=${JSON.stringify(state)}`);
+      });
       await check("error state");
     } finally { await close(); }
   });
