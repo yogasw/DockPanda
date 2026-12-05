@@ -426,3 +426,35 @@ test("theme.changed events carry the stored theme", async () => {
   for await (const event of client.events.subscribe()) events.push(event);
   assert.deepEqual(events, [frame]);
 });
+
+test("manifest calls hit the manifest endpoints and invalid_manifest keeps its pointers", async () => {
+  const seen = [];
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const client = new DockPandaClient({
+    token: "secret",
+    baseUrl: "http://127.0.0.1:19340/v1",
+    fetch: async (url, init) => {
+      seen.push([init.method ?? "GET", url.replace("http://127.0.0.1:19340", ""), init.body && JSON.parse(init.body)]);
+      return url.endsWith("/validate") ? reply(200, { valid: true, errors: [], warnings: [] })
+        : init.method === "PUT" ? reply(400, { error: { code: "invalid_manifest", message: "/url: bad", details: [{ pointer: "/url", message: "bad" }] } })
+        : reply(200, {});
+    },
+  });
+  await client.manifest.get("a b");
+  await client.manifest.patch("id1", { display: { autoHideSidebar: true } });
+  await client.manifest.validate({ name: "x" });
+  await client.templates.list();
+  await client.shortcuts.createFromTemplate("kiosk");
+  await client.shortcuts.createFromTemplate("kiosk", { url: "https://x.example.com" });
+  assert.deepEqual(seen, [
+    ["GET", "/v1/shortcuts/a%20b/manifest", undefined],
+    ["PATCH", "/v1/shortcuts/id1/manifest", { display: { autoHideSidebar: true } }],
+    ["POST", "/v1/manifests/validate", { name: "x" }],
+    ["GET", "/v1/templates", undefined],
+    ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk" }],
+    ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk", overrides: { url: "https://x.example.com" } }],
+  ]);
+  const failure = await client.manifest.set("id1", { name: "x" }).catch((error) => error);
+  assert.equal(failure.code, "invalid_manifest");
+  assert.deepEqual(failure.details, [{ pointer: "/url", message: "bad" }]);
+});

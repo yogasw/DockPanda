@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dockpanda.dev/schemas/manifest/v1.json",
+  "title": "DockPanda app manifest",
+  "description": "dockpanda.manifest/v1: every per-server setting in one document. Unknown top-level keys are allowed and kept. See docs/reference/manifest.md.",
+  "type": "object",
+  "required": ["name"],
+  "oneOf": [{ "required": ["url"] }, { "required": ["native"] }],
+  "additionalProperties": true,
+  "properties": {
+    "schema": { "const": "dockpanda.manifest/v1", "description": "Optional marker; when present it must be this value." },
+    "name": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Name shown in the rail and the header." },
+    "url": { "type": "string", "format": "uri", "pattern": "^https?://", "description": "Start page. Absolute http or https URL." },
+    "native": {
+      "type": "object",
+      "required": ["exePath"],
+      "additionalProperties": false,
+      "description": "A desktop app to embed instead of a website (Windows only). Excludes url, profile, isolated and dashboard.",
+      "properties": {
+        "exePath": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "windowTitle": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "description": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "icon": { "type": "string", "maxLength": 262144, "description": "An http(s) URL (at most 2048 characters) or a base64 data: URL of a png, svg, webp or ico image (at most 256 KB)." },
+    "iconId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "themeColor": { "type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", "description": "Accent of the app: #rgb or #rrggbb." },
+    "profile": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Name of an existing profile. Default: default." },
+    "isolated": { "type": "boolean", "default": false, "description": "On write: create a profile of its own (app-<name>) and use it. Cannot be combined with profile. A stored manifest names the resulting profile instead." },
+    "dashboard": { "type": "boolean", "default": false, "description": "Open the page with the dashboard bridge when its origin is connected." },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "standalone": { "type": "boolean", "default": false },
+        "addressBar": { "type": "boolean", "default": false },
+        "fullscreen": { "type": "boolean", "default": false },
+        "autoHideSidebar": { "type": "boolean", "default": false },
+        "autoHideHeader": { "type": "boolean", "default": false },
+        "startMinimized": { "type": "boolean", "default": false }
+      }
+    },
+    "shortcuts": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": ["key", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "description": "A key chord such as Ctrl+Shift+R, Alt+Left, F11 or Mod+K. A printable key needs a modifier." },
+          "action": {
+            "type": "string",
+            "pattern": "^(reload|back|forward|fullscreen|toggleSidebar|toggleHeader|focusAddress|openDevtools|navigate:/[^/\\\\\\s][^\\\\\\s]{0,510}|navigate:/)$"
+          }
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 200, "maximum": 10000 },
+        "height": { "type": "integer", "minimum": 200, "maximum": 10000 },
+        "closeToTray": { "type": "boolean", "default": false }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Same shape and limits as PUT /v1/theme. Applied only while this app is focused.",
+      "properties": {
+        "mode": { "enum": ["light", "dark", "system"] },
+        "tokens": {
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": { "pattern": "^--[a-z0-9-]{1,48}$" },
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "css": { "type": "string", "maxLength": 32768 }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9._:-]{0,47}$" },
+      "description": "Grants the app asks for when it connects. A request only: the user still answers Allow or Deny."
+    },
+    "extensions": { "type": "object", "description": "Free-form settings for future features. At most 16 KB serialized." }
+  }
+}

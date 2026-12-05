@@ -1287,4 +1287,21 @@ mod tests {
         assert!(view.url.is_empty() && view.profile.is_none() && view.native.is_some());
         assert!(parse(json!({ "name": "Editor", "url": "https://a.example.com", "native": { "exePath": "x" } })).is_err());
     }
+
+    #[test]
+    fn the_json_schema_lists_exactly_the_keys_the_parser_knows() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/manifest.schema.json");
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut documented: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut known = KNOWN_KEYS.to_vec();
+        documented.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(documented, known);
+    }
 }

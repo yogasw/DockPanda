@@ -76,6 +76,7 @@ for (const file of files) {
         assert.equal(outcome.error.status, step.response.status, `${label}: status`);
         assert.equal(outcome.error.code, expected.code, `${label}: code`);
         matches(expected.message, outcome.error.message, `${label}.message`);
+        if (expected.details) matches(expected.details, outcome.error.details, `${label}.details`);
       } else {
         assert.ifError(outcome.error);
         matches(step.response.body, outcome.value, `${label}.body`);

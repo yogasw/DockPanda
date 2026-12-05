@@ -29,12 +29,21 @@ export class DockPandaClient {
       update: (id, shortcut) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "PATCH", body: shortcut }),
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
+      createFromTemplate: (templateId, overrides) => this.#request("/shortcuts/from-template", { method: "POST", body: overrides === undefined ? { templateId } : { templateId, overrides } }),
       createDesktopShortcut: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/desktop-shortcut`, { method: "POST" }),
     };
     this.settings = {
       get: () => this.#request("/settings"),
       set: (settings) => this.#request("/settings", { method: "PUT", body: settings }),
     };
+    // One declarative manifest per shortcut (`dockpanda.manifest/v1`). `set` replaces it, `patch` is a JSON merge patch.
+    this.manifest = {
+      get: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/manifest`),
+      set: (id, manifest) => this.#request(`/shortcuts/${encodeURIComponent(id)}/manifest`, { method: "PUT", body: manifest }),
+      patch: (id, partial) => this.#request(`/shortcuts/${encodeURIComponent(id)}/manifest`, { method: "PATCH", body: partial }),
+      validate: (manifest) => this.#request("/manifests/validate", { method: "POST", body: manifest }),
+    };
+    this.templates = { list: () => this.#request("/templates") };
     // The look of the DockPanda shell. `set` replaces the whole theme; `reset` restores the built-in look.
     this.theme = {
       get: () => this.#request("/theme"),
@@ -281,5 +290,7 @@ async function responseError(response) {
   const error = new Error(payload?.error?.message ?? `DockPanda API returned ${response.status}`);
   error.code = payload?.error?.code ?? "request_failed";
   error.status = response.status;
+  // `invalid_manifest` lists every problem as { pointer, message }.
+  if (Array.isArray(payload?.error?.details)) error.details = payload.error.details;
   return error;
 }
