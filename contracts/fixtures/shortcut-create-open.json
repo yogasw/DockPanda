@@ -8,6 +8,7 @@
         "status": 201,
         "body": {
           "id": "$uuid",
+          "kind": "web",
           "name": "Office",
           "url": "https://example.com/app",
           "profileId": "$uuid",

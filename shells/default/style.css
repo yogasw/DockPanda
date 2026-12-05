@@ -540,3 +540,4 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 .pick:hover { border-color: var(--accent); }
 .pick[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg[hidden] { display: none; }
