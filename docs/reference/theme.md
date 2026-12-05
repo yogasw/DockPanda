@@ -232,7 +232,7 @@ Text fields, selects, buttons and chips.
 
 ### Layout (do not override)
 
-`--toolbar-h` (58px), `--rail-w` (64px) and `--bar-h` (56px) must stay equal to the offsets DockPanda uses to place page panels; a different value makes the shell and the panels overlap. The `--safe-*` tokens come from the device's safe area. Neither group is meant to be set by a theme.
+`--toolbar-h` (58px), `--rail-w` (64px) and `--bar-h` (56px) size the header, the app rail and the bottom bar. The shell measures what it really draws and reports it (with its pixel ratio) to the host, which places page and app panels right after the chrome, so panels follow these values at any display scale. The `--safe-*` tokens come from the device's safe area. Neither group is meant to be set by a theme.
 
 Keep `--text` on `--bg` and `--surface`, `--header-fg` on `--header-bg`, `--menu-fg` on `--menu-bg`, and `--accent-contrast` on `--accent` at a contrast ratio of at least 4.5:1.
 

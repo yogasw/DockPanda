@@ -673,6 +673,7 @@ test("the stored theme is on the page before the first paint, without waiting fo
 const bodyClasses = (page) => page.evaluate(() => [...document.body.classList].sort());
 const railWidth = (page) => page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().width));
 const toolbarHeight = (page) => page.evaluate(() => Math.round(document.querySelector("#toolbar").getBoundingClientRect().height));
+const lastChrome = (page) => page.evaluate(() => window.__callArgs.filter((item) => item.command === "set_chrome_layout").at(-1)?.args);
 const calls = (page, name) => page.evaluate((command) => window.__calls.filter((item) => item === command).length, name);
 
 /** Types the address and waits for the site check to finish, so the dialog stops moving under the pointer. */
@@ -737,12 +738,14 @@ for (const scheme of SCHEMES) {
       assert.equal(await railWidth(page), 6, "only a thin strip of the rail is left");
       assert.equal(await toolbarHeight(page), 6, "only a thin strip of the header is left");
       assert.equal(await page.evaluate(() => document.querySelector("#rail-apps").getBoundingClientRect().width > 0 && getComputedStyle(document.querySelector("#rail-apps")).visibility), "hidden");
-      assert.ok(await calls(page, "set_chrome_collapsed") >= 1, "the host is told to give the room to the page");
+      assert.ok(await calls(page, "set_chrome_layout") >= 1, "the host is told how big the chrome really is");
+      assert.deepEqual(await lastChrome(page), { rail: 6, toolbar: 6, bar: 6, scale: 1 }, "it reports the thin strips, so the panel never covers them");
       await shot(page, `manifest-kiosk-${scheme}-desktop`);
 
       await page.mouse.move(2, 400);
       await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
-      assert.equal(await railWidth(page), 64, "touching the left edge brings the rail back");
+      await page.waitForFunction(() => Math.round(document.querySelector("#rail").getBoundingClientRect().width) === 64);
+      assert.equal((await lastChrome(page)).rail, 64, "the panel is inset by exactly the rail's real width");
       await shot(page, `manifest-kiosk-${scheme}-revealed`);
       await page.mouse.move(700, 450);
       await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));

@@ -1167,7 +1167,7 @@ function applyBehaviors(phase, app = state.app) {
 
 // An app can hide the rail and the header (manifest display.autoHideSidebar / autoHideHeader).
 // A thin strip stays; touching it, or focusing inside it, brings the part back until the pointer leaves.
-const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "false|false", timers: {} };
+const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "", last: null, syncTimer: 0, timers: {} };
 function applyAppChrome() {
   const id = state.app ? state.app.id : null;
   if (id !== chrome.appId) {
@@ -1181,9 +1181,41 @@ function applyAppChrome() {
   body.toggle("autohide-header", sizes.wantHeader);
   body.toggle("reveal-sidebar", sizes.wantSidebar && chrome.reveal.sidebar);
   body.toggle("reveal-header", sizes.wantHeader && chrome.reveal.header);
-  const key = `${sizes.sidebar}|${sizes.header}`;
-  if (key !== chrome.sent) { chrome.sent = key; void safe("set_chrome_collapsed", { sidebar: sizes.sidebar, header: sizes.header }); }
+  reportChrome();
 }
+/**
+ * The host places panels from what the shell really draws, never from constants: it is told the rail
+ * width, the header height and the bottom bar height the page uses right now (a thin strip while a bar is
+ * hidden) and the pixel ratio it renders at. A bar that is revealed grows at once, so the panel gives the
+ * room up before the bar slides in; a bar that hides gives the room back only once its slide has finished.
+ */
+let chromeProbes = null;
+const chromeProbe = (axis, css) => {
+  const node = el("div", { class: "chrome-probe", "aria-hidden": "true", style: `${axis}: ${css}` });
+  document.body.append(node);
+  return () => node.getBoundingClientRect()[axis];
+};
+function measureChrome() {
+  chromeProbes ??= {
+    rail: chromeProbe("width", "var(--rail-w)"),
+    toolbar: chromeProbe("height", "calc(var(--toolbar-h) + var(--safe-top))"),
+    bar: chromeProbe("height", "calc(var(--bar-h) + var(--safe-bottom))"),
+  };
+  return { rail: chromeProbes.rail(), toolbar: chromeProbes.toolbar(), bar: chromeProbes.bar(), scale: window.devicePixelRatio || 1 };
+}
+const slideMs = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--edge-reveal-duration")) || 0;
+function reportChrome() {
+  const sizes = measureChrome();
+  const key = `${sizes.rail}|${sizes.toolbar}|${sizes.bar}|${sizes.scale}`;
+  clearTimeout(chrome.syncTimer);
+  if (key === chrome.sent) return;
+  const before = chrome.last;
+  const send = () => { chrome.sent = key; chrome.last = sizes; void safe("set_chrome_layout", sizes); };
+  const panelGrows = before && (sizes.rail < before.rail || sizes.toolbar < before.toolbar || sizes.bar < before.bar);
+  if (panelGrows && slideMs() > 0) chrome.syncTimer = setTimeout(send, slideMs());
+  else send();
+}
+window.addEventListener("resize", reportChrome);
 function setReveal(part, on) {
   clearTimeout(chrome.timers[part]);
   if (on) { if (!chrome.reveal[part]) { chrome.reveal[part] = true; applyAppChrome(); } return; }

@@ -1,7 +1,8 @@
 /* DockPanda built-in shell.
    Variants: override the custom properties in :root (colour, spacing, radius,
-   type) and keep --toolbar-h, --rail-w and --bar-h equal to the host's panel
-   offsets (58px, 64px, 56px; the rail becomes a bottom bar at 640px). */
+   type). The shell measures --toolbar-h, --rail-w and --bar-h (58px, 64px, 56px;
+   the rail becomes a bottom bar at 640px) and reports them to the host, which
+   places page and app panels from those values and the page's pixel ratio. */
 
 :root {
   color-scheme: light dark;
@@ -642,6 +643,9 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 /* Rail tiles share one size, radius and inset so icon, letter and mark line up. */
 .rail-btn .tile, .rail-btn .rail-mark { width: 40px; height: 40px; border-radius: var(--tile-radius); box-sizing: border-box; }
 .rail-btn .tile.has-icon { border-width: 1px; }
+
+/* Hidden elements the shell measures to tell the host how big its chrome really is. */
+.chrome-probe { position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; }
 
 /* ---------- App manifest: editor and auto-hide ---------- */
 textarea.code { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); resize: vertical; tab-size: 2; }
