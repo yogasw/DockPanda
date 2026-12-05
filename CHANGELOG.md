@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- feat(shell): Exit in the menu, Fullscreen shows On/Off ([#58](https://github.com/yogasw/DockPanda/pull/58))
-- The profile switch was moved into the three-dot menu and the rail tiles were given a uniform size. ([#56](https://github.com/yogasw/DockPanda/pull/56))
-- Continuous integration workflows are now optimized to run only the specific checks and builds affected by the changed files. ([#51](https://github.com/yogasw/DockPanda/pull/51))
-- ci: merge release PRs automatically ([#49](https://github.com/yogasw/DockPanda/pull/49))
-- The continuous integration process now caches Playwright browsers in the verify job, Gradle downloads and npm in the Android jobs, and pins the cache action to the v6.1.0 commit. ([#47](https://github.com/yogasw/DockPanda/pull/47))
+- The version is updated to 0.4.1 to include a menu exit item, fullscreen toggle, and shell cleanup. ([#59](https://github.com/yogasw/DockPanda/pull/59))
+- An exit option was added to the desktop menu, and the fullscreen menu item now indicates whether it is turned on or off. ([#58](https://github.com/yogasw/DockPanda/pull/58))
+- The profile switch was moved into the three-dot menu and the rail tiles were updated to a uniform size. ([#56](https://github.com/yogasw/DockPanda/pull/56))
+- Continuous integration checks are now scoped to run only the platform builds, verification tests, or YAML parsers that are affected by the specific files changed in a commit. ([#51](https://github.com/yogasw/DockPanda/pull/51))
+- Continuous integration now automatically merges release pull requests, synchronizes branches, and maintains the development head after builds and checks. ([#49](https://github.com/yogasw/DockPanda/pull/49))
+- The continuous integration process now caches Playwright browsers in the verify job, Gradle downloads and npm packages in the Android jobs, and uses the v6.1.0 commit for the cache action. ([#47](https://github.com/yogasw/DockPanda/pull/47))
 
 ## v0.4.0 (2026-12-05)
 
