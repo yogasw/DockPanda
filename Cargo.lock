@@ -919,6 +919,7 @@ version = "0.1.0"
 dependencies = [
  "dockpanda-api",
  "dockpanda-core",
+ "dockpanda-native",
  "serde",
  "serde_json",
  "tauri",
@@ -928,6 +929,14 @@ dependencies = [
  "uuid",
  "webview2-com",
  "windows-core",
+]
+
+[[package]]
+name = "dockpanda-native"
+version = "0.1.0"
+dependencies = [
+ "dockpanda-core",
+ "windows",
 ]
 
 [[package]]

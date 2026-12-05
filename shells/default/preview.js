@@ -95,8 +95,21 @@ export async function previewInvoke(command, args = {}) {
     case "create_desktop_shortcut": { if (!data.shortcuts.some((item) => item.id === args.id)) throw new Error("shortcut not found"); return "Desktop shortcut created."; }
     case "app_info": return { version: "0.3.0", os: location.hash.includes("os-mac") ? "macos" : "windows", arch: "x86_64", commit: "a1b2c3d4e", buildDate: "2026-12-05", repoUrl: "https://github.com/acme/launcher" };
     case "inspect_app": return previewInspect(args.url);
+    case "list_native_apps":
+      if (location.hash.includes("os-mac")) throw new Error("Native app panels are only available on Windows");
+      return [
+        { id: "app-1", name: "notepad.exe", exePath: "C:\\Windows\\System32\\notepad.exe", windowCount: 2 },
+        { id: "app-2", name: "explorer.exe", exePath: "C:\\Windows\\explorer.exe", windowCount: 1 },
+      ];
+    case "list_native_windows": return args.appId === "app-1"
+      ? [{ id: "101", title: "notes.txt - Notepad", class: "Notepad", rect: { x: 0, y: 0, width: 800, height: 600 } }, { id: "102", title: "todo.txt - Notepad", class: "Notepad", rect: { x: 0, y: 0, width: 800, height: 600 } }]
+      : [{ id: "201", title: "Documents", class: "CabinetWClass", rect: { x: 0, y: 0, width: 900, height: 600 } }];
+    case "create_native_shortcut": {
+      const created = { id: `s${Date.now()}`, name: args.name, url: "", kind: "native", native: { exePath: args.exePath, windowTitle: args.windowTitle }, profileId: data.profiles[0].id, fullscreen: false, iconId: null, icon: null, themeColor: null, standalone: false, showAddressBar: false };
+      data.shortcuts.push(created); previewSave(); return created;
+    }
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
-    case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url); }
+    case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url || found.name); }
     case "open_web_window": return previewOpen(args.url);
     case "get_api_info": return { endpoint: "http://127.0.0.1:19340", token: data.token };
     case "rotate_api_token": data.token = "dp_preview_" + Math.random().toString(16).slice(2).padEnd(32, "0"); previewSave(); return { endpoint: "http://127.0.0.1:19340", token: data.token };

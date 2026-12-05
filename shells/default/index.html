@@ -153,21 +153,34 @@
   <dialog id="server-dialog" aria-labelledby="server-title">
     <form id="server-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="server-title">Add server</h2><button class="icon-btn" id="server-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <div class="chips" role="group" aria-label="Presets">
+      <div class="seg" id="server-tabs" hidden role="tablist" aria-label="What to add">
+        <button class="seg-btn" type="button" role="tab" id="tab-web" data-tab="web" aria-selected="true">Website</button>
+        <button class="seg-btn" type="button" role="tab" id="tab-native" data-tab="native" aria-selected="false">Desktop app</button>
+      </div>
+      <div class="chips" data-pane="web" role="group" aria-label="Presets">
         <span class="chips-label">Quick add</span>
         <button class="chip" id="preset-wick" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>wick</button>
       </div>
-      <p class="hint" id="preset-hint" hidden>Wick asks your permission the first time it connects. You can disconnect it later in Connected apps.</p>
-      <div class="field"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
-      <div class="app-preview" id="app-preview" aria-live="polite" hidden>
+      <p class="hint" data-pane="web" id="preset-hint" hidden>Wick asks your permission the first time it connects. You can disconnect it later in Connected apps.</p>
+      <div class="field" data-pane="web"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+      <div class="app-preview" data-pane="web" id="app-preview" aria-live="polite" hidden>
         <span class="app-preview-icon" id="app-preview-icon" aria-hidden="true"></span>
         <span class="app-preview-text"><strong id="app-preview-name"></strong><small id="app-preview-note"></small></span>
       </div>
+      <div class="native-pane" data-pane="native" hidden>
+        <div class="native-head"><strong>Running apps</strong><button class="btn btn-quiet" id="native-refresh" type="button">Refresh</button></div>
+        <div class="pick-list" id="native-apps" role="listbox" aria-label="Running apps"></div>
+        <div class="native-head" id="native-windows-head" hidden><strong>Windows</strong></div>
+        <div class="pick-list" id="native-windows" role="listbox" aria-label="Windows of the selected app"></div>
+        <div class="field" id="native-title-field" hidden><label for="native-title">Reopen the window whose title contains <small>(optional)</small></label><input id="native-title" maxlength="256" autocomplete="off" placeholder="Any window of this app"></div>
+        <p class="hint">The app’s own window is shown inside this launcher. Closing the panel gives the window back to the desktop; the app keeps running.</p>
+        <p class="form-status" id="native-status" role="status" aria-live="polite"></p>
+      </div>
       <div class="field"><label for="server-name">Name</label><input id="server-name" maxlength="128" autocomplete="off" required></div>
-      <div class="field"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
-      <label class="switch-row" for="server-isolated"><span><strong>Separate profile</strong><small>Keeps its own cookies and sign-ins, so it never shares them with other apps.</small></span><input id="server-isolated" type="checkbox" role="switch"></label>
-      <label class="switch-row" for="server-desktop" id="server-desktop-row"><span><strong>Create desktop shortcut</strong><small>Adds an icon to your desktop that opens straight into this app.</small></span><input id="server-desktop" type="checkbox" role="switch" checked></label>
-      <label class="switch-row" for="server-address"><span><strong>Show address bar</strong><small>Off by default, so the app feels like an app. You can change it later from the menu.</small></span><input id="server-address" type="checkbox" role="switch"></label>
+      <div class="field" data-pane="web"><label for="server-profile">Profile</label><div class="select-wrap block"><select id="server-profile"></select></div></div>
+      <label class="switch-row" data-pane="web" for="server-isolated"><span><strong>Separate profile</strong><small>Keeps its own cookies and sign-ins, so it never shares them with other apps.</small></span><input id="server-isolated" type="checkbox" role="switch"></label>
+      <label class="switch-row" data-pane="web" for="server-desktop" id="server-desktop-row"><span><strong>Create desktop shortcut</strong><small>Adds an icon to your desktop that opens straight into this app.</small></span><input id="server-desktop" type="checkbox" role="switch" checked></label>
+      <label class="switch-row" data-pane="web" for="server-address"><span><strong>Show address bar</strong><small>Off by default, so the app feels like an app. You can change it later from the menu.</small></span><input id="server-address" type="checkbox" role="switch"></label>
       <label class="switch-row" for="server-fullscreen"><span><strong>Open in fullscreen</strong><small>Hides the launcher chrome. Press Esc to leave.</small></span><input id="server-fullscreen" type="checkbox" role="switch"></label>
       <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>

@@ -262,7 +262,7 @@ void loadSettings();
 
 listen("panel-opened", ({ payload }) => {
   state.hadPanel = true;
-  address.value = payload.url;
+  address.value = payload.url ?? "";
   // A page opened by something else (the API, a link) is not one of our apps
   // until a shortcut-opened event says so.
   if (!state.opening) state.app = null;
@@ -458,7 +458,7 @@ function renderShortcuts() {
     const badges = [el("span", { class: "badge", text: profileName(item.profileId), title: `Profile: ${profileName(item.profileId)}` })];
     if (item.fullscreen) badges.push(el("span", { class: "card-fs", title: "Opens in fullscreen" }, icon("expand")));
     const accent = safeColor(item.themeColor);
-    const open = el("button", { class: `card-open${accent ? " is-app" : ""}`, type: "button", style: accent ? `--app-accent:${accent}` : "", title: `${item.name} — ${item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => void focusApp(item, event.currentTarget) },
+    const open = el("button", { class: `card-open${accent ? " is-app" : ""}`, type: "button", style: accent ? `--app-accent:${accent}` : "", title: `${item.name} — ${item.kind === "native" && item.native ? item.native.exePath : item.url}`, "aria-label": `Open ${item.name}, profile ${profileName(item.profileId)}`, onclick: (event) => void focusApp(item, event.currentTarget) },
       tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
@@ -477,7 +477,7 @@ async function focusApp(item, trigger) {
   address.value = item.url;
   setLoading(true);
   renderChrome();
-  await run(item.url, async () => {
+  await run(item.url || item.name, async () => {
     await invoke("open_shortcut", { id: item.id });
     if (item.fullscreen) await setFullscreen(true);
   });
@@ -506,9 +506,76 @@ function setPreset(on) {
   serverUrl.placeholder = on ? "https://wick.example.com" : "https://example.com";
   if (on) { serverName.value = "wick"; state.nameEdited = true; serverUrl.focus(); }
 }
+/* ---------- Add server: Desktop app tab ---------- */
+
+state.serverTab = "web";
+state.native = { apps: [], app: null, window: null };
+function setServerTab(tab) {
+  state.serverTab = tab;
+  for (const button of document.querySelectorAll("#server-tabs .seg-btn")) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+  for (const pane of document.querySelectorAll("#server-form [data-pane]")) {
+    // The preset hint and desktop-shortcut row keep their own visibility rules.
+    pane.hidden = pane.dataset.pane !== tab || (tab === "web" && pane.id === "preset-hint" && !state.preset) || (pane.id === "server-desktop-row" && state.mobile);
+  }
+  $("#server-save-open").dataset.mode = "open";
+  if (tab === "native") void loadNativeApps();
+}
+$("#server-tabs").addEventListener("click", (event) => {
+  const button = event.target.closest(".seg-btn");
+  if (button) setServerTab(button.dataset.tab);
+});
+$("#native-refresh").addEventListener("click", () => void loadNativeApps());
+function pickItem(title, note, selected, onclick) {
+  return el("button", { class: "pick", type: "button", role: "option", "aria-selected": String(selected), onclick }, el("strong", { text: title }), el("small", { text: note }));
+}
+async function loadNativeApps() {
+  const status = $("#native-status");
+  state.native = { apps: [], app: null, window: null };
+  $("#native-apps").replaceChildren();
+  $("#native-windows").replaceChildren();
+  $("#native-windows-head").hidden = true;
+  $("#native-title-field").hidden = true;
+  setStatus(status, "Looking for running apps…");
+  try {
+    const apps = await invoke("list_native_apps");
+    state.native.apps = apps;
+    setStatus(status, apps.length ? "" : "No running desktop apps with a window were found. Start one and press Refresh.");
+    renderNativeApps();
+  } catch (error) { setStatus(status, messageOf(error), true); }
+}
+function renderNativeApps() {
+  $("#native-apps").replaceChildren(...state.native.apps.map((app) => pickItem(
+    app.name, `${app.windowCount} window${app.windowCount === 1 ? "" : "s"} · ${app.exePath}`, state.native.app?.id === app.id,
+    () => void chooseNativeApp(app))));
+}
+async function chooseNativeApp(app) {
+  const status = $("#native-status");
+  state.native.app = app;
+  state.native.window = null;
+  renderNativeApps();
+  if (!state.nameEdited) serverName.value = app.name.replace(/\.exe$/i, "");
+  try {
+    const windows = await invoke("list_native_windows", { appId: app.id });
+    state.native.windows = windows;
+    state.native.window = windows[0] || null;
+    setStatus(status, "");
+    renderNativeWindows();
+  } catch (error) { setStatus(status, messageOf(error), true); }
+}
+function renderNativeWindows() {
+  const windows = state.native.windows || [];
+  $("#native-windows-head").hidden = windows.length === 0;
+  $("#native-title-field").hidden = windows.length === 0;
+  $("#native-windows").replaceChildren(...windows.map((window) => pickItem(
+    window.title || "(untitled)", window.class, state.native.window?.id === window.id,
+    () => { state.native.window = window; $("#native-title").value = windows.length > 1 ? window.title : ""; renderNativeWindows(); })));
+  $("#native-title").value = windows.length > 1 && state.native.window ? state.native.window.title : "";
+}
+
 function openServerDialog(trigger) {
   closeMenu();
   $("#server-form").reset();
+  setServerTab("web");
   state.nameEdited = false;
   setPreset(false);
   setStatus($("#server-status"), "");
@@ -615,6 +682,25 @@ $("#server-form").addEventListener("submit", async (event) => {
   const status = $("#server-status");
   const buttons = [...document.querySelectorAll("#server-form .dlg-actions button")];
   const mode = (event.submitter && event.submitter.dataset.mode) || "open";
+  if (state.serverTab === "native") {
+    const picked = state.native.app;
+    if (!picked || !state.native.window) { setStatus($("#native-status"), "Pick a running app and a window first.", true); return; }
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      const created = await invoke("create_native_shortcut", {
+        name: serverName.value.trim() || picked.name,
+        exePath: picked.exePath,
+        windowTitle: $("#native-title").value.trim() || undefined,
+      });
+      state.shortcuts.push(created);
+      renderShortcuts();
+      serverDialog.close();
+      announce(`${created.name} saved.`);
+      if (mode === "open") await focusApp(created, null);
+    } catch (error) { setStatus($("#native-status"), messageOf(error), true); }
+    finally { buttons.forEach((button) => { button.disabled = false; }); }
+    return;
+  }
   let url;
   try { url = normalizeUrl(serverUrl.value); } catch (error) { setStatus(status, messageOf(error), true); serverUrl.focus(); return; }
   const name = serverName.value.trim() || hostOf(url);
