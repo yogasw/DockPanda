@@ -2,16 +2,28 @@
 
 ## Unreleased
 
-- The change adds window controls, tray and launcher settings, a desktop shortcut endpoint, SDK methods, and a window.state event. ([#41](https://github.com/yogasw/DockPanda/pull/41))
-- This update introduces native app panels on Windows by adding new endpoints, window listing, embedding capabilities, shortcuts, SDK methods, a desktop app tab, and documentation. ([#38](https://github.com/yogasw/DockPanda/pull/38))
-- The update adds new fullscreen, badge, notification, and capability events, shared contract fixtures, and automated browser UX tests for the shell. ([#39](https://github.com/yogasw/DockPanda/pull/39))
+- feat(shell): Exit in the menu, Fullscreen shows On/Off ([#58](https://github.com/yogasw/DockPanda/pull/58))
+- The profile switch was moved into the three-dot menu and the rail tiles were given a uniform size. ([#56](https://github.com/yogasw/DockPanda/pull/56))
+- Continuous integration workflows are now optimized to run only the specific checks and builds affected by the changed files. ([#51](https://github.com/yogasw/DockPanda/pull/51))
+- ci: merge release PRs automatically ([#49](https://github.com/yogasw/DockPanda/pull/49))
+- The continuous integration process now caches Playwright browsers in the verify job, Gradle downloads and npm in the Android jobs, and pins the cache action to the v6.1.0 commit. ([#47](https://github.com/yogasw/DockPanda/pull/47))
+
+## v0.4.0 (2026-12-05)
+
+- The project's version was bumped to 0.4.0 and the task status page was updated. ([#43](https://github.com/yogasw/DockPanda/pull/43))
+- The update adds settings and controls for window management, tray icons, launching, desktop shortcuts, and related SDK methods and events. ([#41](https://github.com/yogasw/DockPanda/pull/41))
+- Native app panels on Windows are now supported through new API endpoints, window listing and embedding capabilities, shortcuts, SDK methods, a desktop app tab, and OpenAPI documentation. ([#38](https://github.com/yogasw/DockPanda/pull/38))
+- The update introduces fullscreen, badge, notification, and capability events, shared contract fixtures for the API and SDK, and automated browser UX tests for the shell in CI. ([#39](https://github.com/yogasw/DockPanda/pull/39))
 - CI: startup/memory measurements, cold vs warm cache workflow, Android emulator test ([#34](https://github.com/yogasw/DockPanda/pull/34))
-- The DockPanda update introduces a token-free connection method using Allow and Deny prompts, replaces paired-website lists with grants, and adds related management features to the shell, dashboard, and SDK. ([#35](https://github.com/yogasw/DockPanda/pull/35))
-- Released tasks like pairing, deep links, batch releases, Pages, Gemini notes, and the release APK are now marked as done on the tasks page, which includes links to the evidence. ([#32](https://github.com/yogasw/DockPanda/pull/32))
-- App-first shell: app rail, per-app profile, menu, hidden address bar, desktop shortcuts, About with updates ([#29](https://github.com/yogasw/DockPanda/pull/29))
+- Connect a site or app with Allow / Deny (no token copying), SDK DockPanda.connect(), plan in English ([#35](https://github.com/yogasw/DockPanda/pull/35))
+- docs: mark released tasks done ([#32](https://github.com/yogasw/DockPanda/pull/32))
+- The update introduces an app-first shell with a dedicated app rail, customizable per-app profiles, a menu system, hidden address bars, desktop shortcuts, and enhanced update and window navigation features. ([#29](https://github.com/yogasw/DockPanda/pull/29))
 - chore: English-only repository text and auto-merged changelog ([#28](https://github.com/yogasw/DockPanda/pull/28))
-- To prevent HTTP 429 errors from the original repository on CI runners, Android Gradle builds ([#26](https://github.com/yogasw/DockPanda/pull/26))
-- Updates include a live landing page mock with interactive features, a new agent skill alongside an llms.txt file, and the ability to install the SDK directly from a GitHub Release tarball without an npm account. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+- ci: Android Gradle from a Maven Central mirror ([#26](https://github.com/yogasw/DockPanda/pull/26))
+- The update adds a live landing page mock, a new agent skill with an llms.txt file, and the ability to install the SDK directly from a GitHub Release tarball without using npm. ([#24](https://github.com/yogasw/DockPanda/pull/24))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.3.0...v0.4.0)
+
 
 ## v0.3.0 (2026-12-04)
 

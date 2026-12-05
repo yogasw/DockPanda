@@ -12,12 +12,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 assets=()
 mkdir "$work/assets"
-# Platforms come from .github/build-targets (all when missing); the SDK always ships.
-if [[ -f .github/build-targets ]]; then
-  mapfile -t targets < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets | grep -Ex 'windows|linux|macos|android' || true)
-else
-  targets=(windows linux macos android)
-fi
+# Platforms come from scripts/ci-targets.sh (DOCKPANDA_RELEASE_TARGETS, else
+# .github/build-targets, else all); only these ship, and the SDK always does.
+mapfile -t targets < <(bash scripts/ci-targets.sh release | grep -Ex 'windows|linux|macos|android' || true)
 for target in "${targets[@]}" sdk; do
   bundle="$work/$target"
   gh run download "$RUN" --name "dockpanda-$target" --dir "$bundle"
