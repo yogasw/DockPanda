@@ -5,10 +5,10 @@ use tauri::Manager;
 mod extensions;
 #[path = "native_panels.rs"]
 mod native_panels;
+#[path = "offline_host.rs"]
+mod offline_host;
 #[path = "window_control.rs"]
 mod window_control;
-
-use crate::{load_or_create_token, new_token, save_token};
 
 pub fn run() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
@@ -24,6 +24,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .on_window_event(window_control::on_window_event)
+        // The offline copy of an app: served from the profile's cache while its server is unreachable.
+        .register_uri_scheme_protocol(offline_host::SNAPSHOT_SCHEME, |ctx, request| {
+            offline_host::serve(ctx.app_handle(), ctx.webview_label(), &request)
+        })
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
@@ -45,15 +49,12 @@ pub fn run() {
             app.manage(ActivePanel::default());
             app.manage(PanelInset::default());
             app.manage(PanelRegistry::default());
+            app.manage(BridgeNonces::default());
+            app.manage(offline_host::OfflineHost::default());
             app.manage(native_panels::NativeHost::default());
-            let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
+            let api = dockpanda_api::ApiServer::new();
             app.manage(api.clone());
-            // A pairing request asks the shell to show its Allow / Deny card.
             use tauri::Emitter;
-            let notify_handle = app.handle().clone();
-            api.set_connect_notifier(move |prompt| {
-                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
-            });
             // A theme set through the API reaches the shell as an event.
             let theme_handle = app.handle().clone();
             api.set_theme_notifier(move |theme| {
@@ -64,15 +65,17 @@ pub fn run() {
             api.set_manifest_notifier(move |id| {
                 let _ = manifest_handle.emit_to("main", "manifest-changed", id.to_string());
             });
+            // A sensitive permission asks the shell for its Allow / Deny card.
+            let ask_handle = app.handle().clone();
+            api.set_ask_notifier(move |prompt| {
+                let _ = ask_handle.emit_to("main", "permission-requested", &prompt);
+            });
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
             // The shell's open_shortcut command shares this opener so a saved
             // shortcut re-activates its panel instead of opening a duplicate.
             app.manage(opener.clone());
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = api.serve(19_340, store, opener).await {
-                    eprintln!("DockPanda local API failed to start: {error}");
-                }
-            });
+            // No server: pages reach the API through the in-process bridge only.
+            api.attach(store, opener);
             app.manage(crate::updater::UpdateState::default());
             crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
@@ -120,12 +123,14 @@ pub fn run() {
             get_manifest_schema,
             set_chrome_layout,
             set_settings,
-            get_api_info,
-            rotate_api_token,
-            pending_connect,
-            resolve_connect,
-            list_grants,
-            revoke_grant,
+            pending_ask,
+            resolve_ask,
+            probe_server,
+            offline_ready,
+            reconnect_snapshot,
+            clear_offline_cache,
+            site_policy,
+            set_site_policy,
             list_native_apps,
             list_native_windows,
             create_native_shortcut
@@ -173,7 +178,7 @@ fn open_profile_window(
     profile_name: Option<&str>,
     existing_label: Option<String>,
     placement: Option<dockpanda_api::PanelPlacement>,
-    dashboard: bool,
+    _dashboard: bool,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
     use tauri::{Emitter, WebviewBuilder, WindowEvent};
@@ -194,6 +199,12 @@ fn open_profile_window(
     let label = existing_label.unwrap_or_else(|| format!("panel-{}", uuid::Uuid::new_v4()));
     // Page zoom follows the app's manifest (`window.pinchZoom`, on by default).
     let pinch_zoom = state.pinch_zoom_for(parsed.as_str(), profile.id);
+    // An app that keeps an offline copy opens it when its server did not answer.
+    let offline_enabled = state.offline_cache_for(parsed.as_str(), profile.id);
+    let copy = offline_host::plan_open(app, &parsed, profile.id, offline_enabled);
+    let initial_url = copy
+        .as_ref()
+        .map_or_else(|| parsed.clone(), |c| c.url.clone());
     let main = app
         .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
@@ -209,28 +220,34 @@ fn open_profile_window(
     let (x, y, width, height) = geometry.unwrap_or((0.0, 0.0, window_width, window_height));
     let app_handle = app.clone();
     let navigation_handle = app.clone();
+    let navigation_label = label.clone();
     let page_load_handle = app.clone();
     let page_load_label = label.clone();
     let title_handle = app.clone();
     let title_label = label.clone();
     let new_window_handle = app.clone();
     let new_window_label = label.clone();
-    let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
+    let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(initial_url))
         .data_directory(data_dir)
         // On: the page zooms like in a browser (touchpad pinch, ctrl+wheel,
         // ctrl+plus/minus, ctrl+0). Off: the page gets those gestures itself.
         .zoom_hotkeys_enabled(pinch_zoom)
         .profile_identifier(*profile.id.as_bytes())
         .on_navigation(move |url| {
-            let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
+            // An offline copy lives at a private address; the shell sees the real one.
+            let allowed = offline_host::is_snapshot_url(url)
+                || (matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
             if allowed {
-                let _ = navigation_handle.emit_to("main", "panel-navigated", url.as_str());
+                let shown = offline_host::shown_url(&navigation_handle, &navigation_label, url);
+                let _ = navigation_handle.emit_to("main", "panel-navigated", shown.as_str());
             }
             allowed
         })
         .on_page_load(move |_webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                record_navigation(&page_load_handle, &page_load_label, payload.url());
+                let shown =
+                    offline_host::shown_url(&page_load_handle, &page_load_label, payload.url());
+                record_navigation(&page_load_handle, &page_load_label, &shown);
             }
         })
         .on_document_title_changed(move |_webview, title| {
@@ -242,21 +259,41 @@ fn open_profile_window(
     // Every panel reports `new Notification(...)` to `/v1/events`; the page
     // still gets its own Notification (see `route_new_window`).
     let builder = builder.initialization_script(dockpanda_api::NOTIFICATION_SHIM);
-    // Only a dashboard page whose origin has a grant gets the bridge: the script
-    // checks `location.origin` itself, so a redirect to another site loses it.
-    let builder = match app.try_state::<dockpanda_api::ApiServer>() {
-        Some(api) if dashboard => builder.initialization_script(state.dashboard_bridge_script(
-            "http://127.0.0.1:19340/v1",
-            &api.token(),
-            env!("DOCKPANDA_VERSION"),
-        )),
-        _ => builder,
+    // Every page gets `window.dockpanda` (top frame only). Calls arrive through
+    // `route_new_window` with this webview's secret; see `handle_bridge_call`.
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    if let Some(nonces) = app.try_state::<BridgeNonces>() {
+        if let Ok(mut map) = nonces.0.lock() {
+            map.insert(label.clone(), nonce.clone());
+        }
+    }
+    let builder = builder.initialization_script(dockpanda_api::bridge_script(
+        &nonce,
+        env!("DOCKPANDA_VERSION"),
+    ));
+    // A live page of an app that keeps a copy reports the files it loaded, so the host can cache them.
+    let builder = if offline_enabled && copy.is_none() {
+        offline_host::note_live(app, &label, parsed.as_str(), profile.id);
+        builder.initialization_script(dockpanda_api::offline::OFFLINE_REPORT_SCRIPT)
+    } else {
+        builder
     };
     let builder = extensions::configure(builder, &root, profile.id)?;
     let first = area_bounds(&area, x, y, width, height);
-    let webview = main
-        .add_child(builder, first.position, first.size)
-        .map_err(|e| e.to_string())?;
+    // A copy is registered first so the webview's very first request finds it.
+    if let Some(copy) = &copy {
+        offline_host::begin_snapshot(app, &label, profile.id, &copy.origin, &parsed);
+    }
+    let webview = match main.add_child(builder, first.position, first.size) {
+        Ok(webview) => webview,
+        Err(error) => {
+            offline_host::cancel_snapshot(app, &label);
+            return Err(error.to_string());
+        }
+    };
+    if copy.is_some() {
+        offline_host::watch_snapshot(app, &label);
+    }
     #[cfg(windows)]
     apply_page_settings(&webview, pinch_zoom);
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
@@ -652,6 +689,61 @@ fn record_notification(app: &tauri::AppHandle, label: &str, title: &str, body: &
     }
 }
 
+/// The secret each panel's `window.dockpanda` script sends with its calls, so a
+/// frame embedded in the page cannot speak for it.
+#[derive(Default)]
+struct BridgeNonces(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+/// Answers a page's `dockpanda-bridge:` call. The nonce shows the call came from
+/// the top frame's own script. The origin is read from the webview itself, never
+/// from the page, and the answer is evaluated back into that webview.
+fn handle_bridge_call(app: &tauri::AppHandle, label: &str, call: dockpanda_api::BridgeCall) {
+    let known = app
+        .try_state::<BridgeNonces>()
+        .and_then(|nonces| nonces.0.lock().ok().and_then(|map| map.get(label).cloned()));
+    if known.as_deref() != Some(call.nonce.as_str()) {
+        return;
+    }
+    // An offline copy is not the app: it gets no operations until the live page is back.
+    if offline_host::is_snapshot_panel(app, label) {
+        if let Some(webview) = app.get_webview(label) {
+            let refused = Err(dockpanda_api::BridgeError {
+                status: 503,
+                code: "offline_copy".into(),
+                message: "This is an offline copy of the app. DockPanda operations are available once the live page is back.".into(),
+                details: None,
+            });
+            let _ = webview.eval(dockpanda_api::reply_script(call.id, &refused));
+        }
+        return;
+    }
+    let (Some(webview), Some(api)) = (
+        app.get_webview(label),
+        app.try_state::<dockpanda_api::ApiServer>(),
+    ) else {
+        return;
+    };
+    let api = api.inner().clone();
+    let dockpanda_api::BridgeCall { id, op, args, .. } = call;
+    // The handler runs on the main thread; reading the URL and waiting for the
+    // user's answer happen on a worker.
+    tauri::async_runtime::spawn(async move {
+        let result = match webview.url() {
+            Ok(url) => {
+                api.bridge_call(&url.origin().ascii_serialization(), &op, args)
+                    .await
+            }
+            Err(error) => Err(dockpanda_api::BridgeError {
+                status: 503,
+                code: "unavailable".into(),
+                message: error.to_string(),
+                details: None,
+            }),
+        };
+        let _ = webview.eval(dockpanda_api::reply_script(id, &result));
+    });
+}
+
 /// `window.open` and `target=_blank` never leave DockPanda. With a client on
 /// `/v1/events` the request becomes a `panel.newWindow` event and the client
 /// decides; otherwise the page opens as a new panel in the same profile.
@@ -665,6 +757,16 @@ fn route_new_window(
     // scheme. It is consumed here and never opens a window.
     if let Some((title, body)) = dockpanda_api::parse_notification_report(url.as_str()) {
         record_notification(app, label, &title, &body);
+        return NewWindowResponse::Deny;
+    }
+    // The list of files a page loaded, for the offline copy.
+    if let Some(urls) = dockpanda_api::offline::parse_offline_report(url.as_str()) {
+        offline_host::handle_report(app, label, urls);
+        return NewWindowResponse::Deny;
+    }
+    // A page's SDK call, consumed here like the notification report.
+    if let Some(call) = dockpanda_api::parse_bridge_call(url.as_str()) {
+        handle_bridge_call(app, label, call);
         return NewWindowResponse::Deny;
     }
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -1295,46 +1397,136 @@ async fn open_shortcut(
     )
 }
 
-/// The pairing request waiting for the user, if any (the shell asks on load).
+/// The permission card waiting for the user, if any (the shell asks on load).
 #[tauri::command]
-fn pending_connect(
+fn pending_ask(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
+) -> Result<Option<dockpanda_api::OriginPrompt>, String> {
     ensure_trusted_shell(&window)?;
-    Ok(api.pending_connect())
+    Ok(api.pending_ask())
 }
 
-/// Allow or Deny from the connect card.
+/// Allow or Deny from the permission card.
 #[tauri::command]
-fn resolve_connect(
+fn resolve_ask(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
     request_id: String,
     allow: bool,
-) -> Result<dockpanda_api::ConnectPrompt, String> {
+) -> Result<dockpanda_api::OriginPrompt, String> {
     ensure_trusted_shell(&window)?;
-    api.resolve_connect(&request_id, allow)
+    api.resolve_ask(&request_id, allow)
 }
 
-/// Connected apps, for the shell's Connected apps dialog.
+/// Does the app's server answer? Updates the connection state pages can read, and
+/// returns it with the plain hint the shell shows ("Check your VPN connection or the
+/// server."). The probe blocks, so it runs on the blocking pool.
 #[tauri::command]
-fn list_grants(
+async fn probe_server(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-) -> Result<Vec<dockpanda_api::GrantView>, String> {
+    url: String,
+) -> Result<serde_json::Value, String> {
     ensure_trusted_shell(&window)?;
-    api.list_grants()
+    let state = tauri::async_runtime::spawn_blocking(move || dockpanda_api::probe::probe(&url))
+        .await
+        .map_err(|e| e.to_string())?;
+    api.set_connectivity(state);
+    Ok(serde_json::json!({ "state": state, "hint": state.hint() }))
 }
 
+/// Would this app open from its offline copy? True when the app keeps a copy
+/// (`window.offlineCache`) and the profile has its start page cached. The shell asks
+/// before it shows "Connecting…", so an app with a copy opens instead.
 #[tauri::command]
-fn revoke_grant(
+fn offline_ready(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    url: String,
+    id: Option<String>,
+    profile: Option<String>,
+) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    let Ok(parsed) = dockpanda_core::validate_web_url(&url) else {
+        return Ok(false);
+    };
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let profile = match id.as_deref().map(uuid::Uuid::parse_str) {
+        Some(Ok(id)) => state.profile_for_open(id, profile.as_deref()),
+        _ => state.resolve_profile(profile.as_deref()),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(state.offline_cache_for(parsed.as_str(), profile.id)
+        && offline_host::has_copy(&app, &parsed, profile.id))
+}
+
+/// Tries the server of the app behind an offline copy now. True when it answered
+/// and the live page is loading. The probe blocks, so it runs on the blocking pool.
+#[tauri::command]
+async fn reconnect_snapshot(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    panel: String,
+) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    tauri::async_runtime::spawn_blocking(move || offline_host::reconnect_now(&app, &panel))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// "Clear offline cache": forgets what a profile cached for its apps. Returns the
+/// bytes freed.
+#[tauri::command]
+fn clear_offline_cache(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    profile: Option<String>,
+) -> Result<u64, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let profile = state
+        .resolve_profile(profile.as_deref())
+        .map_err(|e| e.to_string())?;
+    offline_host::clear(&app, profile.id)
+}
+
+/// The remembered decision for the current page's origin (`allow`, `block`, or none
+/// when the page was never asked), for the "This site" toggle in the menu.
+#[tauri::command]
+fn site_policy(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
     origin: String,
-) -> Result<bool, String> {
+) -> Result<Option<&'static str>, String> {
     ensure_trusted_shell(&window)?;
-    api.revoke_grant(&origin)
+    Ok(api.origin_policy(&origin)?.map(|policy| match policy {
+        dockpanda_core::Policy::Allow => "allow",
+        dockpanda_core::Policy::Block => "block",
+    }))
+}
+
+/// Flips the decision for an origin between Allowed and Blocked.
+#[tauri::command]
+fn set_site_policy(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    origin: String,
+    block: bool,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let policy = if block {
+        dockpanda_core::Policy::Block
+    } else {
+        dockpanda_core::Policy::Allow
+    };
+    api.set_origin_policy(&origin, policy)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the
@@ -2188,41 +2380,6 @@ fn navigate_panel(
         }
     }
     Ok(descriptor)
-}
-
-#[derive(serde::Serialize)]
-struct ApiInfo {
-    endpoint: &'static str,
-    token: String,
-}
-
-#[tauri::command]
-fn get_api_info(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
-    ensure_trusted_shell(&window)?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token: api.token(),
-    })
-}
-
-#[tauri::command]
-fn rotate_api_token(
-    app: tauri::AppHandle,
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
-    ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let token = new_token();
-    save_token(&root, &token).map_err(|e| e.to_string())?;
-    api.replace_token(token.clone())?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token,
-    })
 }
 
 fn ensure_trusted_shell(window: &tauri::Webview) -> Result<(), String> {

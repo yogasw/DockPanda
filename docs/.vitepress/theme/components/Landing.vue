@@ -71,8 +71,8 @@ const steps = [
   },
   {
     n: '2',
-    title: 'Pair and authorize',
-    text: 'Copy the local token, pair the websites you trust, and keep everything on 127.0.0.1.'
+    title: 'Allow what you trust',
+    text: 'A page asks once, you choose Allow or Don\'t allow, and "This site" in the menu changes it later.'
   },
   {
     n: '3',
@@ -96,8 +96,8 @@ const features = [
   },
   {
     icon: 'api',
-    title: 'Local API',
-    text: 'A bearer-token HTTP API on loopback with OpenAPI 3.1, stable error codes and SSE events.',
+    title: 'In-app SDK',
+    text: 'Pages inside DockPanda call plain functions: no server, no tokens, one Allow card per site, stable error codes.',
     href: '/reference/api'
   },
   {
@@ -139,7 +139,7 @@ const features = [
           </h1>
           <p class="lead">
             DockPanda is a fast, local-first browser launcher. Profiles keep logins apart, panels keep
-            everything in one window, and a loopback API lets your apps open pages for you.
+            everything in one window, and an in-app SDK lets your pages open windows for you.
           </p>
           <div class="cta">
             <a class="btn btn-primary" :href="`${repo}/releases`" target="_blank" rel="noreferrer">
@@ -251,14 +251,14 @@ const features = [
               <h3>Built for wick</h3>
               <p>
                 Add your self-hosted wick server as a shortcut, open it fullscreen in its own profile, and
-                let wick open chats and links as DockPanda panels through the loopback API.
+                let wick open chats and links as DockPanda panels through the SDK.
               </p>
               <span class="more">Use with wick →</span>
             </div>
             <div class="wick-flow" aria-hidden="true">
               <span class="node n1">wick<br /><small>https://wick.example.com</small></span>
               <span class="edge"></span>
-              <span class="node n2">DockPanda<br /><small>127.0.0.1:19340</small></span>
+              <span class="node n2">DockPanda<br /><small>window.dockpanda</small></span>
               <span class="edge"></span>
               <span class="node n3">Panels<br /><small>chats · links</small></span>
             </div>
@@ -271,35 +271,30 @@ const features = [
     <section class="section">
       <div class="wrap code-grid">
         <div class="code-copy">
-          <p class="eyebrow">Local API</p>
-          <h2>One request opens a page</h2>
+          <p class="eyebrow">In-app SDK</p>
+          <h2>One call opens a page</h2>
           <p class="muted">
-            Every success creates a panel in the launcher window. Authenticate with the local bearer token
-            and you get a stable <code>windowId</code> back. Errors use stable codes you can branch on.
+            Every success creates a panel in the launcher window and gives you a stable <code>windowId</code>.
+            The first use asks the user once, per site. Errors use stable codes you can branch on.
           </p>
           <ul class="ticks">
-            <li>Loopback only, token on every request</li>
-            <li>CORS allowlist of paired origins</li>
-            <li>Server-sent events with replay</li>
+            <li>No server and no token: the host knows the page's origin</li>
+            <li>One Allow / Don't allow card per site</li>
+            <li>Events with replay, offline and connection state</li>
           </ul>
-          <a class="btn btn-ghost" :href="withBase('/reference/api')">Read the API reference</a>
+          <a class="btn btn-ghost" :href="withBase('/reference/api')">Read the reference</a>
         </div>
         <div class="code-card">
           <div class="code-tabs" role="tablist">
-            <button role="tab" :aria-selected="tab === 'curl'" :class="{ on: tab === 'curl' }" @click="tab = 'curl'">curl</button>
+            <button role="tab" :aria-selected="tab === 'curl'" :class="{ on: tab === 'curl' }" @click="tab = 'curl'">Link</button>
             <button role="tab" :aria-selected="tab === 'sdk'" :class="{ on: tab === 'sdk' }" @click="tab = 'sdk'">SDK</button>
           </div>
-          <div v-if="tab === 'curl'"><pre v-pre><code><span class="c">$ </span><span class="k">curl</span> -X POST http://127.0.0.1:19340/v1/windows \
-  -H <span class="s">"Authorization: Bearer $DOCKPANDA_TOKEN"</span> \
-  -H <span class="s">"Content-Type: application/json"</span> \
-  -d <span class="s">'{"url":"https://example.com","profile":"work"}'</span>
+          <div v-if="tab === 'curl'"><pre v-pre><code><span class="c">// one-way link, works from any page or app</span>
+dockpanda://open?url=<span class="s">https%3A%2F%2Fexample.com</span>&amp;profile=<span class="s">work</span></code></pre></div>
+          <div v-else><pre v-pre><code><span class="k">import</span> { DockPanda } <span class="k">from</span> <span class="s">"@dockpanda/sdk"</span>;
 
-<span class="c">HTTP/1.1 201 Created</span>
-{ <span class="p">"windowId"</span>: <span class="s">"win-42"</span>, <span class="p">"profile"</span>: <span class="s">"work"</span> }</code></pre></div>
-          <div v-else><pre v-pre><code><span class="k">import</span> { DockPandaClient } <span class="k">from</span> <span class="s">"@dockpanda/sdk"</span>;
-
-<span class="k">const</span> client = <span class="k">new</span> DockPandaClient({ token });
-<span class="k">const</span> { windowId } = <span class="k">await</span> client.open({
+<span class="k">const</span> dockpanda = <span class="k">await</span> DockPanda.connect();
+<span class="k">const</span> { windowId } = <span class="k">await</span> dockpanda.open({
   <span class="p">url</span>: <span class="s">"https://example.com"</span>,
   <span class="p">profile</span>: <span class="s">"work"</span>
 });
@@ -331,7 +326,7 @@ const features = [
         <div class="foot-brand">
           <img :src="withBase('/logo.svg')" alt="" width="28" height="28" />
           <strong>DockPanda</strong>
-          <p>A desktop browser launcher with local profiles and a loopback API.</p>
+          <p>A desktop browser launcher with local profiles and an in-app SDK.</p>
         </div>
         <nav aria-label="Guide">
           <h4>Guide</h4>
@@ -342,7 +337,7 @@ const features = [
         </nav>
         <nav aria-label="Reference">
           <h4>Reference</h4>
-          <a :href="withBase('/reference/api')">Local API</a>
+          <a :href="withBase('/reference/api')">API</a>
           <a :href="withBase('/reference/sdk')">SDK</a>
           <a :href="withBase('/reference/events')">Events</a>
           <a :href="withBase('/reference/launcher-toml')">launcher.toml</a>

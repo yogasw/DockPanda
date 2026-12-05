@@ -34,9 +34,9 @@ RULES = [
     (r"^crates/dockpanda-host/src/mobile\.rs$", MOBILE),
     (r"^crates/dockpanda-host/gen/", {"android", "emulator"}),
     (r"^(scripts/(build-android-apk|android-emulator-smoke)\.sh|\.github/gradle/.+)$", {"android", "emulator"}),
-    (r"^crates/dockpanda-host/src/(desktop|window_control|native_panels|extensions|updater)\.rs$", DESKTOP),
+    (r"^crates/dockpanda-host/src/(desktop|window_control|native_panels|extensions|offline_host|updater)\.rs$", DESKTOP),
     (r"^scripts/windows-installer-smoke\.ps1$", {"windows"}),
-    (r"^scripts/(measure-startup|profile-smoke-fixture)\.py$", DESKTOP),
+    (r"^scripts/measure-startup\.py$", DESKTOP),
     # Everything that feeds the Rust build touches every platform.
     (r"^(crates/|xtask/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/stage-version\.py$)", ALL),
 ]

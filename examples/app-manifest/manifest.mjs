@@ -1,7 +1,7 @@
-// Run with DOCKPANDA_TOKEN set (Settings -> Local API) while DockPanda is open.
-import { DockPandaClient } from "../../sdk/src/index.js";
+// A browser module: import it from a page DockPanda opened. The page asks for access once (Allow / Don't allow).
+import { DockPanda } from "@dockpanda/sdk";
 
-const client = new DockPandaClient({ token: process.env.DOCKPANDA_TOKEN });
+const client = await DockPanda.connect();
 
 // 1. A hand-written manifest, checked without saving it.
 const draft = {

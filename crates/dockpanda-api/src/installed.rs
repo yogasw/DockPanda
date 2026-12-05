@@ -5,26 +5,16 @@
 //! launch names a catalog id and nothing else: the program comes from the
 //! scanned catalog, never from the request.
 
-use super::{authorized, error, scope_rejection, ApiState};
+use super::{error, ApiState};
 use axum::{
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
-use dockpanda_core::{apps::AppsError, SCOPE_APPS_LAUNCH};
+use dockpanda_core::apps::AppsError;
 
-fn rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, state) {
-        return Some(error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        ));
-    }
-    if let Some(response) = scope_rejection(headers, state, SCOPE_APPS_LAUNCH) {
-        return Some(response);
-    }
+fn rejection(state: &ApiState) -> Option<Response> {
     (!state.opener.supports_installed_apps()).then(|| {
         error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -35,8 +25,8 @@ fn rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
 }
 
 /// `GET /v1/installed-apps`: the launchable apps, sorted by name.
-pub(crate) async fn list(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if let Some(response) = rejection(&state, &headers) {
+pub(crate) async fn list(State(state): State<ApiState>) -> Response {
+    if let Some(response) = rejection(&state) {
         return response;
     }
     let opener = state.opener.clone();
@@ -52,12 +42,8 @@ pub(crate) async fn list(State(state): State<ApiState>, headers: HeaderMap) -> R
 }
 
 /// `POST /v1/installed-apps/{id}/launch`.
-pub(crate) async fn launch(
-    State(state): State<ApiState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if let Some(response) = rejection(&state, &headers) {
+pub(crate) async fn launch(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+    if let Some(response) = rejection(&state) {
         return response;
     }
     let opener = state.opener.clone();
@@ -149,27 +135,8 @@ mod tests {
     fn router(opener: Arc<FakeOpener>) -> (Router, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
-        let mut state = store.load().unwrap();
-        for (origin, token, scopes) in [
-            (
-                "https://scoped.example.com",
-                "scoped-token",
-                vec!["apps.launch".to_owned()],
-            ),
-            ("https://plain.example.com", "plain-token", vec![]),
-        ] {
-            state
-                .upsert_grant_scoped(
-                    origin,
-                    "Test",
-                    dockpanda_core::hash_token(token),
-                    1,
-                    &scopes,
-                )
-                .unwrap();
-        }
-        store.save(&state).unwrap();
-        (ApiServer::new("secret".into()).router(store, opener), dir)
+        store.load().unwrap();
+        (ApiServer::new().router(store, opener), dir)
     }
 
     async fn call(
@@ -238,69 +205,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn needs_a_token_and_the_apps_scope() {
-        let opener = Arc::new(FakeOpener::default());
-        let (router, _dir) = router(opener.clone());
-        let path = format!("/v1/installed-apps/{KNOWN_ID}/launch");
-        assert_eq!(
-            call(&router, "GET", "/v1/installed-apps", &[]).await.0,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(
-            call(&router, "POST", &path, &[]).await.0,
-            StatusCode::UNAUTHORIZED
-        );
-
-        let plain = [
-            ("authorization", "Bearer plain-token"),
-            ("origin", "https://plain.example.com"),
-        ];
-        for (method, uri) in [("GET", "/v1/installed-apps"), ("POST", path.as_str())] {
-            let (status, body) = call(&router, method, uri, &plain).await;
-            assert_eq!(status, StatusCode::FORBIDDEN);
-            assert_eq!(body["error"]["code"], "scope_required");
-        }
-        assert!(opener.launched.lock().unwrap().is_empty());
-
-        let scoped = [
-            ("authorization", "Bearer scoped-token"),
-            ("origin", "https://scoped.example.com"),
-        ];
-        assert_eq!(
-            call(&router, "GET", "/v1/installed-apps", &scoped).await.0,
-            StatusCode::OK
-        );
-        assert_eq!(
-            call(&router, "POST", &path, &scoped).await.0,
-            StatusCode::ACCEPTED
-        );
-        // A page holding the master token (the dashboard bridge) is held to its origin's scopes.
-        let bridge_plain = [MASTER, ("origin", "https://plain.example.com")];
-        assert_eq!(
-            call(&router, "GET", "/v1/installed-apps", &bridge_plain)
-                .await
-                .0,
-            StatusCode::FORBIDDEN
-        );
-        let bridge_scoped = [MASTER, ("origin", "https://scoped.example.com")];
-        assert_eq!(
-            call(&router, "GET", "/v1/installed-apps", &bridge_scoped)
-                .await
-                .0,
-            StatusCode::OK
-        );
-        // The scoped token is still bound to its own origin.
-        let stolen = [
-            ("authorization", "Bearer scoped-token"),
-            ("origin", "https://plain.example.com"),
-        ];
-        assert_eq!(
-            call(&router, "GET", "/v1/installed-apps", &stolen).await.0,
-            StatusCode::UNAUTHORIZED
-        );
-    }
-
-    #[tokio::test]
     async fn an_unsupported_system_says_so_and_capabilities_follow() {
         let opener = Arc::new(FakeOpener {
             unsupported: true,
@@ -316,33 +220,5 @@ mod tests {
         let (router, _dir) = self::router(Arc::new(FakeOpener::default()));
         let (_, caps) = call(&router, "GET", "/v1/capabilities", &[MASTER]).await;
         assert_eq!(caps["features"]["installedApps"]["available"], true);
-    }
-
-    #[tokio::test]
-    async fn connect_requests_carry_validated_scopes() {
-        let (router, _dir) = router(Arc::new(FakeOpener::default()));
-        let post = |body: &'static str| {
-            let router = router.clone();
-            async move {
-                let mut request = Request::builder()
-                    .method("POST")
-                    .uri("/v1/connect")
-                    .header("content-type", "application/json")
-                    .body(Body::from(body))
-                    .unwrap();
-                request
-                    .extensions_mut()
-                    .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
-                router.oneshot(request).await.unwrap().status()
-            }
-        };
-        assert_eq!(
-            post(r#"{"name":"Tool","kind":"local","scopes":["shell.exec"]}"#).await,
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            post(r#"{"name":"Tool","kind":"local","scopes":["apps.launch"]}"#).await,
-            StatusCode::ACCEPTED
-        );
     }
 }

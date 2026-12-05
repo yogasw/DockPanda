@@ -5,7 +5,7 @@ const repo = 'https://github.com/yogasw/DockPanda'
 export default defineConfig({
   title: 'DockPanda',
   description:
-    'A desktop browser launcher with local profiles, embedded web panels and a loopback API. The desktop launcher for wick.',
+    'A desktop browser launcher with local profiles, embedded web panels and an in-app SDK. The desktop launcher for wick.',
   lang: 'en-US',
   base: '/DockPanda/',
   cleanUrls: true,
@@ -49,7 +49,8 @@ export default defineConfig({
           text: 'Integrate',
           items: [
             { text: 'Use with wick', link: '/guide/wick' },
-            { text: 'Connect a site or app', link: '/guide/connect-a-site' },
+            { text: 'Permissions for pages', link: '/guide/connect-a-site' },
+            { text: 'Offline', link: '/guide/offline' },
             { text: 'Launch installed apps', link: '/guide/launch-installed-apps' },
             { text: 'Build an in-app browser', link: '/guide/build-a-browser' },
             { text: 'Deep links', link: '/guide/deep-links' },
@@ -63,7 +64,7 @@ export default defineConfig({
         {
           text: 'Reference',
           items: [
-            { text: 'Local API', link: '/reference/api' },
+            { text: 'Bridge operations', link: '/reference/api' },
             { text: 'SDK', link: '/reference/sdk' },
             { text: 'Events (SSE)', link: '/reference/events' },
             { text: 'App manifest', link: '/reference/manifest' },
@@ -95,7 +96,7 @@ export default defineConfig({
           text: 'Internals',
           items: [
             { text: 'Architecture', link: '/architecture' },
-            { text: 'Local API', link: '/reference/api' }
+            { text: 'Bridge operations', link: '/reference/api' }
           ]
         }
       ]

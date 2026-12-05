@@ -13,7 +13,7 @@ Only a release batch promotes changes to `master`. When a batch is ready, a main
 | Path | Owns |
 |---|---|
 | `crates/dockpanda-core` | URL validation, profile state and persistence. Keep it independent of GUI and HTTP frameworks. |
-| `crates/dockpanda-api` | Adapts the loopback protocol to the core. The desktop host supplies native operations. |
+| `crates/dockpanda-api` | Runs the in-process command layer (per-origin permissions, operations) on top of the core. The desktop host supplies native operations. |
 | `crates/dockpanda-host` | Webviews and OS integration. Keep third-party integration behavior out of the core. |
 | `shells/` | Launcher UI. |
 | `contracts/` | Versioned wire schemas. |

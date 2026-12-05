@@ -58,15 +58,6 @@ chmod +x DockPanda_*.AppImage
 
 :::
 
-## Check that it runs
-
-DockPanda serves a health probe on the loopback interface once it has started:
-
-```sh
-curl -i http://127.0.0.1:19340/health
-# HTTP/1.1 204 No Content
-```
-
 ## Try a pre-release build
 
 Open the build workflow of the pull request you want to test, download the artifact for your platform, extract it, verify it against `SHA256SUMS`, and run it. Mention the version and commit shown on the workflow run when you report results.

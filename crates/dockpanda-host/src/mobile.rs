@@ -1,5 +1,5 @@
 //! Android and iOS. A phone has one window, so DockPanda runs in single-page
-//! mode: the shell (start page, shortcuts, profiles, Local API settings) opens
+//! mode: the shell (start page, shortcuts, profiles, settings) opens
 //! a site by navigating the app's only webview to it, and the system Back
 //! gesture returns to the shell. Panels, layouts, fullscreen of the launcher
 //! window and extensions are desktop features; the API reports them as
@@ -66,12 +66,6 @@ impl WindowOpener for MobileOpener {
     ) -> Result<String, String> {
         navigate(&self.app, url)
     }
-}
-
-#[derive(serde::Serialize)]
-struct ApiInfo {
-    endpoint: &'static str,
-    token: String,
 }
 
 #[tauri::command]
@@ -258,75 +252,68 @@ fn open_shortcut(
     navigate(&app, &shortcut.url)
 }
 
+/// Mobile pages open in the one webview and do not get the in-page SDK, so the permission
+/// list stays empty here; the shell still asks for these commands.
 #[tauri::command]
-fn get_api_info(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
+fn pending_ask(window: tauri::Webview) -> Result<Option<dockpanda_api::OriginPrompt>, String> {
     ensure_trusted_shell(&window)?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token: api.token(),
-    })
+    Ok(None)
 }
 
 #[tauri::command]
-fn rotate_api_token(
-    app: tauri::AppHandle,
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
+fn resolve_ask(window: tauri::Webview, request_id: String, allow: bool) -> Result<(), String> {
     ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let token = crate::new_token();
-    crate::save_token(&root, &token).map_err(|e| e.to_string())?;
-    api.replace_token(token.clone())?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token,
-    })
+    let _ = (request_id, allow);
+    Err("unknown request".into())
 }
 
-/// The pairing request waiting for the user, if any (the shell asks on load).
+/// Does the app's server answer? Updates the connection state pages can read, and
+/// returns it with the plain hint the shell shows ("Check your VPN connection or the
+/// server."). The probe blocks, so it runs on the blocking pool.
 #[tauri::command]
-fn pending_connect(
+async fn probe_server(
     api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
-) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
+    url: String,
+) -> Result<serde_json::Value, String> {
     ensure_trusted_shell(&window)?;
-    Ok(api.pending_connect())
+    let state = tauri::async_runtime::spawn_blocking(move || dockpanda_api::probe::probe(&url))
+        .await
+        .map_err(|e| e.to_string())?;
+    api.set_connectivity(state);
+    Ok(serde_json::json!({ "state": state, "hint": state.hint() }))
 }
 
-/// Allow or Deny from the connect card.
+/// The remembered decision for the current page's origin (`allow`, `block`, or none
+/// when the page was never asked), for the "This site" toggle in the menu.
 #[tauri::command]
-fn resolve_connect(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-    request_id: String,
-    allow: bool,
-) -> Result<dockpanda_api::ConnectPrompt, String> {
-    ensure_trusted_shell(&window)?;
-    api.resolve_connect(&request_id, allow)
-}
-
-/// Connected apps, for the shell's Connected apps dialog.
-#[tauri::command]
-fn list_grants(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<Vec<dockpanda_api::GrantView>, String> {
-    ensure_trusted_shell(&window)?;
-    api.list_grants()
-}
-
-#[tauri::command]
-fn revoke_grant(
+fn site_policy(
     api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
     origin: String,
-) -> Result<bool, String> {
+) -> Result<Option<&'static str>, String> {
     ensure_trusted_shell(&window)?;
-    api.revoke_grant(&origin)
+    Ok(api.origin_policy(&origin)?.map(|policy| match policy {
+        dockpanda_core::Policy::Allow => "allow",
+        dockpanda_core::Policy::Block => "block",
+    }))
+}
+
+/// Flips the decision for an origin between Allowed and Blocked.
+#[tauri::command]
+fn set_site_policy(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    origin: String,
+    block: bool,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let policy = if block {
+        dockpanda_core::Policy::Block
+    } else {
+        dockpanda_core::Policy::Allow
+    };
+    api.set_origin_policy(&origin, policy)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the
@@ -486,14 +473,9 @@ pub fn run() {
             std::fs::create_dir_all(&root)?;
             let store = Store::new(root.join("state.json"));
             store.load()?;
-            let api = ApiServer::new(crate::load_or_create_token(&root)?);
+            let api = ApiServer::new();
             app.manage(api.clone());
-            // A pairing request asks the shell to show its Allow / Deny card.
             use tauri::Emitter;
-            let notify_handle = app.handle().clone();
-            api.set_connect_notifier(move |prompt| {
-                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
-            });
             // A theme set through the API reaches the shell as an event.
             let theme_handle = app.handle().clone();
             api.set_theme_notifier(move |theme| {
@@ -507,11 +489,8 @@ pub fn run() {
             let opener = std::sync::Arc::new(MobileOpener {
                 app: app.handle().clone(),
             });
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = api.serve(19_340, store, opener).await {
-                    eprintln!("DockPanda local API failed to start: {error}");
-                }
-            });
+            // No server: the API is reached only in-process.
+            api.attach(store, opener);
             app.manage(crate::updater::UpdateState::default());
             crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
@@ -540,12 +519,11 @@ pub fn run() {
             install_update,
             delete_shortcut,
             open_shortcut,
-            get_api_info,
-            rotate_api_token,
-            pending_connect,
-            resolve_connect,
-            list_grants,
-            revoke_grant,
+            pending_ask,
+            resolve_ask,
+            probe_server,
+            site_policy,
+            set_site_policy,
             get_theme,
             set_theme_mode,
             reset_theme,

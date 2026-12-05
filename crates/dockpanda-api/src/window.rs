@@ -2,11 +2,11 @@
 //! OS shortcut of a saved app. The desktop host performs the native work; a
 //! backend without a window answers `unsupported_capability`.
 
-use super::{authorized, error, lock_and_load, store_error, ApiState};
+use super::{error, lock_and_load, store_error, ApiState};
 use axum::{
     body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -68,14 +68,7 @@ struct AlwaysOnTopRequest {
 /// The largest window dimension or coordinate accepted, in logical pixels.
 const MAX_EXTENT: f64 = 32_768.0;
 
-fn window_rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, state) {
-        return Some(error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        ));
-    }
+fn window_rejection(state: &ApiState) -> Option<Response> {
     (!state.opener.supports_window_control()).then(|| {
         error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -99,8 +92,8 @@ fn window_result(state: &ApiState, result: Result<WindowState, String>) -> Respo
     }
 }
 
-pub async fn get_window(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn get_window(State(state): State<ApiState>) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     match state.opener.window_state() {
@@ -109,12 +102,8 @@ pub async fn get_window(State(state): State<ApiState>, headers: HeaderMap) -> Re
     }
 }
 
-pub async fn window_action(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn window_action(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     let Ok(request) = serde_json::from_slice::<ActionRequest>(&body) else {
@@ -126,12 +115,8 @@ pub async fn window_action(
     window_result(&state, result)
 }
 
-pub async fn set_always_on_top(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn set_always_on_top(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     let Ok(request) = serde_json::from_slice::<AlwaysOnTopRequest>(&body) else {
@@ -141,8 +126,8 @@ pub async fn set_always_on_top(
     window_result(&state, result)
 }
 
-pub async fn set_size(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn set_size(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     let Ok(size) = serde_json::from_slice::<WindowSize>(&body) else {
@@ -156,12 +141,8 @@ pub async fn set_size(State(state): State<ApiState>, headers: HeaderMap, body: B
     window_result(&state, result)
 }
 
-pub async fn set_position(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn set_position(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     let Ok(position) = serde_json::from_slice::<WindowPosition>(&body) else {
@@ -183,8 +164,8 @@ struct SettingsUpdate {
     start_minimized: Option<bool>,
 }
 
-pub async fn get_settings(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn get_settings(State(state): State<ApiState>) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     match lock_and_load(&state.store) {
@@ -193,12 +174,8 @@ pub async fn get_settings(State(state): State<ApiState>, headers: HeaderMap) -> 
     }
 }
 
-pub async fn put_settings(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = window_rejection(&state, &headers) {
+pub async fn put_settings(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = window_rejection(&state) {
         return response;
     }
     let Ok(update) = serde_json::from_slice::<SettingsUpdate>(&body) else {
@@ -242,16 +219,8 @@ struct DesktopShortcut {
 /// launches the saved app and answers with where it was written.
 pub async fn create_desktop_shortcut(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
     let known = match lock_and_load(&state.store) {
         Ok(data) => data.shortcuts.contains_key(&id),
         Err(e) => return store_error(e),

@@ -1,88 +1,105 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { DockPandaClient } from "../../sdk/src/index.js";
 import { createDashboardServer } from "./server.mjs";
+import { start } from "./app.js";
 
-function listen(server) {
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
-  });
-}
-
-function close(server) {
-  return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-}
-
-test("proxy keeps the API token server-side and runs SDK create/open/fullscreen requests", async (t) => {
-  const received = [];
-  const upstream = createServer(async (request, response) => {
-    let body = "";
-    for await (const chunk of request) body += chunk;
-    received.push({ method: request.method, url: request.url, authorization: request.headers.authorization, body });
-    response.setHeader("Content-Type", "application/json");
-    if (request.method === "POST" && request.url === "/v1/shortcuts") {
-      response.writeHead(201).end(JSON.stringify({ id: "shortcut-1", name: "Team", url: "https://example.com" }));
-    } else if (request.method === "POST" && request.url === "/v1/shortcuts/shortcut-1/open") {
-      response.writeHead(200).end(JSON.stringify({ windowId: "panel-1", profile: "default" }));
-    } else if (request.method === "PUT" && request.url === "/v1/window/fullscreen") {
-      response.writeHead(200).end(JSON.stringify({ enabled: JSON.parse(body).enabled }));
-    } else {
-      response.writeHead(404).end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
-    }
-  });
-  const upstreamPort = await listen(upstream);
-  const token = "test-secret-that-must-not-reach-the-page";
-  const dashboard = createDashboardServer({ token, apiBaseUrl: `http://127.0.0.1:${upstreamPort}/v1`, port: 0 });
-  const dashboardPort = await listen(dashboard);
-  t.after(async () => {
-    await close(dashboard);
-    await close(upstream);
-  });
-  const origin = `http://127.0.0.1:${dashboardPort}`;
-  const browserFetch = (input, init = {}) => {
-    const headers = new Headers(init.headers ?? {});
-    headers.delete("Authorization");
-    headers.set("X-DockPanda-CSRF", dashboard.csrfToken);
-    headers.set("Origin", origin);
-    return fetch(new URL(input, origin), { ...init, headers, mode: "same-origin", credentials: "omit" });
+/** A just-enough DOM: elements remember their text, children and handlers. */
+function fakeDocument() {
+  const make = (tag = "div") => {
+    const node = {
+      tag, children: [], handlers: {}, dataset: {}, textContent: "", className: "", disabled: false, value: "",
+      append(...items) { node.children.push(...items); },
+      replaceChildren(...items) { node.children = items; },
+      addEventListener(name, fn) { node.handlers[name] = fn; },
+      reset() { for (const field of Object.values(node.fields ?? {})) field.value = ""; },
+    };
+    return node;
   };
-  const client = new DockPandaClient({ baseUrl: `${origin}/api/v1`, token: "browser-placeholder", fetch: browserFetch });
+  const nodes = new Map();
+  const get = (selector) => { if (!nodes.has(selector)) nodes.set(selector, make()); return nodes.get(selector); };
+  const form = get("#server-form");
+  form.fields = { name: { value: "" }, url: { value: "" } };
+  form.elements = { namedItem: (name) => form.fields[name] };
+  return { querySelector: get, createElement: make, get };
+}
 
-  const page = await fetch(origin);
-  const html = await page.text();
-  assert.equal(page.status, 200);
-  assert.ok(html.includes(dashboard.csrfToken));
-  assert.ok(!html.includes(token));
-  assert.equal(page.headers.get("content-security-policy").includes("connect-src 'self'"), true);
+function fakeClient(overrides = {}) {
+  const calls = [];
+  const saved = [];
+  const client = {
+    calls,
+    capabilities: { get: async () => ({ features: { shortcuts: { available: true }, fullscreen: { available: true } } }) },
+    shortcuts: {
+      list: async () => saved.slice(),
+      create: async (body) => { calls.push(["create", body]); const item = { id: "s1", ...body }; saved.push(item); return item; },
+      open: async (id) => { calls.push(["open", id]); return { windowId: "panel-1" }; },
+    },
+    window: { setFullscreen: async (enabled) => { calls.push(["fullscreen", enabled]); return { enabled }; } },
+    ...overrides,
+  };
+  return client;
+}
 
-  const shortcut = await client.shortcuts.create({ name: "Team", url: "https://example.com" });
-  const opened = await client.shortcuts.open(shortcut.id);
-  const fullscreen = await client.window.setFullscreen(true);
-  assert.equal(opened.windowId, "panel-1");
-  assert.deepEqual(fullscreen, { enabled: true });
-  assert.deepEqual(received.map(({ method, url }) => [method, url]), [
-    ["POST", "/v1/shortcuts"],
-    ["POST", "/v1/shortcuts/shortcut-1/open"],
-    ["PUT", "/v1/window/fullscreen"],
-  ]);
-  assert.ok(received.every((request) => request.authorization === `Bearer ${token}`));
-  assert.ok(received.every((request) => !request.body.includes(token)));
+test("the dashboard saves a server, opens it and toggles fullscreen through the SDK client", async () => {
+  const document = fakeDocument();
+  const client = fakeClient();
+  await start(client, document);
+  assert.equal(document.get("#connection").textContent, "Connected to DockPanda.");
+  assert.match(document.get("#shortcuts").children[0].textContent, /No saved servers/);
+
+  const form = document.get("#server-form");
+  form.fields.name.value = "  Team  ";
+  form.fields.url.value = "https://example.com";
+  await form.handlers.submit({ preventDefault() {} });
+  assert.deepEqual(client.calls.slice(0, 2), [["create", { name: "Team", url: "https://example.com" }], ["open", "s1"]]);
+  assert.match(document.get("#message").textContent, /Saved Team and opened panel-1/);
+  assert.equal(document.get("#shortcuts").children.length, 1, "the list shows the saved server");
+
+  await document.get("#fullscreen-on").handlers.click();
+  assert.deepEqual(client.calls.at(-1), ["fullscreen", true]);
+  await document.get("#fullscreen-off").handlers.click();
+  assert.deepEqual(client.calls.at(-1), ["fullscreen", false]);
 });
 
-test("proxy rejects requests with a foreign origin, missing CSRF key, or alternate host", async (t) => {
-  const dashboard = createDashboardServer({ token: "secret", port: 0 });
-  const port = await listen(dashboard);
-  t.after(() => close(dashboard));
-  const origin = `http://127.0.0.1:${port}`;
-  const url = `${origin}/api/v1/capabilities`;
-  const foreignOrigin = await fetch(url, {
-    headers: { Origin: "https://attacker.invalid", "X-DockPanda-CSRF": dashboard.csrfToken },
+test("a refused or failing call is shown, not thrown", async () => {
+  const document = fakeDocument();
+  const client = fakeClient({
+    shortcuts: {
+      list: async () => [],
+      create: async () => { throw Object.assign(new Error("Not allowed"), { code: "permission_denied" }); },
+      open: async () => ({}),
+    },
   });
-  assert.equal(foreignOrigin.status, 403);
-  const noCsrf = await fetch(url, { headers: { Origin: origin } });
-  assert.equal(noCsrf.status, 403);
-  const alternateHost = await fetch(url, { headers: { Host: `localhost:${port}` } });
-  assert.equal(alternateHost.status, 403);
+  await start(client, document);
+  const form = document.get("#server-form");
+  form.fields.name.value = "Team";
+  form.fields.url.value = "https://example.com";
+  await form.handlers.submit({ preventDefault() {} });
+  assert.equal(document.get("#message").dataset.state, "error");
+  assert.match(document.get("#message").textContent, /permission_denied: Not allowed/);
+});
+
+test("a backend without shortcuts says so", async () => {
+  const document = fakeDocument();
+  await start(fakeClient({ capabilities: { get: async () => ({ features: {} }) } }), document);
+  assert.equal(document.get("#connection").dataset.state, "error");
+  assert.match(document.get("#connection").textContent, /does not support shortcuts and fullscreen/);
+});
+
+test("the static server serves the page and the SDK only, read-only, and nothing else", async (t) => {
+  const server = createDashboardServer({ port: 0 });
+  const { port } = await server.start();
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${port}`;
+  const page = await fetch(base + "/");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /\/main\.js/);
+  assert.doesNotMatch(html, /csrf|secret|proxy/i, "no secret or proxy plumbing in the page");
+  assert.equal((await fetch(base + "/sdk/index.js")).status, 200);
+  assert.equal((await fetch(base + "/app.js")).status, 200);
+  assert.equal((await fetch(base + "/../package.json")).status, 404);
+  assert.equal((await fetch(base + "/server.mjs")).status, 404);
+  assert.equal((await fetch(base + "/api/v1/shortcuts")).status, 404, "there is no API proxy");
+  assert.equal((await fetch(base + "/", { method: "POST", body: "x" })).status, 405);
 });
