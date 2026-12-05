@@ -43,7 +43,7 @@ export function previewStore() {
   if (location.hash.includes("seed")) {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null, savedChrome: true }));
-    seed.origins = [{ origin: "https://wick.example.com", policy: "allow", scopes: { "apps.launch": "allowed" }, firstSeenAt: Math.floor(Date.now() / 1000) - 86400 * 3, lastUsedAt: Math.floor(Date.now() / 1000) - 600 }, { origin: "https://board.example.com", policy: "block", firstSeenAt: Math.floor(Date.now() / 1000) - 86400 * 9, lastUsedAt: null }];
+    seed.origins = [{ origin: "https://wick.example.com", policy: "allow" }, { origin: "https://board.example.com", policy: "block" }];
     seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
     seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
     seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
@@ -56,7 +56,7 @@ const previewListeners = new Map();
 function previewSave() { try { localStorage.setItem("dockpanda-preview", JSON.stringify(previewData)); } catch { /* storage may be blocked */ } }
 export function previewListen(name, handler) { previewListeners.set(name, handler); return Promise.resolve(() => previewListeners.delete(name)); }
 function previewEmit(name, payload) { const handler = previewListeners.get(name); if (handler) handler({ payload }); }
-window.__previewEmit = previewEmit; // lets a test act as the host (for example a theme change from a connected app)
+window.__previewEmit = previewEmit; // lets a test act as the host (for example a theme change from a page)
 const previewTheme = () => previewData.theme ?? { mode: "system", tokens: {} };
 /* ---- App manifest mock: the host validates and stores these; this is a small stand-in ---- */
 const PREVIEW_ACTIONS = ["reload", "back", "forward", "fullscreen", "toggleSidebar", "toggleHeader", "focusAddress", "openDevtools"];
@@ -188,14 +188,12 @@ export async function previewInvoke(command, args = {}) {
       const prompt = previewAsk();
       if (!prompt || prompt.requestId !== args.requestId) throw new Error("unknown request");
       previewAskDone = true;
-      const entry = data.origins.find((o) => o.origin === prompt.origin) ?? (data.origins.push({ origin: prompt.origin, policy: "allow", firstSeenAt: Math.floor(Date.now() / 1000), lastUsedAt: null }), data.origins.at(-1));
-      entry.scopes = { ...(entry.scopes ?? {}), [prompt.scope]: args.allow ? "allowed" : "denied" };
+      data.origins = [...data.origins.filter((o) => o.origin !== prompt.origin), { origin: prompt.origin, policy: args.allow ? "allow" : "block" }];
       previewSave();
       return prompt;
     }
-    case "list_origins": return [...data.origins].sort((a, b) => a.origin.localeCompare(b.origin));
-    case "set_origin_policy": { const entry = data.origins.find((o) => o.origin === args.origin); if (entry) entry.policy = args.block ? "block" : "allow"; else data.origins.push({ origin: args.origin, policy: args.block ? "block" : "allow", firstSeenAt: Math.floor(Date.now() / 1000), lastUsedAt: null }); previewSave(); return null; }
-    case "revoke_origin": { const before = data.origins.length; data.origins = data.origins.filter((o) => o.origin !== args.origin); previewSave(); return data.origins.length !== before; }
+    case "site_policy": return data.origins.find((o) => o.origin === args.origin)?.policy ?? null;
+    case "set_site_policy": { const entry = data.origins.find((o) => o.origin === args.origin); const policy = args.block ? "block" : "allow"; if (entry) entry.policy = policy; else data.origins.push({ origin: args.origin, policy }); previewSave(); return null; }
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
     case "install_update": return previewInstall(Boolean(args.reinstall));
@@ -244,8 +242,8 @@ let previewAskDone = false;
 function previewAsk() {
   if (previewAskDone) return null;
   const hash = location.hash;
-  if (hash.includes("ask-long")) return { requestId: "r1", origin: "https://a-very-long-subdomain-name.internal-tools.example.com", scope: "apps.launch" };
-  if (hash.includes("ask")) return { requestId: "r1", origin: "https://wick.example.com", scope: "apps.launch" };
+  if (hash.includes("ask-long")) return { requestId: "r1", origin: "https://a-very-long-subdomain-name.internal-tools.example.com" };
+  if (hash.includes("ask")) return { requestId: "r1", origin: "https://wick.example.com" };
   return null;
 }
 function previewOpen(url) {

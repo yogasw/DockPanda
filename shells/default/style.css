@@ -126,7 +126,7 @@
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
-/* Dark palette: the OS preference unless a theme forces a mode. A connected app (or
+/* Dark palette: the OS preference unless a theme forces a mode. A page (or
    the Theme menu) sets data-theme="light" or "dark" on :root; "system" removes it. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

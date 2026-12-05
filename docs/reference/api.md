@@ -69,12 +69,11 @@ The shapes of requests and results are the ones in `contracts/openapi.yaml` and 
 
 ## Permissions and errors
 
-Every origin is **Allowed** by default. The user can flip a site to **Blocked** or reset it in *Site permissions*. Sensitive operations (`installedApps.list`, `installedApps.launch`, scope `apps.launch`) show an Allow / Deny card the first time a site uses them; the answer is remembered.
+The first time a page from an origin uses the SDK, DockPanda shows one **Allow / Don't allow** card for that origin and remembers the answer. Allow means every function works for the origin; Don't allow means every call rejects with `permission_denied`. Nothing works before the user answers. The decision can be flipped later with **This site** in the ⋯ menu.
 
 | `error.code` | Meaning |
 |---|---|
-| `origin_blocked` | The user blocked this site. |
-| `permission_denied` | The user denied a sensitive permission (for example `apps.launch`). |
+| `permission_denied` | The user chose Don't allow (or blocked the site later). |
 | `permission_timeout` | Nobody answered the card in 3 minutes; nothing is remembered. |
 | `origin_unsupported` | The page has no http(s) origin (`file:`, `about:`, `null`). |
 | `unknown_operation` | No such operation. |

@@ -88,9 +88,8 @@ test("window controls, theme, settings and installed apps use their operations",
 
 test("errors keep their stable code, status and details", async () => {
   const failing = (code, extra = {}) => client(() => { throw Object.assign(new Error("nope"), { code, ...extra }); }).dp;
-  await assert.rejects(failing("origin_blocked", { status: 403 }).profiles.list(), error => error.code === "origin_blocked" && error.status === 403);
-  await assert.rejects(failing("permission_denied").installedApps.launch("x"), error => error.code === "permission_denied");
-  await assert.rejects(failing("invalid_manifest", { details: [{ pointer: "/a", message: "bad" }] }).manifest.validate({}), error => error.details[0].pointer === "/a");
+  await assert.rejects(failing("permission_denied", { status: 403 }).profiles.list(), error => error.code === "permission_denied" && error.status === 403);
+    await assert.rejects(failing("invalid_manifest", { details: [{ pointer: "/a", message: "bad" }] }).manifest.validate({}), error => error.details[0].pointer === "/a");
   const plain = client(() => { throw new Error("boom"); }).dp;
   await assert.rejects(plain.profiles.list(), error => error.code === "request_failed");
 });

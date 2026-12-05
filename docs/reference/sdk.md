@@ -11,7 +11,7 @@ if (DockPanda.available) {
 }
 ```
 
-`DockPanda.available` is `false` in an ordinary browser and in Node, and `connect()` then rejects with `error.code === "unavailable"`. Every call can also reject with `origin_blocked`, `permission_denied` or `permission_timeout`; see [Bridge operations](./api#permissions-and-errors).
+`DockPanda.available` is `false` in an ordinary browser and in Node, and `connect()` then rejects with `error.code === "unavailable"`. Every call can also reject with `permission_denied` or `permission_timeout`; see [Bridge operations](./api#permissions-and-errors).
 
 ## Install
 

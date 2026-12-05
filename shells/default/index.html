@@ -119,7 +119,7 @@
         <button class="menu-item" role="menuitem" type="button" id="theme-reset" disabled><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg><span>Reset web app theme</span></button>
       </div>
       <hr class="menu-sep">
-      <button class="menu-item" role="menuitem" type="button" id="sites-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Site permissions</span></button>
+      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-site" hidden><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span id="menu-site-label">This site</span><span class="menu-state" id="menu-site-state"></span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
@@ -201,7 +201,7 @@
         <span class="chips-label">Quick add</span>
         <button class="chip" id="preset-wick" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg>wick</button>
       </div>
-      <p class="hint" data-pane="web" id="preset-hint" hidden>Wick asks your permission the first time it connects. You can disconnect it later in Connected apps.</p>
+      <p class="hint" data-pane="web" id="preset-hint" hidden>Wick asks your permission the first time it uses DockPanda. You can change that later with This site in the ⋯ menu.</p>
       <div class="field" data-pane="web"><label for="server-url">Address</label><input id="server-url" type="text" inputmode="url" enterkeyhint="next" placeholder="https://example.com" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
       <div class="app-preview" data-pane="web" id="app-preview" aria-live="polite" hidden>
         <span class="app-preview-icon" id="app-preview-icon" aria-hidden="true"></span>
@@ -295,33 +295,21 @@
     </div>
   </dialog>
 
-  <!-- Site permissions: pages inside DockPanda may use the SDK; the user can block a site or reset it -->
-  <dialog data-part="dialog" id="sites-dialog" aria-labelledby="sites-title">
-    <div class="dlg">
-      <div class="dlg-head"><h2 id="sites-title">Site permissions</h2><button class="icon-btn" id="sites-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">Pages open inside DockPanda can use its SDK to open pages and manage panels and shortcuts. Every site is allowed by default. Block a site to refuse all its calls, or reset it to forget what you decided.</p>
-      <ul class="grant-list" id="sites-list" aria-label="Sites that use the SDK"></ul>
-      <p class="muted empty" id="sites-empty" hidden>No site has used the SDK yet.</p>
-      <p class="form-status" id="sites-status" role="status" aria-live="polite"></p>
-    </div>
-  </dialog>
-
   <!-- Permission card: a page asks for a sensitive capability, the user answers once -->
   <dialog data-part="dialog" id="ask-dialog" aria-labelledby="ask-title" aria-describedby="ask-origin">
     <div class="dlg connect-card">
       <div class="connect-head">
         <span class="connect-icon" id="ask-icon" aria-hidden="true"></span>
         <div>
-          <h2 id="ask-title">A site asks for a permission</h2>
+          <h2 id="ask-title">A site wants to use DockPanda</h2>
           <p class="connect-origin" id="ask-origin"></p>
         </div>
       </div>
-      <p class="muted">If you allow it, this site will be able to:</p>
-      <ul class="connect-can" id="ask-can"></ul>
-      <p class="muted">You can change this any time in Site permissions.</p>
+      <p class="muted">If you allow it, this site can use every DockPanda function: open pages, manage panels and shortcuts, and start installed apps.</p>
+      <p class="muted">You can change this later with <strong>This site</strong> in the ⋯ menu.</p>
       <p class="form-status" id="ask-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions">
-        <button class="btn" id="ask-deny" type="button">Deny</button>
+        <button class="btn" id="ask-deny" type="button">Don't allow</button>
         <button class="btn btn-primary" id="ask-allow" type="button">Allow</button>
       </div>
     </div>

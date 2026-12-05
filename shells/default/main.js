@@ -1,5 +1,5 @@
 // DockPanda built-in shell. This page is local: remote web content never
-// receives the Tauri command bridge, and the shell never fetches the loopback
+// receives the Tauri command bridge, and the shell never fetches a network API
 // API (its origin has no grant) — everything goes through Tauri commands.
 //
 // Layout: an app rail (apps on top), a header with the focused app and its
@@ -7,7 +7,6 @@
 
 import { actionFor } from "./manifest.js";
 import { chromeState, f11Action, HINT_TEXT } from "./chrome-state.js";
-import { scopeAsks, scopeSummary } from "./scopes.js";
 import { createManifestEditor } from "./schema-editor.js";
 import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
@@ -303,7 +302,7 @@ listen("shortcut-unread", ({ payload }) => {
   renderRail();
 });
 
-/* ---------- theme: set by a connected app (theme-changed) or from the menu ---------- */
+/* ---------- theme: set by a page (theme-changed) or from the menu ---------- */
 
 // theme-boot.js (loaded in <head>) applied the cached theme before the first paint and owns
 // the apply logic. Here the host's stored theme is applied and the menu is brought in step.
@@ -313,7 +312,7 @@ function applyTheme(value) {
   $("#theme-reset").disabled = !window.dockpandaTheme.isCustom(theme);
   return theme;
 }
-// The theme in force is the one a connected app set, unless the focused app's manifest has its own.
+// The theme in force is the one a page set, unless the focused app's manifest has its own.
 let globalTheme = null;
 let appliedThemeKey = "";
 function applyEffectiveTheme() {
@@ -326,7 +325,7 @@ function applyEffectiveTheme() {
 }
 function applyGlobalTheme(value) { globalTheme = value; applyEffectiveTheme(); }
 listen("theme-changed", ({ payload }) => applyGlobalTheme(payload));
-// The host may still be starting its local API: ask again a few times before giving up.
+// The host may still be starting: ask again a few times before giving up.
 (async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyGlobalTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
 $("#theme-modes").addEventListener("click", (event) => {
   const button = event.target.closest("[data-theme-mode]");
@@ -917,60 +916,42 @@ $("#server-form").addEventListener("submit", async (event) => {
   finally { buttons.forEach((button) => { button.disabled = false; }); }
 });
 
-/* ---------- site permissions ---------- */
+/* ---------- this site: the menu toggle for the page's single decision ---------- */
 
-const sitesDialog = $("#sites-dialog");
-const sitesStatus = $("#sites-status");
-const agoText = (seconds) => {
-  if (!seconds) return "not used yet";
-  const diff = Math.max(0, Date.now() / 1000 - seconds);
-  if (diff < 90) return "used just now";
-  if (diff < 5400) return `used ${Math.round(diff / 60)} min ago`;
-  if (diff < 129600) return `used ${Math.round(diff / 3600)} h ago`;
-  return `used ${Math.round(diff / 86400)} days ago`;
-};
 const siteHost = (origin) => { try { return new URL(origin).host; } catch { return origin; } };
-function renderOrigins() {
-  $("#sites-empty").hidden = state.origins.length > 0;
-  $("#sites-list").replaceChildren(...state.origins.map((site) => {
-    const blocked = site.policy === "block";
-    const scopes = Object.entries(site.scopes ?? {});
-    const decided = scopes.map(([scope, answer]) => `${answer === "allowed" ? "Allowed" : "Denied"}: ${scopeSummary([scope]).toLowerCase() || scope}`);
-    return el("li", { "data-origin": site.origin },
-      el("span", { class: "avatar", style: `--tile-h:${hueOf(site.origin)}`, text: initialOf(siteHost(site.origin)) }),
-      el("span", { class: "grant-info" },
-        el("strong", { text: siteHost(site.origin), title: site.origin }),
-        el("small", { text: agoText(site.lastUsedAt) }),
-        ...(decided.length ? [el("small", { text: decided.join(", ") })] : [])),
-      el("button", { class: "btn", type: "button", role: "switch", "aria-checked": String(!blocked), "aria-label": `${blocked ? "Blocked" : "Allowed"}: ${siteHost(site.origin)}`, onclick: () => setSitePolicy(site, !blocked) }, blocked ? "Blocked" : "Allowed"),
-      el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Reset ${siteHost(site.origin)}`, onclick: () => resetSite(site) }, "Reset"));
-  }));
+let siteOrigin = "";
+let sitePolicy = null;
+/** Shows "This site: Allowed / Blocked" for the page that is open, once the user has decided about it. */
+async function refreshSite() {
+  siteOrigin = "";
+  sitePolicy = null;
+  if (state.view === "panel") {
+    try {
+      siteOrigin = new URL(address.value).origin;
+      sitePolicy = await invoke("site_policy", { origin: siteOrigin });
+    } catch { sitePolicy = null; }
+  }
+  const item = $("#menu-site");
+  item.hidden = !sitePolicy;
+  if (!sitePolicy) return;
+  const allowed = sitePolicy === "allow";
+  item.setAttribute("aria-checked", String(allowed));
+  $("#menu-site-label").textContent = `This site: ${siteHost(siteOrigin)}`;
+  $("#menu-site-state").textContent = allowed ? "Allowed" : "Blocked";
 }
-async function reloadOrigins() {
-  state.origins = await invoke("list_origins");
-  renderOrigins();
-}
-async function setSitePolicy(site, block) {
+$("#menu-site").addEventListener("click", async () => {
+  closePopovers(false);
+  if (!sitePolicy) return;
+  const block = sitePolicy === "allow";
   try {
-    await invoke("set_origin_policy", { origin: site.origin, block });
-    await reloadOrigins();
-    setStatus(sitesStatus, `${siteHost(site.origin)} is now ${block ? "blocked" : "allowed"}.`);
-  } catch (error) { setStatus(sitesStatus, messageOf(error), true); }
-}
-async function resetSite(site) {
-  try {
-    await invoke("revoke_origin", { origin: site.origin });
-    await reloadOrigins();
-    setStatus(sitesStatus, `${siteHost(site.origin)} was reset. It is allowed again and will be asked again for sensitive permissions.`);
-  } catch (error) { setStatus(sitesStatus, messageOf(error), true); }
-}
-$("#sites-settings").addEventListener("click", async () => {
-  closeMenu();
-  try { await reloadOrigins(); } catch (error) { toast(`Site permissions are unavailable: ${messageOf(error)}`); return; }
-  setStatus(sitesStatus, "");
-  await openDialog(sitesDialog, menuButton, $("#sites-close"));
+    await invoke("set_site_policy", { origin: siteOrigin, block });
+    await refreshSite();
+    toast(`${siteHost(siteOrigin)} is now ${block ? "blocked" : "allowed"}. Reload the page to apply it.`, "ok");
+  } catch (error) { toast(messageOf(error)); }
 });
-$("#sites-close").addEventListener("click", () => sitesDialog.close());
+menuButton.addEventListener("click", () => { void refreshSite(); });
+listen("panel-opened", () => { void refreshSite(); });
+listen("panel-navigated", () => { void refreshSite(); });
 let toastTimer;
 function toast(text, kind = "error") {
   const node = $("#toast");
@@ -994,9 +975,8 @@ function showAsk(prompt) {
   const icon = $("#ask-icon");
   icon.textContent = initialOf(host);
   icon.style.setProperty("--tile-h", hueOf(prompt.origin));
-  $("#ask-title").textContent = `${host} asks for a permission`;
+  $("#ask-title").textContent = `${host} wants to use DockPanda`;
   $("#ask-origin").textContent = prompt.origin;
-  $("#ask-can").replaceChildren(...scopeAsks([prompt.scope]).map((text) => el("li", { "data-part": "connect-scope" }, text)));
   setStatus(askStatus, "");
   $("#ask-allow").disabled = false;
   $("#ask-deny").disabled = false;
@@ -1007,7 +987,7 @@ function showAsk(prompt) {
     const current = await safe("pending_ask");
     if (!current || current.requestId !== askRequest?.requestId) closeAsk();
   }, 3000);
-  announce(`${host} asks for a permission. Choose Allow or Deny.`);
+  announce(`${host} wants to use DockPanda. Choose Allow or Don't allow.`);
 }
 function closeAsk() {
   clearInterval(askTimer);
@@ -1022,7 +1002,8 @@ async function answerAsk(allow) {
   try {
     await invoke("resolve_ask", { requestId: askRequest.requestId, allow });
     closeAsk();
-    toast(allow ? `${host} was allowed.` : `${host} was denied.`, allow ? "ok" : "error");
+    toast(allow ? `${host} is allowed.` : `${host} is blocked.`, allow ? "ok" : "error");
+    void refreshSite();
   } catch (error) {
     $("#ask-allow").disabled = false;
     $("#ask-deny").disabled = false;

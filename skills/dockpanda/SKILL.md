@@ -25,8 +25,7 @@ if (DockPanda.available) {                 // false in an ordinary browser and i
 }
 ```
 
-Every site is allowed by default. The user can block a site or reset it in **Site permissions** (shell menu).
-Sensitive calls (`installedApps.list`, `installedApps.launch`) ask the user once per site with an Allow / Deny card.
+The first use shows one Allow / Don't allow card per site (remembered); Allow covers every function. The user can flip it with **This site** in the ⋯ menu.
 
 ## Functions
 
@@ -37,13 +36,13 @@ Sensitive calls (`installedApps.list`, `installedApps.launch`) ask the user once
 | Panels | `panels.list/open/navigate/back/forward/reload/stop/focus/hide/show/maximize/close/getLayout/setLayout` |
 | Window | `window.get/minimize/maximize/unmaximize/restore/hide/show/focus/close/quit/setAlwaysOnTop/setSize/setPosition/setFullscreen` |
 | Manifest and theme | `manifest.get/set/patch/validate/schema`, `templates.list()`, `theme.get/set/reset`, `settings.get/set` |
-| Installed OS apps | `installedApps.list()` → `{apps: [{id, name, kind, icon?}]}`, `installedApps.launch(id)` (asks once) |
+| Installed OS apps | `installedApps.list()` → `{apps: [{id, name, kind, icon?}]}`, `installedApps.launch(id)`  |
 | Running apps (Windows) | `apps.list()`, `apps.inspect(url)`, `windows.listNative(appId)` |
 | Events | `for await (const e of dp.events.subscribe({signal})) …` (long-polls) |
 
 ## Errors
 
-`error.code`: `unavailable` (not inside DockPanda), `origin_blocked`, `permission_denied`, `permission_timeout`,
+`error.code`: `unavailable` (not inside DockPanda), `permission_denied`, `permission_timeout`,
 `origin_unsupported`, `unknown_operation`, `invalid_arguments`, plus each operation's own (`profile_not_found`,
 `shortcut_not_found`, `invalid_manifest` with `details`, `unsupported_capability`, ...).
-Do not retry after `permission_denied` or `origin_blocked`: tell the user where to change it (Site permissions).
+Do not retry after `permission_denied`: tell the user to use **This site** in the ⋯ menu.

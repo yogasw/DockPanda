@@ -174,8 +174,8 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       assert.deepEqual(await unnamed(), [], "Add server dialog");
       await page.click("#server-cancel");
       await openMenu(page);
-      await page.click("#sites-settings");
-      assert.deepEqual(await unnamed(), [], "Site permissions dialog");
+      await page.click("#menu-about");
+      assert.deepEqual(await unnamed(), [], "About dialog");
     } finally { await close(); }
   });
 }
@@ -1312,7 +1312,7 @@ test("a dialog opened from the menu still hides the page, and closing it shows i
     await openMenu(page);
     await page.waitForTimeout(150);
     const before = await callCount(page);
-    await page.click("#sites-settings");
+    await page.click("#menu-about");
     await page.waitForSelector("dialog[open]");
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
     const mid = await callCount(page);
@@ -1371,7 +1371,7 @@ test("menu order: Home, Add server, Profile | app (address bar, its profiles, de
     const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
       .filter((node) => node.offsetParent !== null)
       .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
-    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | sites-settings menu-update | menu-exit menu-about");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | menu-update | menu-exit menu-about");
     assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
     const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
     assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
@@ -1840,41 +1840,37 @@ test("the app profile picker and dialog fit every viewport in both themes", asyn
   }
 });
 
-test("Site permissions lists sites, flips Allowed/Blocked, resets, and shows no token or endpoint", async () => {
+test("the menu has one This site toggle for the open page and no token, endpoint or Connected apps screen", async () => {
   const { page, close } = await open({ hash: "#seed" });
   try {
     await openApp(page);
+    await page.evaluate(() => { document.querySelector("#address").value = "https://wick.example.com/chat"; });
     await openMenu(page);
-    await page.click("#sites-settings");
-    await page.waitForSelector("#sites-dialog[open]");
-    const text = await page.innerText("#sites-dialog");
-    assert.ok(!/token|loopback|endpoint|master/i.test(text), `no token UI: ${text}`);
-    assert.equal(await page.locator("#sites-list li").count(), 2);
-    const wick = page.locator('#sites-list li[data-origin="https://wick.example.com"]');
-    const board = page.locator('#sites-list li[data-origin="https://board.example.com"]');
-    assert.equal((await wick.locator('[role="switch"]').innerText()).trim(), "Allowed");
-    assert.equal((await board.locator('[role="switch"]').innerText()).trim(), "Blocked");
-    assert.match(await wick.innerText(), /start installed apps|installed apps/i, "the remembered answer is shown");
-    await wick.locator('[role="switch"]').click();
-    await page.waitForFunction(() => document.querySelector('#sites-list li[data-origin="https://wick.example.com"] [role="switch"]').textContent.trim() === "Blocked");
-    await board.getByRole("button", { name: /^Reset/ }).click();
-    await page.waitForFunction(() => document.querySelectorAll("#sites-list li").length === 1);
+    await page.waitForSelector("#menu-site:not([hidden])");
+    assert.match(await page.innerText("#menu-site"), /wick\.example\.com/);
+    assert.match(await page.innerText("#menu-site"), /Allowed/);
+    const text = await page.evaluate(() => document.body.innerText + document.documentElement.innerHTML);
+    assert.ok(!/loopback|master token|Connected apps|Paired websites|Local API/i.test(text), "no leftover API screens");
+    await page.click("#menu-site");
+    await openMenu(page);
+    await page.waitForFunction(() => document.querySelector("#menu-site-state").textContent === "Blocked");
+    await page.click("#menu-site");
+    await openMenu(page);
+    await page.waitForFunction(() => document.querySelector("#menu-site-state").textContent === "Allowed");
   } finally { await close(); }
 });
 
-test("a permission card asks once and Allow or Deny is remembered per site", async () => {
+test("one permission card per origin: Don't allow is remembered and shown by the toggle", async () => {
   const { page, close } = await open({ hash: "#seed-ask" });
   try {
     await page.waitForSelector("#ask-dialog[open]");
     assert.match(await page.innerText("#ask-dialog"), /wick\.example\.com/);
-    assert.match(await page.innerText("#ask-can"), /Start the apps installed on this computer/);
+    assert.ok(!/scope|token/i.test(await page.innerText("#ask-dialog")));
     await page.keyboard.press("Escape");
     assert.ok(await page.locator("#ask-dialog[open]").count(), "Escape does not dismiss the card");
     await page.click("#ask-deny");
     await page.waitForFunction(() => !document.querySelector("#ask-dialog").open);
-    await openMenu(page);
-    await page.click("#sites-settings");
-    await page.waitForSelector("#sites-dialog[open]");
-    assert.match(await page.innerText('#sites-list li[data-origin="https://wick.example.com"]'), /Denied/);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).origins);
+    assert.deepEqual(stored.find((o) => o.origin === "https://wick.example.com")?.policy, "block");
   } finally { await close(); }
 });

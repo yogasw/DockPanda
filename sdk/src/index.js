@@ -165,8 +165,8 @@ export class DockPandaClient {
  * returns a ready {@link DockPandaClient}; anywhere else (an ordinary browser, Node)
  * it rejects with `error.code` `unavailable`, and `DockPanda.available` is `false`.
  * Nothing is paired and no token is handled: the page is known by its origin, the
- * default is Allow, and the user can block a site or revoke it in DockPanda's
- * settings. A few sensitive calls (`installedApps.*`) ask the user once.
+ * the first use shows one Allow / Don't allow card for the site, and the user can flip
+ * the decision with "This site" in the ⋯ menu.
  */
 export class DockPanda {
   /** True in a page DockPanda opened, false everywhere else. */

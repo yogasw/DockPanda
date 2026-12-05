@@ -186,11 +186,11 @@ export interface DockPandaBridge {
 }
 /**
  * `error.code` values every call can reject with, besides the code of the operation itself:
- * `origin_blocked` (the user blocked this site), `permission_denied` (the user denied a sensitive scope),
+ * `permission_denied` (the user chose Don't allow, or blocked the site later),
  * `permission_timeout` (nobody answered the card), `origin_unsupported`, `unknown_operation`,
  * `invalid_arguments`, `unavailable` (not inside DockPanda), `timeout`.
  */
-export type BridgeErrorCode = "origin_blocked" | "permission_denied" | "permission_timeout" | "origin_unsupported" | "unknown_operation" | "invalid_arguments" | "unavailable" | "timeout";
+export type BridgeErrorCode = "permission_denied" | "permission_timeout" | "origin_unsupported" | "unknown_operation" | "invalid_arguments" | "unavailable" | "timeout";
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
@@ -285,8 +285,6 @@ export type DockPandaEvent =
   | ThemeChangedEvent
   | ManifestChangedEvent;
 
-/** A sensitive permission the user is asked about once per site. `apps.launch` covers `installedApps.list` and `installedApps.launch`. */
-export type Scope = "apps.launch";
 /** The kind of an installed app: a Windows Start Menu shortcut or registered App Path, a macOS bundle, a Linux desktop entry. */
 export type InstalledAppKind = "start-menu" | "app-path" | "bundle" | "desktop";
 export interface InstalledApp {
@@ -362,7 +360,7 @@ export declare class DockPandaClient {
   };
   installedApps: {
     /**
-     * The OS apps installed on this computer, sorted by name. Needs the `apps.launch` scope (`permission_denied` after a Deny, `origin_blocked` for a blocked site); 422 `unsupported_capability` on a system without a scanner. Check `capabilities.features.installedApps`.
+     * The OS apps installed on this computer, sorted by name. Like every function it needs the site to be allowed (`permission_denied` otherwise); 422 `unsupported_capability` on a system without a scanner. Check `capabilities.features.installedApps`.
      */
     list(): Promise<{ apps: InstalledApp[] }>;
     /**
