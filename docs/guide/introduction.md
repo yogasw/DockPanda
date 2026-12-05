@@ -11,8 +11,8 @@ It is built with Rust and Tauri, runs on Windows, macOS and Linux (with a single
 | [Profiles](./profiles) | Separate cookies, storage and logins per profile. Open the same site twice with two accounts. |
 | [Shortcuts & dock](./shortcuts) | Save a server or app once, then open it again after a restart. Optionally start it fullscreen. |
 | [Panels & layout](./panels) | Web pages live as panels in one window. Move, resize, hide and maximize them. |
-| [Local API](../reference/api) | `POST /v1/windows` and friends on `127.0.0.1`, protected by a bearer token. |
-| [SDK](../reference/sdk) | A typed JavaScript client for the same API. |
+| [Bridge operations](../reference/api) | What a page inside DockPanda can call through `window.dockpanda`. No server, no token. |
+| [SDK](../reference/sdk) | A typed JavaScript client for those operations. |
 | [Extensions](./extensions) | Load a Manifest V3 extension from a local folder (Windows today). |
 
 ## Built for wick
@@ -22,9 +22,9 @@ DockPanda is the desktop launcher for **wick**, a self-hosted AI agent workspace
 ## How it fits together
 
 ```text
- your app / SDK ──HTTP──▶ loopback adapter ──▶ core (profiles, shortcuts)
-                                   │
-                                   └──▶ desktop host ──▶ webviews
+ page in DockPanda ──window.dockpanda──▶ desktop host ──▶ command layer ──▶ core (profiles, shortcuts)
+                                              │
+                                              └──▶ webviews
 ```
 
 The adapter authenticates each request, resolves the profile through the core, and asks the desktop host to create the webview on its UI thread. The full path is described in [Architecture](../architecture).

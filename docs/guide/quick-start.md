@@ -20,19 +20,17 @@ Tick **Fullscreen** on a shortcut to open it with the launcher chrome kept to a 
 
 Each opened page is a **panel** inside the main window. Panels can be moved, resized, hidden, maximized and closed. A second click on the same shortcut focuses the existing panel instead of opening a duplicate. See [Panels & layout](./panels).
 
-## 6. Call it from code
+## 6. Call it from a page
 
-Open **Settings → Local API** to copy the endpoint and the bearer token, then:
+A page opened inside DockPanda can use the SDK with no setup:
 
-```sh
-curl -X POST http://127.0.0.1:19340/v1/windows \
-  -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"url":"https://example.com","profile":"work"}'
+```js
+import { DockPanda } from "@dockpanda/sdk";
+
+const dockpanda = await DockPanda.connect();
+const { windowId } = await dockpanda.open({ url: "https://example.com", profile: "work" });
 ```
 
-```json
-{"windowId":"win-42","profile":"work"}
-```
+Outside DockPanda the SDK reports `DockPanda.available === false`; the one-way `dockpanda://open?url=...&profile=...` link still opens a page.
 
-Continue with the [Local API reference](../reference/api) or the [SDK](../reference/sdk).
+Continue with the [bridge reference](../reference/api) or the [SDK](../reference/sdk).

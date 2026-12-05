@@ -1,6 +1,6 @@
 # DockPanda
 
-DockPanda is a desktop browser launcher with local profiles and a loopback API for opening web pages. The built-in shell opens directly to the address bar.
+DockPanda is a desktop browser launcher with local profiles and an in-app SDK for the pages it opens. The built-in shell opens directly to the address bar.
 
 **Documentation:** <https://yogasw.github.io/DockPanda/> (source in [docs](docs)).
 
