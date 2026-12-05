@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "DockPanda",
+        "width": 1100,
+        "height": 760,
+        "url": "index.html",
+        "decorations": false,
+        "shadow": true
+      }
+    ]
+  }
+}

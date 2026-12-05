@@ -3,9 +3,9 @@
 //! the layout and the active panel consistent with it. Every function here
 //! runs on the UI thread (the opener dispatches), like the page panel code.
 
-use super::{main_insets, ActivePanel, PanelRegistry};
+use super::{inset_area, main_area, ActivePanel, PanelRegistry};
 use dockpanda_api::{PanelAction, PanelDescriptor, PanelKind, PanelLayoutItem, PanelPlacement};
-use dockpanda_core::{native::physical_rect, NativeRect, NativeTarget};
+use dockpanda_core::{NativeRect, NativeTarget};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tauri::{Emitter, Manager};
 
@@ -81,14 +81,9 @@ fn main_hwnd(_app: &tauri::AppHandle) -> Result<isize, String> {
 }
 
 /// A panel rectangle (logical pixels inside the page area) as client pixels in
-/// the launcher window.
+/// the launcher window, from the chrome sizes and pixel ratio the shell reported.
 fn native_rect(app: &tauri::AppHandle, x: f64, y: f64, width: f64, height: f64) -> NativeRect {
-    let (inset_left, inset_top, _) = main_insets(app);
-    let scale = app
-        .get_window("main")
-        .and_then(|window| window.scale_factor().ok())
-        .unwrap_or(1.0);
-    physical_rect(x + inset_left, y + inset_top, width, height, scale)
+    main_area(app).client_rect(x, y, width, height)
 }
 
 fn item_rect(app: &tauri::AppHandle, item: &PanelLayoutItem) -> NativeRect {
@@ -96,18 +91,10 @@ fn item_rect(app: &tauri::AppHandle, item: &PanelLayoutItem) -> NativeRect {
 }
 
 /// The page area of the main window, in logical pixels.
-fn page_area(app: &tauri::AppHandle) -> Result<(f64, f64), String> {
-    let main = app
-        .get_window("main")
-        .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
-    let scale = main.scale_factor().map_err(|e| e.to_string())?;
-    let inner = main.inner_size().map_err(|e| e.to_string())?;
-    let full_width = f64::from(inner.width) / scale;
-    let (inset_left, inset_top, inset_bottom) = super::chrome_insets(full_width);
-    Ok((
-        (full_width - inset_left).max(1.0),
-        (f64::from(inner.height) / scale - inset_top - inset_bottom).max(1.0),
-    ))
+pub(super) fn page_area(
+    app: &tauri::AppHandle,
+) -> Result<dockpanda_core::chrome::PageArea, String> {
+    super::main_page_area(app)
 }
 
 /// Embeds `window_id` as a new panel, at `placement` or filling the page area.
@@ -118,7 +105,8 @@ pub(super) fn open(
     shortcut: Option<uuid::Uuid>,
 ) -> Result<PanelDescriptor, String> {
     let host = app.state::<NativeHost>();
-    let (area_width, area_height) = page_area(app)?;
+    let area = page_area(app)?;
+    let (area_width, area_height) = (area.width, area.height);
     let geometry = placement.and_then(|p| p.geometry());
     let placed = geometry.is_some();
     let visible = placement.and_then(|p| p.visible).unwrap_or(true);
@@ -227,7 +215,10 @@ fn follow_window_resizes(app: &tauri::AppHandle, panel_id: &str) {
         });
         let rect = match (item, page_area(&app)) {
             (Some(item), _) => item_rect(&app, &item),
-            (None, Ok((width, height))) => native_rect(&app, 0.0, 0.0, width, height),
+            (None, Ok(area)) => {
+                let (x, width) = inset_area(&app, &panel_id, area.width);
+                native_rect(&app, x, 0.0, width, area.height)
+            }
             (None, Err(_)) => return,
         };
         let _ = host.embedder.set_bounds(&window_id, rect);
@@ -278,14 +269,27 @@ pub(super) fn activate(app: &tauri::AppHandle, panel_id: &str) -> Result<(), Str
     let rect = match rect {
         Some(rect) => rect,
         None => {
-            let (width, height) = page_area(app)?;
-            native_rect(app, 0.0, 0.0, width, height)
+            let area = page_area(app)?;
+            let (x, width) = inset_area(app, panel_id, area.width);
+            native_rect(app, x, 0.0, width, area.height)
         }
     };
     host.embedder.show(&window_id, rect)?;
     let _ = host.embedder.focus(&window_id);
     *active = Some(panel_id.to_owned());
     Ok(())
+}
+
+/// Moves a visible, unplaced native panel to the page area less the popover inset.
+pub(super) fn refit(app: &tauri::AppHandle, panel_id: &str) -> Result<(), String> {
+    let host = app.state::<NativeHost>();
+    let window_id = host
+        .window_of(panel_id)
+        .ok_or_else(|| "panel_not_found".to_owned())?;
+    let area = page_area(app)?;
+    let (x, width) = inset_area(app, panel_id, area.width);
+    host.embedder
+        .set_bounds(&window_id, native_rect(app, x, 0.0, width, area.height))
 }
 
 /// Hides a panel's view, page or native, without forgetting it.
@@ -404,7 +408,8 @@ pub(super) fn apply_action(
             }
         }
         PanelAction::Maximize => {
-            let (width, height) = page_area(app)?;
+            let area = page_area(app)?;
+            let (width, height) = (area.width, area.height);
             if let Ok(mut state) = registry.state.lock() {
                 if let Some(item) = state.layout.get_mut(panel_id) {
                     item.x = 0.0;

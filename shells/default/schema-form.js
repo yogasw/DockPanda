@@ -46,30 +46,31 @@ function setAt(root, path, value) {
 const hex6 = (color) => (/^#[0-9a-f]{3}$/i.test(color) ? `#${[...color.slice(1)].map((c) => c + c).join("")}` : color);
 
 /**
- * Renders the form into `container`. `value` is the manifest object; `onChange(next)` gets a
- * copy of it after every edit. Returns `{ update(next) }` to redraw from outside.
+ * Renders the form into `container`. `value` is the manifest object; `onChange(next, { immediate })` gets a
+ * copy of it after every edit; `immediate` is true for a toggle, a select or a removed row (a finished
+ * choice) and false while the user is typing. Returns `{ update(next) }` to redraw from outside.
  */
 export function renderForm(container, schema, initial, onChange, prefix = "sf") {
   let value = structuredClone(initial ?? {});
-  const emit = () => onChange(structuredClone(value));
+  const emit = (immediate = false) => onChange(structuredClone(value), { immediate });
 
   function field(node, path) {
     const widget = widgetFor(node);
     const id = `${prefix}-${path.join("-")}`;
     const current = getAt(value, path);
     const label = (extra) => make("div", { class: "sf-field", "data-path": path.join(".") }, make("label", { for: id, class: "sf-label" }, make("strong", { text: node.title || path[path.length - 1] }), node.description ? make("small", { text: node.description }) : ""), extra);
-    const commit = (next) => { setAt(value, path, next); emit(); };
+    const commit = (next, immediate = false) => { setAt(value, path, next); emit(immediate); };
     switch (widget) {
       case "toggle": {
         const box = make("input", { id, type: "checkbox", role: "switch" });
         box.checked = typeof current === "boolean" ? current : node.default === true;
-        box.addEventListener("change", () => commit(box.checked));
+        box.addEventListener("change", () => commit(box.checked, true));
         return make("label", { class: "switch-row sf-toggle", for: id, "data-path": path.join(".") }, make("span", {}, make("strong", { text: node.title || path[path.length - 1] }), node.description ? make("small", { text: node.description }) : ""), box);
       }
       case "select": {
         const select = make("select", { id }, make("option", { value: "", text: node.default === undefined ? "Not set" : `Default (${node.default})` }), ...(node.enum || []).map((option) => make("option", { value: option, text: option })));
         select.value = current ?? "";
-        select.addEventListener("change", () => commit(select.value === "" ? undefined : select.value));
+        select.addEventListener("change", () => commit(select.value === "" ? undefined : select.value, true));
         return label(make("div", { class: "select-wrap block" }, select));
       }
       case "number": {
@@ -120,17 +121,24 @@ export function renderForm(container, schema, initial, onChange, prefix = "sf") 
     const listId = `${id}-actions`;
     const actions = make("datalist", { id: listId }, ...((itemProps.action && itemProps.action.examples) || []).map((example) => make("option", { value: example })));
     const read = () => [...rows.querySelectorAll(".sf-binding")].map((row) => ({ key: row.querySelector(".sf-key").value.trim(), action: row.querySelector(".sf-action").value.trim() })).filter((entry) => entry.key || entry.action);
-    const sync = () => { const entries = read(); setAt(value, path, entries.length ? entries : undefined); emit(); };
+    const sync = (immediate = false) => { const entries = read(); setAt(value, path, entries.length ? entries : undefined); emit(immediate === true); };
     const addRow = (entry) => {
       const row = make("div", { class: "sf-binding" },
-        make("input", { class: "sf-key", type: "text", value: entry.key, placeholder: itemProps.key && itemProps.key.examples ? itemProps.key.examples[0] : "Ctrl+R", "aria-label": "Key", autocomplete: "off", spellcheck: "false", onInput: sync }),
-        make("input", { class: "sf-action", type: "text", value: entry.action, list: listId, placeholder: "reload", "aria-label": "Action", autocomplete: "off", spellcheck: "false", onInput: sync }),
-        make("button", { class: "icon-btn", type: "button", "aria-label": "Remove shortcut", onClick: () => { row.remove(); sync(); } }, "×"));
+        make("input", { class: "sf-key", type: "text", value: entry.key, placeholder: itemProps.key && itemProps.key.examples ? itemProps.key.examples[0] : "Ctrl+R", "aria-label": "Key", autocomplete: "off", spellcheck: "false", onInput: () => sync() }),
+        make("input", { class: "sf-action", type: "text", value: entry.action, list: listId, placeholder: "reload", "aria-label": "Action", autocomplete: "off", spellcheck: "false", onInput: () => sync() }),
+        make("button", { class: "icon-btn", type: "button", "aria-label": "Remove shortcut", onClick: () => { row.remove(); sync(true); } }, "×"));
       rows.append(row);
     };
     for (const entry of Array.isArray(current) ? current : []) addRow({ key: entry.key ?? "", action: entry.action ?? "" });
     const add = make("button", { class: "btn btn-quiet sf-add", type: "button", onClick: () => { addRow({ key: "", action: "" }); rows.lastElementChild.querySelector(".sf-key").focus(); } }, "Add shortcut");
     return make("div", { class: "sf-field", "data-path": path.join(".") }, make("span", { class: "sf-label" }, make("strong", { text: node.title || "Shortcut keys" }), node.description ? make("small", { text: node.description }) : ""), rows, actions, add);
+  }
+
+  /** A section's controls: fields first, then its switches together as one tidy list. */
+  function arrange(box, controls) {
+    const switches = controls.filter((control) => control.classList.contains("sf-toggle"));
+    for (const control of controls) if (!switches.includes(control)) box.append(control);
+    if (switches.length) box.append(make("div", { class: "sf-toggles", role: "group", "aria-label": "Switches" }, ...switches));
   }
 
   /** One property: a nested object with its own properties becomes a sub-group. */
@@ -139,7 +147,7 @@ export function renderForm(container, schema, initial, onChange, prefix = "sf") 
     if (SKIP.has(node["x-widget"])) return null;
     if (node.type === "object" && node.properties && !node["x-widget"]) {
       const box = make("fieldset", { class: "sf-sub", "data-path": path.join(".") });
-      for (const [childKey, child] of Object.entries(node.properties)) { const control = property(childKey, child, path); if (control) box.append(control); }
+      arrange(box, Object.entries(node.properties).map(([childKey, child]) => property(childKey, child, path)).filter(Boolean));
       return box;
     }
     return field(node, path);
@@ -162,7 +170,7 @@ export function renderForm(container, schema, initial, onChange, prefix = "sf") 
       const entries = byGroup.get(id);
       if (!entries) continue;
       const box = make("fieldset", { class: "sf-group", "data-group": id }, make("legend", { text: groupTitles.get(id) || id }));
-      for (const [key, node] of entries) { const control = property(key, node, []); if (control) box.append(control); }
+      arrange(box, entries.map(([key, node]) => property(key, node, [])).filter(Boolean));
       container.append(box);
     }
     // Keys the schema does not know: kept, and editable as JSON.

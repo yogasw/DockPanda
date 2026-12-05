@@ -87,7 +87,11 @@ pub struct Problem {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// `display`. The chrome keys (`auto_hide_*`, `reveal_on_edge`,
+/// `hide_window_controls`, `hide_panel_icons`) default to `true`: a key that
+/// is missing from a manifest is on, while a stored manifest always carries
+/// its explicit values. The built-in shell applies all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
     /// Opens the page as an installed app (no browser chrome where supported).
     pub standalone: bool,
@@ -95,7 +99,26 @@ pub struct Display {
     pub fullscreen: bool,
     pub auto_hide_sidebar: bool,
     pub auto_hide_header: bool,
+    pub reveal_on_edge: bool,
+    pub hide_window_controls: bool,
+    pub hide_panel_icons: bool,
     pub start_minimized: bool,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            standalone: false,
+            address_bar: false,
+            fullscreen: false,
+            auto_hide_sidebar: true,
+            auto_hide_header: true,
+            reveal_on_edge: true,
+            hide_window_controls: true,
+            hide_panel_icons: true,
+            start_minimized: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,11 +128,25 @@ pub struct KeyBinding {
     pub action: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowOptions {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub close_to_tray: bool,
+    /// Browser-like page zoom in the app's panel: touchpad pinch, Ctrl+wheel,
+    /// Ctrl+plus/minus and Ctrl+0. Defaults to `true`.
+    pub pinch_zoom: bool,
+}
+
+impl Default for WindowOptions {
+    fn default() -> Self {
+        Self {
+            width: None,
+            height: None,
+            close_to_tray: false,
+            pinch_zoom: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,12 +234,18 @@ impl Collector {
     }
 
     fn flag(&mut self, obj: &Map<String, Value>, key: &str, base: &str) -> bool {
+        self.flag_or(obj, key, base, false)
+    }
+
+    /// Like [`Collector::flag`] for a key whose default is `fallback`: a missing
+    /// or `null` key takes the default; a wrong type is a problem.
+    fn flag_or(&mut self, obj: &Map<String, Value>, key: &str, base: &str, fallback: bool) -> bool {
         match obj.get(key) {
-            None | Some(Value::Null) => false,
+            None | Some(Value::Null) => fallback,
             Some(Value::Bool(value)) => *value,
             Some(_) => {
                 self.add(format!("{base}/{key}"), "must be true or false");
-                false
+                fallback
             }
         }
     }
@@ -476,6 +519,9 @@ impl Manifest {
                 "fullscreen": d.fullscreen,
                 "autoHideSidebar": d.auto_hide_sidebar,
                 "autoHideHeader": d.auto_hide_header,
+                "revealOnEdge": d.reveal_on_edge,
+                "hideWindowControls": d.hide_window_controls,
+                "hidePanelIcons": d.hide_panel_icons,
                 "startMinimized": d.start_minimized,
             }),
         );
@@ -496,6 +542,7 @@ impl Manifest {
             window.insert("height".into(), json!(height));
         }
         window.insert("closeToTray".into(), json!(self.window.close_to_tray));
+        window.insert("pinchZoom".into(), json!(self.window.pinch_zoom));
         out.insert("window".into(), Value::Object(window));
         if let Some(theme) = &self.theme {
             out.insert(
@@ -594,16 +641,28 @@ fn parse_display(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) 
             "fullscreen",
             "autoHideSidebar",
             "autoHideHeader",
+            "revealOnEdge",
+            "hideWindowControls",
+            "hidePanelIcons",
             "startMinimized",
         ],
         "/display",
     );
+    let on = Display::default();
     m.display = Display {
         standalone: c.flag(display, "standalone", "/display"),
         address_bar: c.flag(display, "addressBar", "/display"),
         fullscreen: c.flag(display, "fullscreen", "/display"),
-        auto_hide_sidebar: c.flag(display, "autoHideSidebar", "/display"),
-        auto_hide_header: c.flag(display, "autoHideHeader", "/display"),
+        auto_hide_sidebar: c.flag_or(display, "autoHideSidebar", "/display", on.auto_hide_sidebar),
+        auto_hide_header: c.flag_or(display, "autoHideHeader", "/display", on.auto_hide_header),
+        reveal_on_edge: c.flag_or(display, "revealOnEdge", "/display", on.reveal_on_edge),
+        hide_window_controls: c.flag_or(
+            display,
+            "hideWindowControls",
+            "/display",
+            on.hide_window_controls,
+        ),
+        hide_panel_icons: c.flag_or(display, "hidePanelIcons", "/display", on.hide_panel_icons),
         start_minimized: c.flag(display, "startMinimized", "/display"),
     };
 }
@@ -666,7 +725,11 @@ fn parse_window(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
         c.add("/window", "must be an object");
         return;
     };
-    c.only_known(window, &["width", "height", "closeToTray"], "/window");
+    c.only_known(
+        window,
+        &["width", "height", "closeToTray", "pinchZoom"],
+        "/window",
+    );
     let mut size = |key: &str| -> Option<u32> {
         match window.get(key) {
             None | Some(Value::Null) => None,
@@ -688,6 +751,7 @@ fn parse_window(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
     m.window.width = size("width");
     m.window.height = size("height");
     m.window.close_to_tray = c.flag(window, "closeToTray", "/window");
+    m.window.pinch_zoom = c.flag_or(window, "pinchZoom", "/window", true);
 }
 
 fn parse_permissions(c: &mut Collector, obj: &Map<String, Value>, m: &mut Manifest) {
@@ -938,6 +1002,25 @@ impl PersistedState {
             .ok_or(ManifestError::ShortcutNotFound)
     }
 
+    /// Whether a page panel for `url` under `profile_id` gets browser-like page
+    /// zoom (`window.pinchZoom`). The panel belongs to the web shortcuts that
+    /// open the same address with the same profile; it is on unless one of
+    /// them turned it off, and a panel no shortcut owns (a plain address, an
+    /// API-opened panel) is on.
+    pub fn pinch_zoom_for(&self, url: &str, profile_id: Uuid) -> bool {
+        let Ok(wanted) = validate_web_url(url) else {
+            return true;
+        };
+        self.shortcuts
+            .iter()
+            .filter(|(_, s)| s.kind != ShortcutKind::Native && s.profile_id == profile_id)
+            .filter(|(_, s)| validate_web_url(&s.url).is_ok_and(|own| own == wanted))
+            .all(|(id, _)| {
+                self.manifest_of(*id)
+                    .map_or(true, |manifest| manifest.window.pinch_zoom)
+            })
+    }
+
     /// Creates (`target` is `None`) or replaces a shortcut from a manifest.
     /// Nothing changes when anything fails, so no stray profile is left.
     pub fn apply_manifest(
@@ -1040,6 +1123,95 @@ mod tests {
         assert!(m.shortcuts.is_empty() && m.permissions.is_empty() && m.theme.is_none());
         let again = Manifest::parse(&m.to_value()).unwrap();
         assert_eq!(again, m, "the full form parses back to the same manifest");
+    }
+
+    #[test]
+    fn chrome_and_zoom_keys_default_to_on_and_explicit_values_win() {
+        let m = parse(json!({ "name": "Acme", "url": "https://app.example.com" })).unwrap();
+        let d = &m.display;
+        assert!(d.auto_hide_sidebar && d.auto_hide_header && d.reveal_on_edge);
+        assert!(d.hide_window_controls && d.hide_panel_icons && m.window.pinch_zoom);
+        assert!(!d.standalone && !d.address_bar && !d.fullscreen && !d.start_minimized);
+        // A manifest saved before these keys existed keeps what it spelled out
+        // and takes the new defaults only for the keys it lacks.
+        let old = parse(json!({
+            "name": "Acme", "url": "https://app.example.com",
+            "display": { "autoHideSidebar": false, "autoHideHeader": false },
+            "window": { "closeToTray": true }
+        }))
+        .unwrap();
+        assert!(!old.display.auto_hide_sidebar && !old.display.auto_hide_header);
+        assert!(old.display.reveal_on_edge && old.display.hide_window_controls);
+        assert!(old.display.hide_panel_icons && old.window.pinch_zoom && old.window.close_to_tray);
+        let off = parse(json!({
+            "name": "Acme", "url": "https://app.example.com",
+            "display": { "revealOnEdge": false, "hideWindowControls": false, "hidePanelIcons": false },
+            "window": { "pinchZoom": false }
+        }))
+        .unwrap();
+        assert!(!off.display.reveal_on_edge && !off.display.hide_window_controls);
+        assert!(!off.display.hide_panel_icons && !off.window.pinch_zoom);
+        let again = Manifest::parse(&off.to_value()).unwrap();
+        assert_eq!(again, off, "explicit false survives a round trip");
+        assert_eq!(
+            pointers(
+                json!({ "name": "a", "url": "https://a.example.com", "window": { "pinchZoom": "yes" } })
+            ),
+            ["/window/pinchZoom"]
+        );
+        assert_eq!(
+            pointers(
+                json!({ "name": "a", "url": "https://a.example.com", "display": { "revealOnEdge": 1 } })
+            ),
+            ["/display/revealOnEdge"]
+        );
+    }
+
+    #[test]
+    fn schema_defaults_match_the_parser_defaults() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/manifest.schema.json");
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let m = parse(json!({ "name": "Acme", "url": "https://app.example.com" })).unwrap();
+        let full = m.to_value();
+        for group in ["display", "window"] {
+            for (key, field) in schema["properties"][group]["properties"]
+                .as_object()
+                .unwrap()
+            {
+                if let Some(default) = field.get("default") {
+                    assert_eq!(&full[group][key], default, "{group}.{key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_panel_zooms_like_a_browser_unless_its_app_turned_it_off() {
+        let (mut state, id) = state_with_shortcut();
+        let url = state.shortcuts[&id].url.clone();
+        let profile = state.shortcuts[&id].profile_id;
+        assert!(state.pinch_zoom_for(&url, profile), "on by default");
+        let mut manifest = state.manifest_of(id).unwrap();
+        manifest.window.pinch_zoom = false;
+        state.shortcuts.get_mut(&id).unwrap().manifest = Some(manifest);
+        assert!(
+            !state.pinch_zoom_for(&url, profile),
+            "the app turned it off"
+        );
+        assert!(
+            !state.pinch_zoom_for(url.trim_end_matches('/'), profile),
+            "same address, normalized"
+        );
+        assert!(
+            state.pinch_zoom_for("https://other.example.com", profile),
+            "another address"
+        );
+        assert!(
+            state.pinch_zoom_for(&url, Uuid::new_v4()),
+            "another profile"
+        );
+        assert!(state.pinch_zoom_for("not a url", profile));
     }
 
     #[test]

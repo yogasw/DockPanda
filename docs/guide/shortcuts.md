@@ -41,9 +41,23 @@ The menu opens over the app without leaving it:
 | Show address bar | Per app, remembered. Only shown inside an app. |
 | Create desktop shortcut | Only shown inside an app, on desktop. See [Desktop shortcuts](#desktop-shortcuts). |
 | Local API, Updates, Fullscreen | Settings. |
+| Use system title bar | Windows only, under **Window**. Off by default: DockPanda draws its own title bar in the header. On brings back the system one the next time DockPanda starts. |
 | About | Version, platform, updates, reinstall and links. See [Updates](./updates). |
 
-While the menu, the profile list or a dialog is open, the page is hidden so the popover is not covered by it, and it comes back when you close it. The keyboard works too: arrow keys move, Esc closes.
+### Title bar and hidden bars
+
+On Windows the window has no system frame: the header is the title bar, with the app icon and name, back, forward and reload, the three-dot menu, and the minimize, maximize and close buttons. Drag an empty part of the header to move the window and double-click it to maximize or restore; the window keeps its edges for resizing, snapping by dragging to a screen edge and its shadow. Linux and macOS keep their native title bar.
+
+An app's manifest can hide the header, the rail, the window buttons and the panel icons ([`display`](../reference/manifest#display)). Hidden parts come back together with the header when the pointer rests on the edge, and always with the keyboard:
+
+| Key | What it does |
+|---|---|
+| F11 | Shows every hidden part and keeps it shown; press again to hide them again. Plain fullscreen when nothing is hidden. |
+| Alt+F | Opens the three-dot menu, even when its button is hidden. |
+
+The first time something is hidden, DockPanda says "Press F11 to show the bars". Keys reach the shell while it has the focus: after clicking into a page, click the thin edge strip first.
+
+While the menu or the profile list is open, the page stays visible and makes room beside the popover (in a very narrow window it hides instead). A dialog hides the page until you close it. The keyboard works too: arrow keys move, Esc closes. The menu has a single **Profile** row that shows the current profile and opens the list. The list ends with **Manage profiles…**, which opens the profile manager.
 
 ## Add a server
 

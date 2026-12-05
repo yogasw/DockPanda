@@ -7,3 +7,4 @@ node_modules/
 # Shell UX test output and installed test dependencies
 tests/.out/
 tests/node_modules/
+tests/bun.lock

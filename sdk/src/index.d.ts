@@ -49,7 +49,7 @@ export interface Shortcut {
   manifest?: Manifest;
 }
 
-/** Display options of an app in the built-in shell. All default to `false`. */
+/** Display options of an app in the built-in shell. `standalone`, `addressBar`, `fullscreen` and `startMinimized` default to `false`; the chrome options (`autoHide*`, `revealOnEdge`, `hideWindowControls`, `hidePanelIcons`) default to `true` when a manifest leaves them out. */
 export interface ManifestDisplay {
   standalone: boolean;
   addressBar: boolean;
@@ -58,12 +58,24 @@ export interface ManifestDisplay {
   autoHideSidebar: boolean;
   /** Hides the header until the pointer touches the top edge. */
   autoHideHeader: boolean;
+  /** Brings an auto-hidden rail or header back when the pointer rests on its edge. Off: only the keyboard does. */
+  revealOnEdge: boolean;
+  /** Hides the custom title bar's window buttons until the header is revealed (fullscreen hides them too). F11 brings them back. */
+  hideWindowControls: boolean;
+  /** Hides the back, forward, reload and menu buttons until the header is revealed. Alt+F opens the menu, F11 brings them back. */
+  hidePanelIcons: boolean;
   startMinimized: boolean;
 }
 /** `reload`, `back`, `forward`, `fullscreen`, `toggleSidebar`, `toggleHeader`, `focusAddress`, `openDevtools` or `navigate:<path>`. */
 export type ManifestAction = "reload" | "back" | "forward" | "fullscreen" | "toggleSidebar" | "toggleHeader" | "focusAddress" | "openDevtools" | `navigate:/${string}`;
 export interface ManifestKeyBinding { key: string; action: ManifestAction }
-export interface ManifestWindow { width?: number; height?: number; closeToTray: boolean }
+export interface ManifestWindow {
+  width?: number;
+  height?: number;
+  closeToTray: boolean;
+  /** Browser-like page zoom in the app's panel (touchpad pinch, Ctrl+wheel, Ctrl+plus/minus, Ctrl+0). Defaults to `true`. */
+  pinchZoom: boolean;
+}
 /** A `dockpanda.manifest/v1` document as the server returns it: every default is filled in. Unknown top-level keys are kept. */
 export interface Manifest {
   schema: "dockpanda.manifest/v1";
