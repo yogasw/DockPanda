@@ -5,6 +5,7 @@ pub mod chrome;
 mod deeplink;
 pub mod manifest;
 pub mod native;
+pub mod offline;
 pub mod os_shortcut;
 pub mod permissions;
 mod store;
