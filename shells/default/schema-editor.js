@@ -3,46 +3,12 @@
 // Schema (contracts/manifest.schema.json), so a new field needs no code here.
 // No dependency: a small tokenizer finds where the caret is in the JSON text.
 import { renderForm } from "./schema-form.js";
+import { scan, enter, tab, typeChar, backspace, format, opensCompletion, problemText } from "./json-edit.js";
+import { createAutosave } from "./autosave.js";
 
 /* ---------- JSON position helpers (pure, tested in Playwright through the editor) ---------- */
 
-/**
- * Scans `text` up to `end` and reports every object key it passes (path, offsets) and the
- * open containers at `end`. Tolerant of half-typed JSON.
- */
-export function scan(text, end = text.length) {
-  const stack = [];
-  const keys = [];
-  let open = null; // a string that is still open at `end`
-  const pathOf = (depth) => stack.slice(0, depth).map((level) => (level.type === "object" ? level.key : level.index));
-  let i = 0;
-  while (i < end) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      let value = "";
-      while (j < text.length && text[j] !== '"' && text[j] !== "\n") { if (text[j] === "\\") { value += text[j + 1] ?? ""; j += 2; } else { value += text[j]; j += 1; } }
-      const closed = text[j] === '"';
-      if (j >= end || !closed) { open = { start: i, text: text.slice(i + 1, Math.min(end, j)), closed, closeAt: closed ? j : -1 }; break; }
-      const top = stack[stack.length - 1];
-      if (top && top.type === "object" && top.expect === "key") {
-        top.key = value;
-        top.expect = "colon";
-        keys.push({ path: [...pathOf(stack.length - 1), value].map(String), start: i, end: j + 1 });
-      } else if (top) top.expect = "comma";
-      i = j + 1;
-      continue;
-    }
-    if (c === "{") stack.push({ type: "object", key: null, expect: "key" });
-    else if (c === "[") stack.push({ type: "array", index: 0 });
-    else if (c === "}" || c === "]") { stack.pop(); const parent = stack[stack.length - 1]; if (parent && parent.type === "object") parent.expect = "comma"; }
-    else if (c === ":") { const top = stack[stack.length - 1]; if (top && top.type === "object") top.expect = "value"; }
-    else if (c === ",") { const top = stack[stack.length - 1]; if (top) { if (top.type === "object") { top.expect = "key"; top.key = null; } else top.index += 1; } }
-    else if (!/\s/.test(c)) { const top = stack[stack.length - 1]; if (top && top.type === "object" && top.expect === "value") top.expect = "comma"; }
-    i += 1;
-  }
-  return { stack, keys, open, pathOf };
-}
+export { scan } from "./json-edit.js";
 
 /** The schema node at a path of keys and array indexes, or null. */
 export function schemaAt(schema, path) {
