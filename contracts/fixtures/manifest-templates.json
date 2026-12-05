@@ -135,6 +135,9 @@
             "fullscreen": true,
             "autoHideSidebar": true,
             "autoHideHeader": true,
+            "revealOnEdge": true,
+            "hideWindowControls": true,
+            "hidePanelIcons": true,
             "startMinimized": false
           },
           "shortcuts": [
@@ -152,7 +155,8 @@
             }
           ],
           "window": {
-            "closeToTray": false
+            "closeToTray": false,
+            "pinchZoom": true
           },
           "permissions": []
         }

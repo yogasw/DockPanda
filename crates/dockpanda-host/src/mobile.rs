@@ -429,9 +429,14 @@ fn list_templates(
     Ok(api.manifest_templates())
 }
 
-/// Mobile keeps its chrome: the shell's auto-hide options are desktop only.
+/// Mobile keeps its chrome: the shell's auto-hide options and chrome report are desktop only.
 #[tauri::command]
-fn set_chrome_collapsed(_sidebar: bool, _header: bool) -> Result<(), String> {
+fn set_chrome_layout(
+    _rail: f64,
+    _toolbar: f64,
+    _bar: f64,
+    _scale: Option<f64>,
+) -> Result<(), String> {
     Ok(())
 }
 
@@ -453,6 +458,11 @@ fn hide_active_panel() -> Result<(), String> {
 }
 #[tauri::command]
 fn show_active_panel() -> Result<(), String> {
+    Ok(())
+}
+#[tauri::command]
+fn inset_active_panel(left: Option<f64>, right: Option<f64>) -> Result<(), String> {
+    let _ = (left, right);
     Ok(())
 }
 #[tauri::command]
@@ -516,6 +526,7 @@ pub fn run() {
             shell_exit,
             hide_active_panel,
             show_active_panel,
+            inset_active_panel,
             list_profiles,
             create_profile,
             list_shortcuts,
@@ -544,7 +555,7 @@ pub fn run() {
             validate_manifest,
             list_templates,
             get_manifest_schema,
-            set_chrome_collapsed
+            set_chrome_layout
         ])
         .run(tauri::generate_context!())
         .expect("DockPanda failed to start");
