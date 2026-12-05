@@ -4,6 +4,12 @@ on:
   push:
     branches: [develop]
     paths: [VERSION]
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact approved develop commit to promote
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.candidate_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Open one release PR to master
@@ -37,10 +43,17 @@ jobs:
           fi
           if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so the bot skips release PR creation. Open the PR by hand or add the secret."; exit 0; fi
           develop_head=$(git rev-parse HEAD)
+          git fetch origin develop
+          git merge-base --is-ancestor "$develop_head" origin/develop || { echo "::error::Candidate is not on develop."; exit 1; }
           branch="promote/v$version"
-          existing=$(gh pr list --base master --head "$branch" --state open --json url --jq '.[0].url // empty')
+          existing=$(gh pr list --base master --head "$branch" --state open --json url,body,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0] // empty')
           if [[ -n $existing ]]; then
-            echo "$existing"
+            recorded=$(jq -r .body <<<"$existing" | sed -n 's/^Develop-Head: \([0-9a-f]\{40\}\)$/\1/p' | head -1)
+            [[ "$recorded" == "$develop_head" ]] || {
+              echo "::error::An existing promotion PR targets a different develop snapshot. Resolve it before retrying."
+              exit 1
+            }
+            jq -r .url <<<"$existing"
             exit 0
           fi
           master_version=$(git show origin/master:VERSION 2>/dev/null || true)
