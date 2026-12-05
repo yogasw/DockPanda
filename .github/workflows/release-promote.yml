@@ -4,6 +4,12 @@ on:
   push:
     branches: [master]
     paths: [VERSION]
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Exact approved master snapshot to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -18,15 +24,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.candidate_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Open master to release
         env:
           GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
           if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so the bot skips release PR creation. Open the PR by hand or add the secret."; exit 0; fi
+          # A manual continuation explicitly overrides the stored stop-at-master choice.
+          policy=$(git log -1 --format='%(trailers:key=Open-Release-PR,valueonly)')
+          if [[ -z "$CANDIDATE_SHA" && "$policy" == false ]]; then
+            echo 'Publication deferred by Merge develop to master.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           version=$(cat VERSION)
           develop_head=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)')
           if [[ ! $develop_head =~ ^[0-9a-f]{40}$ ]]; then
@@ -34,7 +47,7 @@ jobs:
             exit 1
           fi
           test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$(git rev-parse HEAD)"
-          existing=$(gh pr list --base release --head master --state open --json url --jq '.[0].url // empty')
+          existing=$(gh pr list --base release --head master --state open --json url,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].url // empty')
           if [[ -n $existing ]]; then
             echo "$existing"
             exit 0
