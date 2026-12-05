@@ -35,6 +35,12 @@ export class DockPandaClient {
       get: () => this.#request("/settings"),
       set: (settings) => this.#request("/settings", { method: "PUT", body: settings }),
     };
+    // The look of the DockPanda shell. `set` replaces the whole theme; `reset` restores the built-in look.
+    this.theme = {
+      get: () => this.#request("/theme"),
+      set: (theme = {}) => this.#request("/theme", { method: "PUT", body: theme }),
+      reset: () => this.#request("/theme", { method: "DELETE" }),
+    };
     // Managing grants needs the master token; a connected app cannot list or revoke others.
     this.grants = {
       list: () => this.#request("/grants"),

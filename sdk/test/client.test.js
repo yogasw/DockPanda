@@ -398,3 +398,31 @@ test("window.state events reach subscribers", async () => {
   assert.equal(events[0].type, "window.state");
   assert.equal(events[0].payload.minimized, true);
 });
+
+test("theme.get, set and reset use /theme and pass the theme through", async () => {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.parse(init.body) });
+    return new Response(JSON.stringify({ mode: "dark", tokens: { "--accent": "#ff6600" } }), { status: 200 });
+  } });
+  const theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
+  assert.deepEqual(await client.theme.set(theme), theme);
+  await client.theme.get();
+  await client.theme.reset();
+  await client.theme.set();
+  const base = "http://127.0.0.1:19340/v1";
+  assert.deepEqual(requests, [
+    { url: `${base}/theme`, method: "PUT", body: theme },
+    { url: `${base}/theme`, method: "GET", body: undefined },
+    { url: `${base}/theme`, method: "DELETE", body: undefined },
+    { url: `${base}/theme`, method: "PUT", body: {} },
+  ]);
+});
+
+test("theme.changed events carry the stored theme", async () => {
+  const frame = { id: "e1", type: "theme.changed", timestamp: 1, payload: { mode: "light", tokens: {}, css: "a{}" } };
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(`data: ${JSON.stringify(frame)}\n\n`) });
+  const events = [];
+  for await (const event of client.events.subscribe()) events.push(event);
+  assert.deepEqual(events, [frame]);
+});

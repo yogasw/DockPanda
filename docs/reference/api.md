@@ -290,6 +290,20 @@ dp -X PUT http://127.0.0.1:19340/v1/window/fullscreen -d '{"enabled":true}'
 
 The response is the **actual** state after the change. Errors: `400 invalid_request`, `422 unsupported_capability`, `500 fullscreen_failed`.
 
+## Theme
+
+`GET /v1/theme`, `PUT /v1/theme` and `DELETE /v1/theme` read, replace and reset the look of the DockPanda shell: a color `mode` (`light`, `dark` or `system`), CSS custom property `tokens` and an optional `css` stylesheet. A change emits `theme.changed`. The body rules, the token list and examples are in [Theme](./theme).
+
+```sh
+dp -X PUT http://127.0.0.1:19340/v1/theme -d '{"mode":"dark","tokens":{"--accent":"#ff6600"}}'
+```
+
+```json
+{ "mode": "dark", "tokens": { "--accent": "#ff6600" } }
+```
+
+Errors: `400 invalid_request` (the stored theme is unchanged), `401 unauthorized`. Any connected app may use it.
+
 ## Connect
 
 How a site or app gets its own key without a copied token. The user answers **Allow** or **Deny** in DockPanda. See [Connect a site or app](../guide/connect-a-site) for the flow and the [SDK](./sdk#dockpanda-connect-options) call that wraps it.

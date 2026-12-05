@@ -281,6 +281,30 @@ listen("shortcut-unread", ({ payload }) => {
   renderRail();
 });
 
+/* ---------- theme: set by a connected app (theme-changed) or from the menu ---------- */
+
+// theme-boot.js (loaded in <head>) applied the cached theme before the first paint and owns
+// the apply logic. Here the host's stored theme is applied and the menu is brought in step.
+function applyTheme(value) {
+  const theme = window.dockpandaTheme.apply(value);
+  for (const button of document.querySelectorAll("#theme-modes [data-theme-mode]")) button.setAttribute("aria-checked", String(button.dataset.themeMode === theme.mode));
+  $("#theme-reset").disabled = !window.dockpandaTheme.isCustom(theme);
+  return theme;
+}
+listen("theme-changed", ({ payload }) => applyTheme(payload));
+// The host may still be starting its local API: ask again a few times before giving up.
+(async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
+$("#theme-modes").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-theme-mode]");
+  if (!button) return;
+  closePopovers(false);
+  invoke("set_theme_mode", { mode: button.dataset.themeMode }).then(applyTheme).catch((error) => toast(messageOf(error)));
+});
+$("#theme-reset").addEventListener("click", () => {
+  closePopovers(false);
+  invoke("reset_theme").then(applyTheme).catch((error) => toast(messageOf(error)));
+});
+
 /* ---------- popovers (menu and profile): custom, keyboard friendly ---------- */
 
 let openPop = null; // { el, anchor }
@@ -301,7 +325,7 @@ function openPopover(pop, anchor, align) {
   // Native panels sit above this page, so hide the active one while a popover is open.
   void safe("hide_active_panel");
   const items = popItems(pop);
-  const checked = items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
+  const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
 }
 /** keepHidden: a dialog or another view opens next, so the panel stays hidden. */
@@ -470,7 +494,7 @@ function renderShortcuts() {
       tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
-    return el("li", { class: "card" }, open, remove);
+    return el("li", { class: "card", "data-part": "card" }, open, remove);
   });
   const add = el("button", { class: "card-open", type: "button", onclick: (event) => openServerDialog(event.currentTarget) }, icon("plus"), el("span", { text: "Add server" }));
   grid.replaceChildren(...cards, el("li", { class: "card card-add" }, add));

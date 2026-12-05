@@ -357,3 +357,300 @@ for (const scheme of SCHEMES) {
     } finally { await close(); }
   });
 }
+
+/* ---------- theme: set through the SDK or from the menu ---------- */
+
+const LIGHT_BG = "rgb(243, 245, 250)";
+const DARK_BG = "rgb(14, 19, 31)";
+const themeState = (page) => page.evaluate(() => ({
+  attribute: document.documentElement.getAttribute("data-theme"),
+  inline: document.documentElement.getAttribute("style") ?? "",
+  bg: getComputedStyle(document.body).backgroundColor,
+  styles: [...document.querySelectorAll("style#custom-theme")].map((node) => node.textContent),
+  scheme: getComputedStyle(document.documentElement).colorScheme,
+}));
+const hostTheme = (page, theme) => page.evaluate((payload) => window.__previewEmit("theme-changed", payload), theme);
+const menuTheme = async (page, label) => {
+  await page.click("#menu-button");
+  await page.click(label);
+  await page.waitForSelector("#menu", { state: "hidden" });
+  // The host answers asynchronously; the shell applies the theme it returns.
+  const mode = label.match(/data-theme-mode="(\w+)"/)[1];
+  await page.waitForFunction((wanted) => document.querySelector("#theme-modes [aria-checked=true]")?.dataset.themeMode === wanted, mode);
+};
+
+test("the default look is unchanged: no theme attribute, inline variables or custom style", async () => {
+  for (const [scheme, bg] of [["light", LIGHT_BG], ["dark", DARK_BG]]) {
+    const { page, close } = await open({ scheme });
+    try {
+      const state = await themeState(page);
+      assert.equal(state.attribute, null, scheme);
+      assert.equal(state.inline, "", scheme);
+      assert.deepEqual(state.styles, [], scheme);
+      assert.equal(state.bg, bg, scheme);
+    } finally { await close(); }
+  }
+});
+
+for (const viewport of ["desktop", "mobile"]) {
+  test(`the Theme menu row switches System, Light and Dark without leaving the page (${viewport})`, async () => {
+    const { page, close, problems } = await open({ viewport, scheme: "light", hash: "#seed" });
+    try {
+      await page.click("#menu-button");
+      assert.equal(await page.locator("#menu-theme-label").textContent(), "Theme");
+      const fits = await page.evaluate(() => {
+        const label = document.querySelector("#menu-theme-label");
+        const group = document.querySelector(".menu-theme");
+        return label.scrollWidth <= label.clientWidth && group.scrollWidth <= group.clientWidth;
+      });
+      assert.ok(fits, "the Theme label and its three buttons fit in the menu");
+      assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "System");
+      assert.equal(await page.locator("#theme-reset").isDisabled(), true, "nothing to reset yet");
+      await page.keyboard.press("Escape");
+
+      await menuTheme(page, '[data-theme-mode="dark"]');
+      let state = await themeState(page);
+      assert.deepEqual([state.attribute, state.bg, state.scheme], ["dark", DARK_BG, "dark"], "Dark wins over a light OS");
+      assert.equal(await page.locator("#stage").getAttribute("data-view"), "start", "the menu does not switch the page");
+
+      await page.click("#menu-button");
+      assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "Dark");
+      assert.equal(await page.locator("#theme-reset").isDisabled(), false);
+      await page.waitForTimeout(300);
+      await shot(page, `theme-menu-dark-${viewport}`);
+      await page.keyboard.press("Escape");
+
+      await menuTheme(page, '[data-theme-mode="light"]');
+      state = await themeState(page);
+      assert.deepEqual([state.attribute, state.bg], ["light", LIGHT_BG]);
+
+      await menuTheme(page, '[data-theme-mode="system"]');
+      state = await themeState(page);
+      assert.deepEqual([state.attribute, state.bg], [null, LIGHT_BG], "System follows the OS again");
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  });
+}
+
+test("Light mode wins over a dark OS and the choice survives a reload", async () => {
+  const { page, close } = await open({ scheme: "dark" });
+  try {
+    assert.equal((await themeState(page)).bg, DARK_BG);
+    await menuTheme(page, '[data-theme-mode="light"]');
+    assert.equal((await themeState(page)).bg, LIGHT_BG);
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "light");
+    assert.equal((await themeState(page)).bg, LIGHT_BG, "stored in the host settings, applied on boot");
+  } finally { await close(); }
+});
+
+test("a theme from a connected app sets mode, every token and one style element", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await hostTheme(page, {
+      mode: "dark",
+      tokens: { "--accent": "#ff6600", "--accent-contrast": "#000000", "--bg": "#202040" },
+      css: "#start-title { letter-spacing: 3px; }",
+    });
+    const state = await themeState(page);
+    assert.equal(state.attribute, "dark");
+    for (const part of ["--accent: #ff6600", "--accent-contrast: #000000", "--bg: #202040"]) assert.ok(state.inline.includes(part), `${part} in ${state.inline}`);
+    assert.equal(state.bg, "rgb(32, 32, 64)", "a token wins over the mode palette");
+    assert.deepEqual(state.styles, ["#start-title { letter-spacing: 3px; }"]);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#start-title")).letterSpacing), "3px");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".btn-primary")).backgroundColor), "rgb(255, 102, 0)");
+    await shot(page, "theme-custom-desktop");
+
+    // A new theme replaces the old one completely.
+    await hostTheme(page, { mode: "light", tokens: { "--accent": "#00aa88" }, css: "#start-title { letter-spacing: 1px; }" });
+    const next = await themeState(page);
+    assert.equal(next.attribute, "light");
+    assert.ok(!next.inline.includes("--bg") && !next.inline.includes("--accent-contrast"), `old tokens removed: ${next.inline}`);
+    assert.ok(next.inline.includes("--accent: #00aa88"));
+    assert.deepEqual(next.styles, ["#start-title { letter-spacing: 1px; }"], "still a single style element");
+
+    // No css removes the element.
+    await hostTheme(page, { mode: "system", tokens: {} });
+    const bare = await themeState(page);
+    assert.deepEqual([bare.attribute, bare.inline, bare.styles], [null, "", []]);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("Reset web app theme removes mode, tokens and css, and is only enabled when there is something to reset", async () => {
+  const { page, close } = await open({ scheme: "light" });
+  try {
+    await hostTheme(page, { mode: "dark", tokens: { "--accent": "#ff6600" }, css: "body { outline: 0; }" });
+    await page.click("#menu-button");
+    assert.equal(await page.locator("#theme-reset").isDisabled(), false);
+    await page.click("#theme-reset");
+    await page.waitForFunction(() => !document.getElementById("custom-theme"));
+    const state = await themeState(page);
+    assert.deepEqual([state.attribute, state.inline, state.styles, state.bg], [null, "", [], LIGHT_BG]);
+    assert.ok(await page.evaluate(() => window.__calls.includes("reset_theme")));
+    assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.theme")), null, "the cached copy is dropped too");
+    await page.click("#menu-button");
+    assert.equal(await page.locator("#theme-reset").isDisabled(), true);
+    // Also after a reload: the host stores nothing.
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await page.waitForFunction(() => window.__calls?.includes("get_theme"));
+    await page.waitForTimeout(200);
+    assert.deepEqual((await themeState(page)).styles, []);
+  } finally { await close(); }
+});
+
+test("theme css and token values are data: markup and unknown names never reach the page", async () => {
+  const { page, close, problems } = await open({ scheme: "light" });
+  try {
+    await hostTheme(page, {
+      mode: "light",
+      tokens: { "--ok": "red", "NotAToken": "red", "--Bad": "red", "--num": 5 },
+      css: "</style><img id=injected src=x onerror=\"window.__pwned=1\"><style>",
+    });
+    await page.waitForTimeout(200);
+    const result = await page.evaluate(() => ({
+      injected: Boolean(document.getElementById("injected")),
+      pwned: window.__pwned ?? null,
+      inline: document.documentElement.getAttribute("style") ?? "",
+      styles: document.querySelectorAll("style#custom-theme").length,
+    }));
+    assert.deepEqual([result.injected, result.pwned, result.styles], [false, null, 1]);
+    assert.equal(result.inline.trim(), "--ok: red;");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+for (const scheme of SCHEMES) {
+  test(`the Theme menu keeps body text contrast above 4.5:1 (${scheme})`, async () => {
+    const { page, close } = await open({ scheme, hash: "#seed" });
+    try {
+      await page.click("#menu-button");
+      await page.waitForTimeout(400);
+      assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu with the Theme row");
+      await shot(page, `theme-menu-${scheme}-desktop`);
+    } finally { await close(); }
+  });
+}
+
+for (const preset of ["ocean", "midnight"]) {
+  for (const viewport of ["desktop", "mobile"]) {
+    test(`the ${preset} example theme keeps text readable and applies every token (${viewport})`, async () => {
+      const theme = JSON.parse(readFileSync(new URL(`../examples/theme-presets/${preset}.json`, import.meta.url), "utf8"));
+      const { page, close, problems } = await open({ viewport, scheme: preset === "ocean" ? "dark" : "light", hash: "#seed" });
+      try {
+        await hostTheme(page, theme);
+        const state = await themeState(page);
+        assert.equal(state.attribute, theme.mode);
+        for (const [name, value] of Object.entries(theme.tokens)) assert.ok(state.inline.includes(`${name}: ${value}`), `${name} applied`);
+        assert.deepEqual(state.styles, [theme.css]);
+        const start = await page.evaluate(measureContrast);
+        assert.ok(start.checked > 15);
+        assert.deepEqual(start.failures, [], "start page");
+        await page.click("#menu-button");
+        await page.waitForTimeout(400);
+        assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu");
+        await shot(page, `theme-${preset}-${viewport}`);
+        await page.keyboard.press("Escape");
+        await page.click("#rail-add");
+        await page.waitForTimeout(400);
+        assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "Add server dialog");
+        assert.deepEqual(problems, []);
+      } finally { await close(); }
+    });
+  }
+}
+
+/* ---------- whole-look themes: separate surfaces, gradients, no flash on boot ---------- */
+
+const oceanTheme = () => JSON.parse(readFileSync(new URL("../examples/theme-presets/ocean.json", import.meta.url), "utf8"));
+const surfaces = (page) => page.evaluate(() => {
+  const look = (selector) => {
+    const node = document.querySelector(selector);
+    const style = getComputedStyle(node);
+    return {
+      background: style.backgroundColor,
+      image: style.backgroundImage,
+      color: style.color,
+      border: style.borderTopColor + style.borderRightColor + style.borderBottomColor + style.borderLeftColor,
+      shadow: style.boxShadow,
+      radius: style.borderTopLeftRadius,
+    };
+  };
+  return {
+    page: look("body"), header: look(".toolbar"), rail: look(".rail"), menu: look("#menu"),
+    card: look(".card-open"), input: look("#home-address"), font: getComputedStyle(document.body).fontFamily,
+  };
+});
+
+test("applying the ocean example re-tones the header, menu, rail, cards and inputs independently", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await page.click("#menu-button"); // the menu has to be visible to be measured
+    const before = await surfaces(page);
+    await page.keyboard.press("Escape");
+    await hostTheme(page, oceanTheme());
+    await page.click("#menu-button");
+    await page.waitForTimeout(400);
+    const after = await surfaces(page);
+    for (const part of ["header", "rail", "menu", "card", "input"]) {
+      assert.notDeepEqual(after[part], before[part], `${part} changed`);
+    }
+    assert.equal(after.header.background, "rgb(11, 95, 110)", "header fill");
+    assert.equal(after.header.color, "rgb(255, 255, 255)", "header text");
+    assert.match(after.rail.image, /linear-gradient/, "the rail is a gradient");
+    assert.equal(after.menu.background, "rgb(244, 251, 252)", "menu fill");
+    assert.equal(after.menu.radius, "16px", "menu radius");
+    assert.equal(after.card.radius, "20px", "card radius");
+    assert.match(after.page.image, /linear-gradient/, "the page background is a gradient");
+    assert.match(after.font, /Trebuchet/, "font family");
+    // The parts are independent: a menu-only change leaves the header and rail alone.
+    const keep = { header: after.header, rail: after.rail, card: after.card };
+    await hostTheme(page, { ...oceanTheme(), tokens: { ...oceanTheme().tokens, "--menu-bg": "#ffeedd", "--menu-fg": "#220000" } });
+    const next = await surfaces(page);
+    assert.equal(next.menu.background, "rgb(255, 238, 221)");
+    assert.deepEqual({ header: next.header, rail: next.rail, card: next.card }, keep);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("gradient tokens apply and the default look still has none", async () => {
+  const { page, close } = await open({ scheme: "dark" });
+  try {
+    assert.equal((await surfaces(page)).page.image, "none");
+    await hostTheme(page, { mode: "dark", tokens: { "--page-bg": "radial-gradient(600px 400px at 20% 0%, #1b1840 0%, #0b0b14 70%)", "--header-bg": "linear-gradient(90deg, #11112a, #1e1e3a)" } });
+    const look = await surfaces(page);
+    assert.match(look.page.image, /radial-gradient/);
+    assert.match(look.header.image, /linear-gradient/);
+    await hostTheme(page, { mode: "system", tokens: {} });
+    assert.equal((await surfaces(page)).page.image, "none");
+  } finally { await close(); }
+});
+
+test("the stored theme is on the page before the first paint, without waiting for main.js", async () => {
+  const theme = { mode: "dark", tokens: { "--accent": "#ff6600", "--page-bg": "linear-gradient(180deg, #101030, #000010)" }, css: "#start-title { letter-spacing: 2px; }" };
+  const context = await browser.newContext({ viewport: VIEWPORTS.desktop, colorScheme: "light" });
+  await context.addInitScript((value) => localStorage.setItem("dockpanda.theme", value), JSON.stringify(theme));
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  try {
+    // main.js, which asks the host for the theme, is held back; the boot script must not need it.
+    await page.route("**/main.js", async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue(); });
+    await page.goto(base, { waitUntil: "commit" });
+    await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "dark" && document.getElementById("custom-theme"), null, { timeout: 1200 });
+    const early = await page.evaluate(() => ({
+      mainRan: Boolean(window.__calls),
+      accent: document.documentElement.style.getPropertyValue("--accent"),
+      image: getComputedStyle(document.body).backgroundImage,
+      css: document.getElementById("custom-theme").textContent,
+    }));
+    assert.equal(early.mainRan, false, "main.js has not run yet");
+    assert.equal(early.accent, "#ff6600");
+    assert.match(early.image, /linear-gradient/);
+    assert.equal(early.css, theme.css);
+    // Once main.js runs, the host (no theme stored) is authoritative and clears the cached look.
+    await page.waitForFunction(() => window.__calls?.includes("get_theme"));
+    await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === null);
+    assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.theme")), null);
+  } finally { await context.close(); }
+});

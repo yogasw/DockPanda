@@ -39,7 +39,11 @@ pub struct EventBus {
     badges: Mutex<HashMap<String, u32>>,
     live: broadcast::Sender<PanelEvent>,
     last_window: Mutex<Option<super::WindowState>>,
+    /// The host's hook for theme changes (it tells the local shell).
+    theme_listener: Mutex<Option<ThemeListener>>,
 }
+
+type ThemeListener = Box<dyn Fn(&dockpanda_core::Theme) + Send + Sync>;
 
 impl EventBus {
     pub fn new() -> Self {
@@ -48,6 +52,24 @@ impl EventBus {
             badges: Mutex::new(HashMap::new()),
             live: broadcast::channel(RETAINED_EVENTS).0,
             last_window: Mutex::new(None),
+            theme_listener: Mutex::new(None),
+        }
+    }
+
+    pub fn set_theme_listener(&self, listener: ThemeListener) {
+        if let Ok(mut slot) = self.theme_listener.lock() {
+            *slot = Some(listener);
+        }
+    }
+
+    /// The shell theme changed; `theme` is the stored value (the default after a reset).
+    pub fn theme_changed(&self, theme: &dockpanda_core::Theme) {
+        let payload = serde_json::to_value(theme).unwrap_or_default();
+        self.emit_global("theme.changed", payload);
+        if let Ok(slot) = self.theme_listener.lock() {
+            if let Some(listener) = slot.as_ref() {
+                listener(theme);
+            }
         }
     }
 

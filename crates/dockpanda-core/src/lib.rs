@@ -5,6 +5,7 @@ mod deeplink;
 pub mod native;
 pub mod os_shortcut;
 mod store;
+pub mod theme;
 pub mod update;
 
 pub use connect::{
@@ -17,6 +18,7 @@ pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
+pub use theme::{Theme, ThemeError, ThemeMode};
 use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
@@ -132,6 +134,9 @@ pub struct PersistedState {
     /// Desktop window behavior the user (or a connected app) chose.
     #[serde(default)]
     pub settings: Settings,
+    /// The look a connected app set for the shell; `None` keeps the built-in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Theme>,
 }
 
 /// App-wide window behavior. Both options only matter on the desktop host.
@@ -158,6 +163,7 @@ impl Default for PersistedState {
             allowed_origins: Vec::new(),
             grants: Vec::new(),
             settings: Settings::default(),
+            theme: None,
         }
     }
 }

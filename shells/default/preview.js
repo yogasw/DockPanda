@@ -56,6 +56,8 @@ const previewListeners = new Map();
 function previewSave() { try { localStorage.setItem("dockpanda-preview", JSON.stringify(previewData)); } catch { /* storage may be blocked */ } }
 export function previewListen(name, handler) { previewListeners.set(name, handler); return Promise.resolve(() => previewListeners.delete(name)); }
 function previewEmit(name, payload) { const handler = previewListeners.get(name); if (handler) handler({ payload }); }
+window.__previewEmit = previewEmit; // lets a test act as the host (for example a theme change from a connected app)
+const previewTheme = () => previewData.theme ?? { mode: "system", tokens: {} };
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
   (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
@@ -133,6 +135,9 @@ export async function previewInvoke(command, args = {}) {
       previewSave();
       return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
     }
+    case "get_theme": return previewTheme();
+    case "set_theme_mode": data.theme = { ...previewTheme(), mode: args.mode }; previewSave(); return data.theme;
+    case "reset_theme": data.theme = undefined; previewSave(); return previewTheme();
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }
