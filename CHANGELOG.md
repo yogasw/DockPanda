@@ -2,9 +2,26 @@
 
 ## Unreleased
 
+- ci: a manual release version equal to the published one falls back to the next patch ([1a55f52](https://github.com/yogasw/DockPanda/commit/1a55f524011bcb52848f4e8a982e2e59638339df))
+
+## v0.5.2 (2026-12-05)
+
 - chore: bump VERSION to 0.5.2 ([c3eae33](https://github.com/yogasw/DockPanda/commit/c3eae33cce9c4b0b783158bd30bae3522783df05))
-- This change enables the Developer tools menu item, adds Tauri's devtools feature for release builds, and makes the shell show a notice and log to the console whenever it receives a permission request. ([#125](https://github.com/yogasw/DockPanda/pull/125))
-- The update adds an optional release PR checkbox and requires full Rust, SDK, UX, and target build tests to pass before automatically squash-merging promotion PRs. ([#120](https://github.com/yogasw/DockPanda/pull/120))
+- This update wires up the Developer tools menu item to open an inspector, enables permission request notices in the shell, and ensures the devtools feature works in release builds. ([#125](https://github.com/yogasw/DockPanda/pull/125))
+- This change introduces an optional release pull request checkbox and requires all Rust, SDK, UX, and target-build tests to pass before a promotion pull request is automatically squash-merged. ([#120](https://github.com/yogasw/DockPanda/pull/120))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.1...v0.5.2)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.1 (2026-12-05)
 
