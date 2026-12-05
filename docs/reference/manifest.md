@@ -59,9 +59,11 @@ The manifest without its icon is limited to 64 KB.
 | `autoHideSidebar` | `true` | Hides the app rail. Rest the pointer on the left edge (the bottom edge on narrow windows) to reveal it; it hides again shortly after the pointer leaves. |
 | `autoHideHeader` | `true` | Hides the header. Move the pointer to the top edge to reveal it. Like Office's full mode. |
 | `revealOnEdge` | `true` | Brings an auto-hidden rail or header back when the pointer rests on its edge (about 120 ms, within 16 px of the left edge or 24 px of the top edge, or on the thin strip). Off: only the keyboard brings it back. A revealed bar hides again about 600 ms after the pointer leaves it, never while a menu or dialog is open. |
-| `hideWindowControls` | `true` | Hides the window buttons (minimize, maximize, close) until they are needed. Stored; the shell applies it in a later release. |
-| `hidePanelIcons` | `true` | Hides the icons of the other panels until they are needed. Stored; the shell applies it in a later release. |
+| `hideWindowControls` | `true` | Hides the window buttons (minimize, maximize, close) of the custom title bar (Windows) until the header is revealed; fullscreen hides them as well. They come back together with the header: when the pointer reveals it (`revealOnEdge` on), or on a keyboard action (F11, Alt+F, a header shortcut). |
+| `hidePanelIcons` | `true` | Hides the back, forward, reload and menu buttons until the header is revealed, the same way (also when the header itself stays visible: resting the pointer on it brings them back). With `revealOnEdge` off only the keyboard does. Phones keep them. |
 | `startMinimized` | `false` | Declared for hosts that can start the app minimized. The built-in shell stores it but does not act on it yet. |
+
+**Getting hidden bars back.** Nothing hidden can trap you. **F11** shows every hidden part (header, rail, window controls, panel icons) and keeps them until you press F11 again; when nothing can be hidden it toggles fullscreen. **Alt+F** opens the three-dot menu even when its button is hidden. The first time anything is hidden, DockPanda shows a one-time notice, "Press F11 to show the bars". The keys reach the shell while it has the focus: after clicking into a page, click the thin edge strip first. The shortcuts cannot be rebound or removed by a manifest.
 
 The chrome keys (`autoHideSidebar`, `autoHideHeader`, `revealOnEdge`, `hideWindowControls`, `hidePanelIcons`) are on unless a manifest says otherwise. A manifest that spells a key out keeps that value; only a key it leaves out takes the default. The manifest DockPanda returns always lists every key, so an app saved before a key existed shows the key with its default. To keep the rail and header visible, set `autoHideSidebar` and `autoHideHeader` to `false`.
 
@@ -174,7 +176,7 @@ The shell serves this file through `GET /v1/manifest/schema` and renders from it
 
 ### Behaviour registry
 
-What a setting *does* is wired separately, in a small registry in the shell keyed by field path (`shells/default/main.js`, `BEHAVIORS`). Today it wires `display.autoHideSidebar`, `display.autoHideHeader` (`display.revealOnEdge`, `display.hideWindowControls`, `display.hidePanelIcons` and `window.pinchZoom` are stored; the host applies `window.pinchZoom`), `display.fullscreen`, `shortcuts` and `theme`. A field with no entry is just stored, shown in the form, and exposed to the app through the SDK (`manifest.get(id)`), so a new setting can ship before any behaviour exists for it.
+What a setting *does* is wired separately, in a small registry in the shell keyed by field path (`shells/default/main.js`, `BEHAVIORS`). Today it wires `display.autoHideSidebar`, `display.autoHideHeader`, `display.revealOnEdge`, `display.hideWindowControls`, `display.hidePanelIcons` (`window.pinchZoom` is stored; the host applies it), `display.fullscreen`, `shortcuts` and `theme`. A field with no entry is just stored, shown in the form, and exposed to the app through the SDK (`manifest.get(id)`), so a new setting can ship before any behaviour exists for it.
 
 ### The editor
 
