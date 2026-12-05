@@ -178,8 +178,19 @@ export interface Panel {
   visible: boolean;
   title: string;
 }
-/** What `window.__DOCKPANDA__` holds on a dashboard page opened by DockPanda. */
-export interface DockPandaBridge { readonly endpoint: string; readonly token: string; readonly version: string }
+/** What `window.dockpanda` holds in a page opened inside DockPanda. Use {@link DockPanda.connect} instead of calling it directly. */
+export interface DockPandaBridge {
+  readonly available: true;
+  readonly version: string;
+  call(operation: string, args?: { path?: Record<string, string>; body?: unknown }): Promise<unknown>;
+}
+/**
+ * `error.code` values every call can reject with, besides the code of the operation itself:
+ * `origin_blocked` (the user blocked this site), `permission_denied` (the user denied a sensitive scope),
+ * `permission_timeout` (nobody answered the card), `origin_unsupported`, `unknown_operation`,
+ * `invalid_arguments`, `unavailable` (not inside DockPanda), `timeout`.
+ */
+export type BridgeErrorCode = "origin_blocked" | "permission_denied" | "permission_timeout" | "origin_unsupported" | "unknown_operation" | "invalid_arguments" | "unavailable" | "timeout";
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
@@ -274,21 +285,7 @@ export type DockPandaEvent =
   | ThemeChangedEvent
   | ManifestChangedEvent;
 
-/** Authenticated client for DockPanda's local loopback API. */
-/** A site or app the user allowed to use the API. The token itself is never listed. */
-export interface Grant {
-  origin: string;
-  name: string;
-  /** True for a local script (no browser origin). */
-  local: boolean;
-  createdAt: number;
-  lastUsedAt: number | null;
-  /** False for a website migrated from the old pairing list: it asks again on its next connect(). */
-  hasToken: boolean;
-  /** Extra permissions the user allowed, for example `apps.launch`. Empty for a grant made without any. */
-  scopes: Scope[];
-}
-/** A permission an app can ask for when it connects. `apps.launch` covers `installedApps.list` and `installedApps.launch`. */
+/** A sensitive permission the user is asked about once per site. `apps.launch` covers `installedApps.list` and `installedApps.launch`. */
 export type Scope = "apps.launch";
 /** The kind of an installed app: a Windows Start Menu shortcut or registered App Path, a macOS bundle, a Linux desktop entry. */
 export type InstalledAppKind = "start-menu" | "app-path" | "bundle" | "desktop";
@@ -300,37 +297,17 @@ export interface InstalledApp {
   icon?: string;
   kind: InstalledAppKind;
 }
-/** `error.code` values `DockPanda.connect` rejects with. */
-export type ConnectErrorCode = "denied" | "timeout" | "busy" | "unavailable" | "aborted";
-export interface ConnectOptions {
-  /** Shown to the user on the Allow / Deny card. 1 to 64 characters. */
-  name: string;
-  /** Extra permissions to ask the user for, such as `["apps.launch"]`. A saved grant without them is not reused. */
-  scopes?: Scope[];
-  baseUrl?: string;
-  fetch?: typeof fetch;
-  /** Where to look for `__DOCKPANDA__` and `localStorage`. Defaults to `globalThis`. */
-  scope?: object;
-  /** Keeps the grant token (key `dockpanda.grant`). Defaults to `localStorage`; pass one in Node to survive restarts. */
-  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
-  /** How long to wait for the user's answer. Default 180000. */
-  timeoutMs?: number;
-  /** Pause between polls when the server answers `pending`. Default 250. */
-  pollDelayMs?: number;
-  signal?: AbortSignal;
-}
 export declare class DockPanda {
-  /**
-   * Returns a ready client. Uses `window.__DOCKPANDA__` when DockPanda injected it, else a saved
-   * grant token (verified, and forgotten when revoked), else asks the user and waits for the answer.
-   * Rejects with an error whose `code` is a {@link ConnectErrorCode}.
-   */
-  static connect(options: ConnectOptions): Promise<DockPandaClient>;
+  /** True in a page DockPanda opened; false in an ordinary browser or Node, where every call would reject with `unavailable`. */
+  static readonly available: boolean;
+  /** Returns a ready client. Rejects with `error.code` `unavailable` outside DockPanda. No name, token or endpoint is needed. */
+  static connect(options?: { scope?: object }): Promise<DockPandaClient>;
 }
 export declare class DockPandaClient {
-  /** Builds a client from the bridge on a dashboard page; throws when `scope.__DOCKPANDA__` is missing. */
-  static fromWindow(scope?: { __DOCKPANDA__?: DockPandaBridge }, options?: { fetch?: typeof fetch }): DockPandaClient;
-  constructor(options: { baseUrl?: string; token: string; fetch?: typeof fetch });
+  /** Builds a client from `scope.dockpanda`; throws an error with code `unavailable` when it is missing. */
+  static fromWindow(scope?: { dockpanda?: DockPandaBridge }): DockPandaClient;
+  constructor(options: { bridge: Pick<DockPandaBridge, "call"> });
+  readonly available: true;
   open(request: OpenWindowRequest): Promise<OpenedWindow>;
   listProfiles(): Promise<Profile[]>;
   createProfile(name: string): Promise<Profile>;
@@ -377,8 +354,6 @@ export declare class DockPandaClient {
    * stylesheet with an external `url()` or `@import`. `reset` restores the built-in look and returns it.
    */
   theme: { get(): Promise<Theme>; set(theme: ThemeInput): Promise<Theme>; reset(): Promise<Theme> };
-  /** Connected apps. Needs the master token; a connected app cannot manage grants. */
-  grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {
     /** Running apps with embeddable windows (Windows only; other desktops reject with `unsupported_capability`). */
     list(): Promise<NativeApp[]>;
@@ -387,13 +362,12 @@ export declare class DockPandaClient {
   };
   installedApps: {
     /**
-     * The OS apps installed on this computer, sorted by name. Needs the `apps.launch` scope (403 `scope_required`
-     * otherwise); 422 `unsupported_capability` on a system without a scanner. Check `capabilities.features.installedApps`.
+     * The OS apps installed on this computer, sorted by name. Needs the `apps.launch` scope (`permission_denied` after a Deny, `origin_blocked` for a blocked site); 422 `unsupported_capability` on a system without a scanner. Check `capabilities.features.installedApps`.
      */
     list(): Promise<{ apps: InstalledApp[] }>;
     /**
      * Starts an app by an id from `list`. Resolves once the process is started (202), not when its window shows.
-     * Rejects with `invalid_app_id` (400), `app_not_found` (404, list again), `scope_required` (403) or `app_launch_failed`.
+     * Rejects with `invalid_app_id` (400), `app_not_found` (404, list again), `permission_denied` (403) or `app_launch_failed`.
      */
     launch(id: string): Promise<{ launched: true; app: InstalledApp }>;
   };

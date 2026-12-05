@@ -347,3 +347,29 @@ fn a_bridge_call_future_is_send() {
     let future = api.bridge_call(SITE, "profiles.list", Value::Null);
     is_send(&future);
 }
+
+/// `contracts/bridge-operations.json` is what the SDK tests replay; it must list exactly
+/// the operations this host answers.
+#[test]
+fn the_contract_file_lists_every_operation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap();
+    let text =
+        std::fs::read_to_string(root.join("contracts").join("bridge-operations.json")).unwrap();
+    let listed: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let mut from_file: Vec<&str> = listed.iter().map(|o| o["name"].as_str().unwrap()).collect();
+    let mut from_code = operation_names();
+    from_file.sort_unstable();
+    from_code.sort_unstable();
+    assert_eq!(from_file, from_code);
+    for entry in &listed {
+        let found = ops()
+            .into_iter()
+            .find(|o| Some(o.name) == entry["name"].as_str())
+            .unwrap();
+        assert_eq!(found.method.as_str(), entry["method"].as_str().unwrap());
+        assert_eq!(found.path, entry["path"].as_str().unwrap());
+    }
+}
