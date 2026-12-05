@@ -379,7 +379,7 @@ function openPopover(pop, anchor, align) {
   anchor.setAttribute("aria-expanded", "true");
   openPop = { el: pop, anchor, align, mode: carried };
   fitPanelToPopover();
-  if (pop === menu) void refreshZoomRow();
+  if (pop === menu) { resetZoomRow.hidden = true; void refreshZoomRow(); } // never show a row left over from the last time
   const items = popItems(pop);
   const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
@@ -433,8 +433,11 @@ const resetZoomRow = $("#menu-reset-zoom");
 async function refreshZoomRow() {
   const factor = state.app && !state.mobile ? await safe("active_panel_zoom") : null;
   const zoomed = typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor - 1) > 0.005;
+  const changed = resetZoomRow.hidden === zoomed;
   resetZoomRow.hidden = !zoomed;
   if (zoomed) resetZoomRow.title = `The page is zoomed to ${Math.round(factor * 100)}%`;
+  // The row shows up after the menu was placed, so place it again with its real height.
+  if (changed && openPop && openPop.el === menu) { placePopover(menu, openPop.anchor, openPop.align); fitPanelToPopover(); }
 }
 resetZoomRow.addEventListener("click", () => { closePopovers(false); void panelCommand("reset_active_zoom"); });
 $("#menu-home").addEventListener("click", goHome);

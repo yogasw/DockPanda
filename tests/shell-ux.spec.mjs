@@ -904,6 +904,103 @@ test("the Edit manifest form is generated from the schema, and a new schema fiel
   } finally { await close(); }
 });
 
+test("chrome and zoom keys are in the generated form with help text, and default to on for a new app", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    // A new app: the generated form shows every chrome key and pinch zoom on, without the draft spelling them out.
+    await page.click("#rail-add");
+    await typeAddress(page, "https://zoom.example.com");
+    await page.click("#manifest-advanced > summary");
+    for (const [id, title] of [["display-autoHideSidebar", "Auto-hide sidebar"], ["display-autoHideHeader", "Auto-hide header"], ["display-revealOnEdge", "Reveal on edge"], ["display-hideWindowControls", "Hide window controls"], ["display-hidePanelIcons", "Hide panel icons"], ["window-pinchZoom", "Pinch zoom"]]) {
+      assert.equal(await page.isChecked(`#sf-add-${id}`), true, `${title} is on for a new app`);
+    }
+    assert.equal(await page.isChecked("#sf-add-display-startMinimized"), false, "start minimized stays off");
+    await page.click("#server-cancel").catch(() => page.keyboard.press("Escape"));
+    await page.waitForFunction(() => !document.querySelector("#server-dialog")?.open);
+
+    // An app saved before these keys existed keeps its explicit values; the new keys take the defaults.
+    await openEdit(page);
+    const field = (path) => `#manifest-edit-editor [data-path="${path}"]`;
+    const expected = [
+      ["display.revealOnEdge", "Reveal on edge", true], ["display.hideWindowControls", "Hide window controls", true], ["display.hidePanelIcons", "Hide panel icons", true],
+      ["window.pinchZoom", "Pinch zoom", true],
+    ];
+    for (const [path, title, on] of expected) {
+      assert.equal(await page.locator(field(path)).count(), 1, `${path} is in the form`);
+      assert.match(await page.textContent(field(path)), new RegExp(title));
+      assert.equal(await page.isChecked(`#sf-edit-${path.replace(".", "-")}`), on, `${path} is on by default`);
+    }
+    for (const path of ["display.revealOnEdge", "display.hideWindowControls", "display.hidePanelIcons"]) assert.match(await page.textContent(field(path)), /Applied by the shell in a later release/);
+    assert.match(await page.textContent(field("window.pinchZoom")), /Ctrl\+0/);
+    assert.equal(await page.isChecked("#sf-edit-display-autoHideSidebar"), false, "an explicit false is kept");
+    assert.equal(await page.isChecked("#sf-edit-display-autoHideHeader"), false, "an explicit false is kept");
+    await page.locator(field("window.pinchZoom")).scrollIntoViewIfNeeded();
+    await shot(page, "manifest-chrome-keys-dark-desktop");
+
+    // The stored-only keys round trip through Save.
+    await page.uncheck("#sf-edit-display-hidePanelIcons");
+    await page.uncheck("#sf-edit-window-pinchZoom");
+    await page.click("#manifest-save");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
+    assert.equal(stored.display.hidePanelIcons, false);
+    assert.equal(stored.display.revealOnEdge, true);
+    assert.equal(stored.window.pinchZoom, false);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the menu offers Reset zoom (Ctrl+0) only while the page is zoomed", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close, problems } = await open({ scheme, hash: "#seed" });
+    try {
+      await page.click('.rail-btn[data-label="Docs"]');
+      await page.waitForFunction(() => document.body.dataset.mode === "app");
+      const menuRow = "#menu-reset-zoom";
+      await page.click("#menu-button");
+      await page.waitForSelector("#menu:not([hidden])");
+      assert.equal(await page.isHidden(menuRow), true, "no row at 100%");
+      await page.keyboard.press("Escape");
+
+      await page.evaluate(() => { window.__previewZoom = 1.25; });
+      await page.click("#menu-button");
+      await page.waitForSelector(`${menuRow}:not([hidden])`);
+      assert.match(await page.textContent(menuRow), /Reset zoom/);
+      assert.match(await page.textContent(menuRow), /Ctrl\+0/);
+      assert.equal(await page.getAttribute(menuRow, "title"), "The page is zoomed to 125%");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await shot(page, `menu-reset-zoom-${scheme}-desktop`);
+      await page.click(menuRow);
+      await page.waitForFunction(() => window.__calls.includes("reset_active_zoom") && window.__previewZoom === 1);
+      await page.waitForSelector("#menu", { state: "hidden" });
+
+      await page.click("#menu-button");
+      await page.waitForSelector("#menu:not([hidden])");
+      await page.waitForFunction(() => window.__calls.filter((call) => call === "active_panel_zoom").length >= 3);
+      await page.waitForTimeout(100);
+      assert.equal(await page.isHidden(menuRow), true, "the row goes away once the page is back at 100%");
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  }
+});
+
+test("Reset zoom fits a narrow window without horizontal scrolling", async () => {
+  const { page, close, problems } = await open({ viewport: "mobile", scheme: "dark", hash: "#seed" });
+  try {
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.evaluate(() => { window.__previewZoom = 0.8; });
+    await page.click("#menu-button");
+    await page.waitForSelector("#menu-reset-zoom:not([hidden])");
+    assert.equal(await page.getAttribute("#menu-reset-zoom", "title"), "The page is zoomed to 80%", "a zoom below 100% shows the row too");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const box = await page.locator("#menu").boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, "the menu stays inside the window");
+    await shot(page, "menu-reset-zoom-dark-mobile");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
 /** Types into the JSON view of the Edit manifest dialog from an empty document. */
 async function typeJson(page, text) {
   await page.click('#manifest-dialog .me-tab[data-tab="json"]');
