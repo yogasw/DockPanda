@@ -3,8 +3,8 @@
 //! A page opened inside DockPanda calls named operations through the host's
 //! IPC bridge; there is no server and no token. The host passes the page's
 //! real origin (read from the webview, never from the page) and this module
-//! does three things: it checks the origin's permission, asks the user once for
-//! sensitive scopes, and runs the operation against the same handlers the
+//! does three things: it checks the origin's permission, asks the user once
+//! (Allow / Don't allow) the first time an origin uses the SDK, and runs the operation against the same handlers the
 //! shell uses.
 
 use super::{lock_and_load, ApiServer};
@@ -13,9 +13,7 @@ use axum::{
     extract::ConnectInfo,
     http::{header, Method, Request},
 };
-use dockpanda_core::{
-    scope_for_op, unix_now, Access, DomainError, OriginPermission, Policy, ScopeAnswer, Store,
-};
+use dockpanda_core::{unix_now, Access, DomainError, Policy, Store};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -172,19 +170,18 @@ impl std::fmt::Display for BridgeError {
     }
 }
 
-/// The Allow / Deny card the shell shows once per origin and scope.
+/// The Allow / Don't allow card the shell shows once per origin.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct ScopePrompt {
+pub struct OriginPrompt {
     pub request_id: String,
     pub origin: String,
-    pub scope: String,
 }
 
-type AskNotifier = Arc<dyn Fn(ScopePrompt) + Send + Sync>;
+type AskNotifier = Arc<dyn Fn(OriginPrompt) + Send + Sync>;
 
 struct AskEntry {
-    prompt: ScopePrompt,
+    prompt: OriginPrompt,
     answer: watch::Sender<Option<bool>>,
 }
 
@@ -209,14 +206,11 @@ impl Asks {
     }
 
     /// Shows the card (or joins the one already showing for the same origin
-    /// and scope) and waits for the answer.
-    async fn ask(&self, origin: &str, scope: &str) -> AskOutcome {
+    /// origin) and waits for the answer.
+    async fn ask(&self, origin: &str) -> AskOutcome {
         let (mut receiver, id, fresh) = {
             let mut entries = self.lock();
-            match entries
-                .iter()
-                .find(|e| e.prompt.origin == origin && e.prompt.scope == scope)
-            {
+            match entries.iter().find(|e| e.prompt.origin == origin) {
                 Some(entry) => (
                     entry.answer.subscribe(),
                     entry.prompt.request_id.clone(),
@@ -224,10 +218,9 @@ impl Asks {
                 ),
                 None => {
                     let (answer, receiver) = watch::channel(None);
-                    let prompt = ScopePrompt {
+                    let prompt = OriginPrompt {
                         request_id: Uuid::new_v4().to_string(),
                         origin: origin.to_owned(),
-                        scope: scope.to_owned(),
                     };
                     entries.push(AskEntry {
                         prompt: prompt.clone(),
@@ -257,7 +250,7 @@ impl Asks {
         }
     }
 
-    fn pending(&self) -> Option<ScopePrompt> {
+    fn pending(&self) -> Option<OriginPrompt> {
         self.lock().first().map(|e| e.prompt.clone())
     }
 
@@ -272,7 +265,7 @@ impl Asks {
 
 impl ApiServer {
     /// Called with every new card, so the host can tell the shell.
-    pub fn set_ask_notifier(&self, notifier: impl Fn(ScopePrompt) + Send + Sync + 'static) {
+    pub fn set_ask_notifier(&self, notifier: impl Fn(OriginPrompt) + Send + Sync + 'static) {
         if let Ok(mut slot) = self.asks.notifier.lock() {
             *slot = Some(Arc::new(notifier));
         }
@@ -288,26 +281,22 @@ impl ApiServer {
     }
 
     /// The card waiting for the user, if any (the shell asks when it starts).
-    pub fn pending_ask(&self) -> Option<ScopePrompt> {
+    pub fn pending_ask(&self) -> Option<OriginPrompt> {
         self.asks.pending()
     }
 
     /// Allow or Deny from the shell. The answer is stored for the origin
     /// before the waiting page call continues.
-    pub fn resolve_ask(&self, request_id: &str, allow: bool) -> Result<ScopePrompt, String> {
+    pub fn resolve_ask(&self, request_id: &str, allow: bool) -> Result<OriginPrompt, String> {
         let store = self.store.get().ok_or("DockPanda is not ready")?;
         let entry = self
             .asks
             .take(request_id)
             .ok_or_else(|| "unknown request".to_owned())?;
-        let answer = if allow {
-            ScopeAnswer::Allowed
-        } else {
-            ScopeAnswer::Denied
-        };
+        let policy = if allow { Policy::Allow } else { Policy::Block };
         let saved = self.save_with(store, |state| {
             state
-                .answer_scope(&entry.prompt.origin, &entry.prompt.scope, answer)
+                .set_origin_policy(&entry.prompt.origin, policy)
                 .map(|_| ())
         });
         // Wake the page even when saving failed; it then asks again next time.
@@ -316,15 +305,12 @@ impl ApiServer {
         Ok(entry.prompt)
     }
 
-    /// Origins the user can manage in settings: every origin that used the
-    /// SDK or has a stored decision.
-    pub fn list_origins(&self) -> Result<Vec<OriginPermission>, String> {
+    /// The remembered decision for a page's origin, for the "This site" toggle.
+    pub fn origin_policy(&self, origin: &str) -> Result<Option<Policy>, String> {
         let store = self.store.get().ok_or("DockPanda is not ready")?;
-        let mut list = lock_and_load(store)
+        Ok(lock_and_load(store)
             .map_err(|e| e.to_string())?
-            .origin_permissions;
-        list.sort_by(|a, b| a.origin.cmp(&b.origin));
-        Ok(list)
+            .origin_policy(origin))
     }
 
     /// Flips an origin between Allow and Block.
@@ -333,17 +319,6 @@ impl ApiServer {
         self.save_with(store, |state| {
             state.set_origin_policy(origin, policy).map(|_| ())
         })
-    }
-
-    /// Forgets an origin: it is allowed again and asked again.
-    pub fn revoke_origin(&self, origin: &str) -> Result<bool, String> {
-        let store = self.store.get().ok_or("DockPanda is not ready")?;
-        let mut removed = false;
-        self.save_with(store, |state| {
-            removed = state.forget_origin(origin);
-            Ok(())
-        })?;
-        Ok(removed)
     }
 
     fn save_with(
@@ -377,7 +352,7 @@ impl ApiServer {
             .store
             .get()
             .ok_or_else(|| BridgeError::new(503, "unavailable", "DockPanda is not ready"))?;
-        self.authorize(store, origin, operation).await?;
+        self.authorize(store, origin).await?;
         if operation == "events.poll" {
             return Ok(self.poll_events(&args).await);
         }
@@ -415,12 +390,11 @@ impl ApiServer {
         Ok(payload)
     }
 
-    /// Origin policy, then the scope the operation needs (asked once).
+    /// The origin's single decision; asked once, the first time it is used.
     async fn authorize(
         &self,
         store: &Arc<Mutex<Store>>,
         raw_origin: &str,
-        operation: &str,
     ) -> Result<(), BridgeError> {
         let origin = dockpanda_core::page_origin(raw_origin).map_err(|_| {
             BridgeError::new(
@@ -429,36 +403,35 @@ impl ApiServer {
                 "The DockPanda SDK works only in pages with an http or https origin",
             )
         })?;
-        let scope = scope_for_op(operation);
         let state =
             lock_and_load(store).map_err(|e| BridgeError::new(500, "internal", e.to_string()))?;
         let verdict = state
-            .check_access(&origin, scope)
+            .check_access(&origin)
             .map_err(|e| BridgeError::new(403, "origin_unsupported", e.to_string()))?;
         match verdict {
             Access::Allowed => {}
-            Access::Blocked => return Err(blocked(&origin)),
-            Access::Denied(scope) => return Err(denied(&origin, &scope)),
-            Access::Ask(scope) => match self.asks.ask(&origin, &scope).await {
+            Access::Blocked => return Err(denied(&origin)),
+            Access::Ask => match self.asks.ask(&origin).await {
                 AskOutcome::Allowed => {}
-                AskOutcome::Denied => return Err(denied(&origin, &scope)),
+                AskOutcome::Denied => return Err(denied(&origin)),
                 AskOutcome::TimedOut => {
                     return Err(BridgeError::new(
                         403,
                         "permission_timeout",
-                        format!("The user did not answer the {scope} request in time"),
+                        "The user did not answer the permission card in time",
                     ))
                 }
             },
         }
-        // A Block set while the card was open still wins.
+        // A decision changed while the card was open still wins.
         if let Ok(fresh) = lock_and_load(store) {
-            if fresh.check_access(&origin, None) == Ok(Access::Blocked) {
-                return Err(blocked(&origin));
+            if fresh.check_access(&origin) != Ok(Access::Allowed) {
+                return Err(denied(&origin));
             }
         }
         let _ = self.save_with(store, |state| {
-            state.record_origin_use(&origin, unix_now()).map(|_| ())
+            state.record_origin_use(&origin, unix_now());
+            Ok(())
         });
         Ok(())
     }
@@ -482,19 +455,11 @@ impl ApiServer {
     }
 }
 
-fn blocked(origin: &str) -> BridgeError {
-    BridgeError::new(
-        403,
-        "origin_blocked",
-        format!("{origin} is blocked in DockPanda's settings"),
-    )
-}
-
-fn denied(origin: &str, scope: &str) -> BridgeError {
+fn denied(origin: &str) -> BridgeError {
     BridgeError::new(
         403,
         "permission_denied",
-        format!("The user did not allow {origin} to use {scope}"),
+        format!("The user did not allow {origin} to use DockPanda"),
     )
 }
 

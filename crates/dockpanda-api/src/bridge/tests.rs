@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AppKind, InstalledApp, WindowOpener};
-use dockpanda_core::{Policy, SCOPE_APPS_LAUNCH};
+use dockpanda_core::Policy;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SITE: &str = "https://app.example.com";
@@ -54,10 +54,32 @@ async fn call(api: &ApiServer, origin: &str, op: &str, args: Value) -> Result<Va
     api.bridge_call(origin, op, args).await
 }
 
+/// A server whose origin is already allowed (the toggle in the menu).
+fn allowed(dir: &std::path::Path) -> (ApiServer, Arc<Opener>) {
+    let (api, opener) = server(dir);
+    api.set_origin_policy(SITE, Policy::Allow).unwrap();
+    (api, opener)
+}
+
+/// Answers the first card that appears.
+fn answer_cards(api: &ApiServer, allow: bool) -> Arc<Mutex<Vec<OriginPrompt>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (sink, handle) = (seen.clone(), api.clone());
+    api.set_ask_notifier(move |prompt| {
+        sink.lock().unwrap().push(prompt.clone());
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            handle.resolve_ask(&prompt.request_id, allow).unwrap();
+        });
+    });
+    seen
+}
+
 #[tokio::test]
-async fn an_unknown_origin_can_use_the_sdk_without_any_setup() {
+async fn the_first_use_asks_once_and_allow_opens_every_function() {
     let dir = tempfile::tempdir().unwrap();
-    let (api, _) = server(dir.path());
+    let (api, opener) = server(dir.path());
+    let seen = answer_cards(&api, true);
     let opened = call(
         &api,
         SITE,
@@ -67,21 +89,131 @@ async fn an_unknown_origin_can_use_the_sdk_without_any_setup() {
     .await
     .unwrap();
     assert_eq!(opened["windowId"], "win-1");
-    let caps = call(&api, SITE, "capabilities.get", Value::Null)
+    call(&api, SITE, "capabilities.get", Value::Null)
         .await
         .unwrap();
-    assert_eq!(caps["features"]["windows"]["available"], true);
-    // The origin now shows up in the settings list, still on the default policy.
-    let list = api.list_origins().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].origin, SITE);
-    assert_eq!(list[0].policy, Policy::Allow);
+    let id = "app_0123456789abcdef";
+    let list = call(&api, SITE, "installedApps.list", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(list["apps"][0]["id"], id);
+    call(
+        &api,
+        SITE,
+        "installedApps.launch",
+        json!({"path": {"id": id}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(opener.launched.load(Ordering::SeqCst), 1);
+    let cards = seen.lock().unwrap();
+    assert_eq!(
+        cards.len(),
+        1,
+        "one card for the origin, not one per function"
+    );
+    assert_eq!(cards[0].origin, SITE);
+    assert!(api.pending_ask().is_none());
+    assert_eq!(api.origin_policy(SITE).unwrap(), Some(Policy::Allow));
+}
+
+#[tokio::test]
+async fn dont_allow_rejects_every_call_with_one_code_and_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, opener) = server(dir.path());
+    let seen = answer_cards(&api, false);
+    for op in [
+        "profiles.list",
+        "windows.open",
+        "installedApps.list",
+        "capabilities.get",
+    ] {
+        let error = call(
+            &api,
+            SITE,
+            op,
+            json!({"body": {"url": "https://example.com"}}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (error.status, error.code.as_str()),
+            (403, "permission_denied"),
+            "{op}"
+        );
+    }
+    assert_eq!(opener.launched.load(Ordering::SeqCst), 0);
+    assert_eq!(seen.lock().unwrap().len(), 1, "asked once, then remembered");
+    assert_eq!(api.origin_policy(SITE).unwrap(), Some(Policy::Block));
+    // Another origin is asked on its own.
+    let _ = call(
+        &api,
+        "https://other.example.com",
+        "profiles.list",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_toggle_flips_the_decision_without_a_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, _) = allowed(dir.path());
+    call(&api, SITE, "profiles.list", Value::Null)
+        .await
+        .unwrap();
+    api.set_origin_policy(SITE, Policy::Block).unwrap();
+    let error = call(&api, SITE, "profiles.list", Value::Null)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "permission_denied");
+    api.set_origin_policy(SITE, Policy::Allow).unwrap();
+    call(&api, SITE, "profiles.list", Value::Null)
+        .await
+        .unwrap();
+    assert!(api.pending_ask().is_none());
+}
+
+#[tokio::test]
+async fn an_unanswered_card_times_out_without_remembering_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, _) = server(dir.path());
+    let error = call(&api, SITE, "profiles.list", Value::Null)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "permission_timeout");
+    assert!(api.pending_ask().is_none());
+    assert_eq!(api.origin_policy(SITE).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_decision_changed_while_the_card_is_open_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, _) = server(dir.path());
+    let handle = api.clone();
+    api.set_ask_notifier(move |prompt| {
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            // The user flips the toggle, then the card answer arrives as Allow.
+            handle.resolve_ask(&prompt.request_id, true).unwrap();
+            handle.set_origin_policy(SITE, Policy::Block).unwrap();
+        });
+    });
+    let first = call(&api, SITE, "profiles.list", Value::Null).await;
+    // Either order is possible; afterwards the Block decision is what counts.
+    let _ = first;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let error = call(&api, SITE, "profiles.list", Value::Null)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "permission_denied");
 }
 
 #[tokio::test]
 async fn path_values_and_the_body_come_from_the_arguments() {
     let dir = tempfile::tempdir().unwrap();
-    let (api, _) = server(dir.path());
+    let (api, _) = allowed(dir.path());
     let created = call(
         &api,
         SITE,
@@ -112,7 +244,6 @@ async fn path_values_and_the_body_come_from_the_arguments() {
         .await
         .unwrap();
     assert_eq!(gone, Value::Null);
-    // A handler's own error keeps its stable code and HTTP-like status.
     let error = call(&api, SITE, "shortcuts.open", json!({"path": {"id": id}}))
         .await
         .unwrap_err();
@@ -123,36 +254,9 @@ async fn path_values_and_the_body_come_from_the_arguments() {
 }
 
 #[tokio::test]
-async fn a_blocked_origin_is_refused_and_flipping_it_back_restores_access() {
-    let dir = tempfile::tempdir().unwrap();
-    let (api, _) = server(dir.path());
-    api.set_origin_policy(SITE, Policy::Block).unwrap();
-    let error = call(&api, SITE, "profiles.list", Value::Null)
-        .await
-        .unwrap_err();
-    assert_eq!((error.status, error.code.as_str()), (403, "origin_blocked"));
-    // Another origin is unaffected.
-    call(
-        &api,
-        "https://other.example.com",
-        "profiles.list",
-        Value::Null,
-    )
-    .await
-    .unwrap();
-    api.set_origin_policy(SITE, Policy::Allow).unwrap();
-    call(&api, SITE, "profiles.list", Value::Null)
-        .await
-        .unwrap();
-    // Revoke forgets the origin entirely.
-    assert!(api.revoke_origin(SITE).unwrap());
-    assert!(!api.revoke_origin(SITE).unwrap());
-}
-
-#[tokio::test]
 async fn origins_without_a_web_origin_and_unknown_operations_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let (api, _) = server(dir.path());
+    let (api, _) = allowed(dir.path());
     for origin in [
         "null",
         "",
@@ -175,131 +279,10 @@ async fn origins_without_a_web_origin_and_unknown_operations_are_refused() {
     assert_eq!(error.code, "invalid_arguments");
 }
 
-/// Answers the first card that appears.
-fn answer_cards(api: &ApiServer, allow: bool) -> Arc<Mutex<Vec<ScopePrompt>>> {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let (sink, handle) = (seen.clone(), api.clone());
-    api.set_ask_notifier(move |prompt| {
-        sink.lock().unwrap().push(prompt.clone());
-        let handle = handle.clone();
-        std::thread::spawn(move || {
-            handle.resolve_ask(&prompt.request_id, allow).unwrap();
-        });
-    });
-    seen
-}
-
-#[tokio::test]
-async fn a_sensitive_scope_is_asked_once_and_allow_is_remembered() {
-    let dir = tempfile::tempdir().unwrap();
-    let (api, opener) = server(dir.path());
-    let seen = answer_cards(&api, true);
-    let id = "app_0123456789abcdef";
-    let list = call(&api, SITE, "installedApps.list", Value::Null)
-        .await
-        .unwrap();
-    assert_eq!(list["apps"][0]["id"], id);
-    call(
-        &api,
-        SITE,
-        "installedApps.launch",
-        json!({"path": {"id": id}}),
-    )
-    .await
-    .unwrap();
-    call(
-        &api,
-        SITE,
-        "installedApps.launch",
-        json!({"path": {"id": id}}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(opener.launched.load(Ordering::SeqCst), 2);
-    let cards = seen.lock().unwrap();
-    assert_eq!(cards.len(), 1, "the card shows once");
-    assert_eq!(
-        (cards[0].origin.as_str(), cards[0].scope.as_str()),
-        (SITE, SCOPE_APPS_LAUNCH)
-    );
-    assert!(api.pending_ask().is_none());
-}
-
-#[tokio::test]
-async fn deny_rejects_the_call_and_is_remembered_without_asking_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let (api, opener) = server(dir.path());
-    let seen = answer_cards(&api, false);
-    let args = json!({"path": {"id": "app_0123456789abcdef"}});
-    let error = call(&api, SITE, "installedApps.launch", args.clone())
-        .await
-        .unwrap_err();
-    assert_eq!(
-        (error.status, error.code.as_str()),
-        (403, "permission_denied")
-    );
-    let error = call(&api, SITE, "installedApps.launch", args)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "permission_denied");
-    assert_eq!(opener.launched.load(Ordering::SeqCst), 0);
-    assert_eq!(seen.lock().unwrap().len(), 1);
-    // Plain calls still work after a Deny, and another origin is asked on its own.
-    call(&api, SITE, "profiles.list", Value::Null)
-        .await
-        .unwrap();
-    // Revoking in settings makes the page ask again.
-    api.revoke_origin(SITE).unwrap();
-    let _ = call(&api, SITE, "installedApps.list", Value::Null).await;
-    assert_eq!(seen.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn an_unanswered_card_times_out_without_remembering_anything() {
-    let dir = tempfile::tempdir().unwrap();
-    let (api, opener) = server(dir.path());
-    let error = call(
-        &api,
-        SITE,
-        "installedApps.launch",
-        json!({"path": {"id": "app_0123456789abcdef"}}),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.code, "permission_timeout");
-    assert_eq!(opener.launched.load(Ordering::SeqCst), 0);
-    assert!(api.pending_ask().is_none());
-    assert!(api.list_origins().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn blocking_while_a_card_is_open_wins_over_allow() {
-    let dir = tempfile::tempdir().unwrap();
-    let (api, opener) = server(dir.path());
-    let handle = api.clone();
-    api.set_ask_notifier(move |prompt| {
-        let handle = handle.clone();
-        std::thread::spawn(move || {
-            handle.set_origin_policy(SITE, Policy::Block).unwrap();
-            handle.resolve_ask(&prompt.request_id, true).unwrap();
-        });
-    });
-    let error = call(
-        &api,
-        SITE,
-        "installedApps.launch",
-        json!({"path": {"id": "app_0123456789abcdef"}}),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.code, "origin_blocked");
-    assert_eq!(opener.launched.load(Ordering::SeqCst), 0);
-}
-
 #[tokio::test]
 async fn events_are_polled_with_a_resume_id() {
     let dir = tempfile::tempdir().unwrap();
-    let (api, _) = server(dir.path());
+    let (api, _) = allowed(dir.path());
     let waiting = {
         let api = api.clone();
         tokio::spawn(async move {

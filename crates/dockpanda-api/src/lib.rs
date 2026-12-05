@@ -14,7 +14,7 @@ mod window;
 pub use bridge::{
     operation_names,
     page::{bridge_script, parse_bridge_call, reply_script, BridgeCall},
-    BridgeError, ScopePrompt,
+    BridgeError, OriginPrompt,
 };
 pub use connect::{ConnectPrompt, GrantView};
 pub use dockpanda_core::apps::{AppKind, AppsError, InstalledApp};

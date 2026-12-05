@@ -255,7 +255,7 @@ fn open_shortcut(
 /// Mobile pages open in the one webview and do not get the in-page SDK, so the permission
 /// list stays empty here; the shell still asks for these commands.
 #[tauri::command]
-fn pending_ask(window: tauri::Webview) -> Result<Option<dockpanda_api::ScopePrompt>, String> {
+fn pending_ask(window: tauri::Webview) -> Result<Option<dockpanda_api::OriginPrompt>, String> {
     ensure_trusted_shell(&window)?;
     Ok(None)
 }
@@ -267,17 +267,24 @@ fn resolve_ask(window: tauri::Webview, request_id: String, allow: bool) -> Resul
     Err("unknown request".into())
 }
 
+/// The remembered decision for the current page's origin (`allow`, `block`, or none
+/// when the page was never asked), for the "This site" toggle in the menu.
 #[tauri::command]
-fn list_origins(
+fn site_policy(
     api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
-) -> Result<Vec<dockpanda_core::OriginPermission>, String> {
+    origin: String,
+) -> Result<Option<&'static str>, String> {
     ensure_trusted_shell(&window)?;
-    api.list_origins()
+    Ok(api.origin_policy(&origin)?.map(|policy| match policy {
+        dockpanda_core::Policy::Allow => "allow",
+        dockpanda_core::Policy::Block => "block",
+    }))
 }
 
+/// Flips the decision for an origin between Allowed and Blocked.
 #[tauri::command]
-fn set_origin_policy(
+fn set_site_policy(
     api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
     origin: String,
@@ -290,16 +297,6 @@ fn set_origin_policy(
         dockpanda_core::Policy::Allow
     };
     api.set_origin_policy(&origin, policy)
-}
-
-#[tauri::command]
-fn revoke_origin(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-    origin: String,
-) -> Result<bool, String> {
-    ensure_trusted_shell(&window)?;
-    api.revoke_origin(&origin)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the
@@ -507,9 +504,8 @@ pub fn run() {
             open_shortcut,
             pending_ask,
             resolve_ask,
-            list_origins,
-            set_origin_policy,
-            revoke_origin,
+            site_policy,
+            set_site_policy,
             get_theme,
             set_theme_mode,
             reset_theme,

@@ -120,9 +120,8 @@ pub fn run() {
             set_settings,
             pending_ask,
             resolve_ask,
-            list_origins,
-            set_origin_policy,
-            revoke_origin,
+            site_policy,
+            set_site_policy,
             list_native_apps,
             list_native_windows,
             create_native_shortcut
@@ -1346,7 +1345,7 @@ async fn open_shortcut(
 fn pending_ask(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-) -> Result<Option<dockpanda_api::ScopePrompt>, String> {
+) -> Result<Option<dockpanda_api::OriginPrompt>, String> {
     ensure_trusted_shell(&window)?;
     Ok(api.pending_ask())
 }
@@ -1358,24 +1357,29 @@ fn resolve_ask(
     window: tauri::Webview,
     request_id: String,
     allow: bool,
-) -> Result<dockpanda_api::ScopePrompt, String> {
+) -> Result<dockpanda_api::OriginPrompt, String> {
     ensure_trusted_shell(&window)?;
     api.resolve_ask(&request_id, allow)
 }
 
-/// Origins that use the SDK, for the shell's permissions list.
+/// The remembered decision for the current page's origin (`allow`, `block`, or none
+/// when the page was never asked), for the "This site" toggle in the menu.
 #[tauri::command]
-fn list_origins(
+fn site_policy(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
-) -> Result<Vec<dockpanda_core::OriginPermission>, String> {
+    origin: String,
+) -> Result<Option<&'static str>, String> {
     ensure_trusted_shell(&window)?;
-    api.list_origins()
+    Ok(api.origin_policy(&origin)?.map(|policy| match policy {
+        dockpanda_core::Policy::Allow => "allow",
+        dockpanda_core::Policy::Block => "block",
+    }))
 }
 
-/// Flips one origin between Allow and Block.
+/// Flips the decision for an origin between Allowed and Blocked.
 #[tauri::command]
-fn set_origin_policy(
+fn set_site_policy(
     api: tauri::State<'_, dockpanda_api::ApiServer>,
     window: tauri::Webview,
     origin: String,
@@ -1388,17 +1392,6 @@ fn set_origin_policy(
         dockpanda_core::Policy::Allow
     };
     api.set_origin_policy(&origin, policy)
-}
-
-/// Forgets an origin: allowed again, sensitive scopes asked again.
-#[tauri::command]
-fn revoke_origin(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-    origin: String,
-) -> Result<bool, String> {
-    ensure_trusted_shell(&window)?;
-    api.revoke_origin(&origin)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the

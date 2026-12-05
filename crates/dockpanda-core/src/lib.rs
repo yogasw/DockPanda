@@ -24,10 +24,7 @@ pub use manifest::{
     Template, TemplateError, MANIFEST_SCHEMA,
 };
 pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
-pub use permissions::{
-    is_known_scope, page_origin, scope_for_op, Access, OriginPermission, Policy, ScopeAnswer,
-    MAX_ORIGINS,
-};
+pub use permissions::{page_origin, Access, OriginPermission, Policy, MAX_ORIGINS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
