@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- feat(shell): correct panel offset and edge reveal for auto-hidden bars ([#81](https://github.com/yogasw/DockPanda/pull/81))
-- Page pinch zoom is now enabled by default through a new manifest key, and several display settings now default to true with new stored-only keys added. ([#79](https://github.com/yogasw/DockPanda/pull/79))
-- Opening the three-dot menu now shrinks the active app page instead of hiding it, and redesigns the menu structure. ([#77](https://github.com/yogasw/DockPanda/pull/77))
+- Windows builds now feature a custom title bar and new settings to hide window controls and panel icons, alongside escape hatches like F11 to restore them. ([#83](https://github.com/yogasw/DockPanda/pull/83))
+- The shell update fixes panel offset and edge reveal bugs for auto-hidden bars by accurately measuring layout sizes, updating chrome commands, and refining hot zones and timing. ([#81](https://github.com/yogasw/DockPanda/pull/81))
+- Page pinch zoom and several display settings now default to enabled, and a reset zoom menu option has been added. ([#79](https://github.com/yogasw/DockPanda/pull/79))
+- Opening the menu now shrinks the active app page instead of hiding it, and redesigns the menu layout. ([#77](https://github.com/yogasw/DockPanda/pull/77))
 
 ## v0.4.2 (2026-12-05)
 
