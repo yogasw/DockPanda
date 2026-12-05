@@ -2,9 +2,36 @@
 
 ## Unreleased
 
-- Every release body now ends with ([#97](https://github.com/yogasw/DockPanda/pull/97))
-- The version is updated to 0.4.4 for the next release, which includes macOS ad-hoc signing while Office-side fixes are handled separately. ([#93](https://github.com/yogasw/DockPanda/pull/93))
-- The macOS app bundle now uses ad-hoc signing to prevent Apple Silicon from labeling downloaded apps as damaged, and the install guide and CI tests have been updated accordingly. ([#92](https://github.com/yogasw/DockPanda/pull/92))
+- style(core): collapse a nested condition flagged by clippy ([ca13369](https://github.com/yogasw/DockPanda/commit/ca13369d1d6a11df0d2554b6586118b5e3142187))
+- feat(shell): per-app profiles; the header profile is the main window's only ([2f3ab35](https://github.com/yogasw/DockPanda/commit/2f3ab35d1bc329aa121cfd10b67a4742abbce84d))
+- docs: per-app profiles in the guide, API and SDK reference ([b26d83a](https://github.com/yogasw/DockPanda/commit/b26d83a9b340e46fd6e31ef87d115a359e84e34d))
+- feat(host): open an app in a chosen profile; one live window per app and profile ([e943f2d](https://github.com/yogasw/DockPanda/commit/e943f2d536a4420b6a645b237cfb543229ccb8d6))
+- feat(sdk): per-app profile calls and a contract fixture ([1c04e17](https://github.com/yogasw/DockPanda/commit/1c04e174e7c8fa1341084ed32cb1de81c79b0929))
+- feat(api): per-app profiles: add, remove and open with a chosen one ([c3efce3](https://github.com/yogasw/DockPanda/commit/c3efce3157d7288bbc6888f0f0cdde9c9297839a))
+- feat(core): per-app profile lists with migration on read ([d852a85](https://github.com/yogasw/DockPanda/commit/d852a85e31cd3e7db0b3a5d8154a120cef75feba))
+- docs: installed apps API, scopes and a launch guide ([d6a24af](https://github.com/yogasw/DockPanda/commit/d6a24af15f5f0074b96cd9920d138be77a3eb176))
+- feat(shell): show requested scopes on the connect card; hold bridge pages to grant scopes ([b248734](https://github.com/yogasw/DockPanda/commit/b248734f096d9de327b986a927bfe98cbe84ca2c))
+- feat(sdk): installedApps client, connect scopes and a contract fixture ([9de2df7](https://github.com/yogasw/DockPanda/commit/9de2df73c8a19110f3631e112a54e5c55aa93d13))
+- feat(api): list and launch installed apps behind an apps.launch scope ([6d817e3](https://github.com/yogasw/DockPanda/commit/6d817e32804d0be3ab8cba85e502aa4d3d4ca60f))
+- feat(core): installed app catalog and permission scopes for grants ([dcfa7d8](https://github.com/yogasw/DockPanda/commit/dcfa7d83d3e5e162b66bb813d3876bbb5134bab4))
+- Every release now includes ([#97](https://github.com/yogasw/DockPanda/pull/97))
+
+## v0.4.4 (2026-12-05)
+
+- This change bumps the version to 0 ([#93](https://github.com/yogasw/DockPanda/pull/93))
+- The macOS app bundle ([#92](https://github.com/yogasw/DockPanda/pull/92))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.4.3...v0.4.4)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
 
 ## v0.4.3 (2026-12-05)
 
@@ -17,6 +44,15 @@
 
 [Compare changes](https://github.com/yogasw/DockPanda/compare/v0.4.2...v0.4.3)
 
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
 
 ## v0.4.2 (2026-12-05)
 
