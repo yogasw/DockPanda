@@ -1,0 +1,49 @@
+{
+  "description": "Read the default theme, replace it, reject a dangerous value, then reset it. The server keeps the last valid theme.",
+  "steps": [
+    {
+      "sdk": { "call": "theme.get", "args": [] },
+      "request": { "method": "GET", "path": "/v1/theme" },
+      "response": { "status": 200, "body": { "mode": "system", "tokens": {} } }
+    },
+    {
+      "sdk": {
+        "call": "theme.set",
+        "args": [{ "mode": "dark", "tokens": { "--accent": "#ff6600", "--bg": "#101014" }, "css": ".rail { border-radius: 12px; }" }]
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/v1/theme",
+        "body": { "mode": "dark", "tokens": { "--accent": "#ff6600", "--bg": "#101014" }, "css": ".rail { border-radius: 12px; }" }
+      },
+      "response": {
+        "status": 200,
+        "body": { "mode": "dark", "tokens": { "--accent": "#ff6600", "--bg": "#101014" }, "css": ".rail { border-radius: 12px; }" }
+      }
+    },
+    {
+      "sdk": { "call": "theme.set", "args": [{ "mode": "light", "tokens": { "--accent": "url(https://evil.example.com/a.png)" } }] },
+      "request": { "method": "PUT", "path": "/v1/theme", "body": { "mode": "light", "tokens": { "--accent": "url(https://evil.example.com/a.png)" } } },
+      "response": { "status": 400, "body": { "error": { "code": "invalid_request", "message": "$string" } } }
+    },
+    {
+      "sdk": { "call": "theme.get", "args": [] },
+      "request": { "method": "GET", "path": "/v1/theme" },
+      "response": {
+        "status": 200,
+        "body": { "mode": "dark", "tokens": { "--accent": "#ff6600", "--bg": "#101014" }, "css": ".rail { border-radius: 12px; }" }
+      }
+    },
+    {
+      "sdk": { "call": "theme.reset", "args": [] },
+      "request": { "method": "DELETE", "path": "/v1/theme" },
+      "response": { "status": 200, "body": { "mode": "system", "tokens": {} } }
+    },
+    {
+      "auth": "none",
+      "sdk": { "call": "theme.get", "args": [] },
+      "request": { "method": "GET", "path": "/v1/theme" },
+      "response": { "status": 401, "body": { "error": { "code": "unauthorized", "message": "$string" } } }
+    }
+  ]
+}

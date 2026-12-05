@@ -312,6 +312,87 @@ paths:
       responses:
         '200': { description: Actual fullscreen state }
         '422': { $ref: '#/components/responses/Unsupported' }
+  /theme:
+    get:
+      summary: Read the shell theme (the default when none is set)
+      responses:
+        '200':
+          description: The stored theme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '401': { description: Missing or invalid bearer token }
+    put:
+      summary: Replace the whole shell theme; emits theme.changed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThemeInput' }
+      responses:
+        '200':
+          description: The stored theme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '400': { description: 'invalid_request (unknown mode or field, bad token name, a forbidden construct, too many tokens, or a value or stylesheet over its size limit); the stored theme is unchanged' }
+        '401': { description: Missing or invalid bearer token }
+    delete:
+      summary: Reset the shell theme to the built-in look; emits theme.changed
+      responses:
+        '200':
+          description: The default theme
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '401': { description: Missing or invalid bearer token }
+  /shortcuts/{id}/manifest:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      summary: Read the app manifest of a shortcut (dockpanda.manifest/v1)
+      responses:
+        '200': { description: The manifest with every default filled in, content: { application/json: { schema: { $ref: '#/components/schemas/Manifest' } } } }
+        '404': { description: shortcut_not_found }
+    put:
+      summary: Replace the whole manifest; emits shortcut.manifest.changed
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Manifest' } } } }
+      responses:
+        '200': { description: The stored manifest }
+        '400': { description: 'invalid_manifest with details [{ pointer, message }]; nothing is changed' }
+        '404': { description: shortcut_not_found or profile_not_found }
+    patch:
+      summary: JSON merge patch (RFC 7396) on the manifest; emits shortcut.manifest.changed
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        '200': { description: The stored manifest }
+        '400': { description: invalid_manifest }
+        '404': { description: shortcut_not_found or profile_not_found }
+  /manifests/validate:
+    post:
+      summary: Dry run. Always 200 for a JSON body; nothing is stored
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        '200': { description: '{ valid, errors: [{ pointer, message }], warnings, manifest? }' }
+  /manifest/schema:
+    get:
+      summary: The manifest JSON Schema (title, description, default, enum, x-group and x-widget per field)
+      responses:
+        '200': { description: The schema document }
+        '401': { description: Missing or invalid bearer token }
+  /templates:
+    get:
+      summary: Built-in manifest templates (web-app, wick-workspace, kiosk, chat-app)
+      responses:
+        '200': { description: '{ templates: [{ id, name, description, manifest }] }' }
+  /shortcuts/from-template:
+    post:
+      summary: Create a shortcut from a template; overrides is a merge patch and must supply a url
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [templateId], properties: { templateId: { type: string }, overrides: { type: object } } } } } }
+      responses:
+        '201': { description: The created shortcut }
+        '400': { description: invalid_manifest }
+        '404': { description: template_not_found }
 components:
   parameters:
     Id:
@@ -334,6 +415,33 @@ components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   schemas:
+    Manifest:
+      type: object
+      description: 'dockpanda.manifest/v1; the full JSON Schema is contracts/manifest.schema.json'
+      required: [name]
+      additionalProperties: true
+      properties:
+        name: { type: string }
+        url: { type: string }
+    ThemeInput:
+      type: object
+      additionalProperties: false
+      description: Replaces the whole theme; a missing mode is system and missing tokens are none
+      properties:
+        mode: { enum: [light, dark, system] }
+        tokens:
+          type: object
+          maxProperties: 128
+          propertyNames: { pattern: '^--[a-z0-9-]{1,48}$' }
+          additionalProperties: { type: string, minLength: 1, maxLength: 200, description: 'No ;, {, }, url(, @import or expression(' }
+        css: { type: string, maxLength: 32768, description: 'No @import, url() to anything but an inline image or a #fragment, or </style' }
+    Theme:
+      type: object
+      required: [mode, tokens]
+      properties:
+        mode: { enum: [light, dark, system] }
+        tokens: { type: object, additionalProperties: { type: string } }
+        css: { type: string, description: Present only when a stylesheet is set }
     AppInspection:
       type: object
       required: [url, name, startUrl, hasManifest]

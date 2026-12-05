@@ -122,6 +122,16 @@ const dockpanda = DockPandaClient.fromWindow();
 | `panels.getLayout()` / `panels.setLayout(layout)` | `GET` / `PATCH /panels/layout` | `Layout` |
 | `panels.focus(id)` `hide` `show` `maximize` `close` | `POST /panels/{id}/actions` | `Panel` |
 | `window.setFullscreen(enabled)` | `PUT /window/fullscreen` | `{ enabled }` |
+| `theme.get()` <Badge type="tip" text="new" /> | `GET /theme` | `Theme` |
+| `theme.set({ mode?, tokens?, css? })` <Badge type="tip" text="new" /> | `PUT /theme` | `Theme` (replaces the whole theme; see [Theme](./theme)) |
+| `theme.reset()` <Badge type="tip" text="new" /> | `DELETE /theme` | `Theme` (the default) |
+| `manifest.get(id)` <Badge type="tip" text="new" /> | `GET /shortcuts/{id}/manifest` | `Manifest` (see [App manifest](./manifest)) |
+| `manifest.set(id, manifest)` <Badge type="tip" text="new" /> | `PUT /shortcuts/{id}/manifest` | `Manifest` (replaces it; rejects with `invalid_manifest` and `error.details`) |
+| `manifest.patch(id, partial)` <Badge type="tip" text="new" /> | `PATCH /shortcuts/{id}/manifest` | `Manifest` (JSON merge patch) |
+| `manifest.validate(manifest)` <Badge type="tip" text="new" /> | `POST /manifests/validate` | `{ valid, errors, warnings, manifest? }` (dry run) |
+| `manifest.schema()` <Badge type="tip" text="new" /> | `GET /manifest/schema` | The manifest JSON Schema with `title`, `description`, `default`, `enum`, `x-group` and `x-widget` on every field |
+| `templates.list()` <Badge type="tip" text="new" /> | `GET /templates` | `{ templates }` |
+| `shortcuts.createFromTemplate(templateId, overrides?)` <Badge type="tip" text="new" /> | `POST /shortcuts/from-template` | `Shortcut` (`overrides` must supply a `url`) |
 | `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |
 | `grants.revoke(origin)` <Badge type="tip" text="new" /> | `DELETE /grants?origin=` | `void` (master token only) |
 | `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
@@ -156,7 +166,13 @@ type DockPandaEvent =
   | EventBase<"panel.closed", { action: "closed" }>
   | EventBase<"panel.navigated", { url: string }>
   | EventBase<"panel.title", { title: string }>
-  | EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+  | EventBase<"panel.newWindow", { url: string; disposition: "tab" }>
+  | { id: string; type: "theme.changed"; timestamp: number; payload: Theme }
+  | { id: string; type: "shortcut.manifest.changed"; timestamp: number; payload: { shortcutId: string; manifest: Manifest } };
+type ThemeMode = "light" | "dark" | "system";
+interface Theme { mode: ThemeMode; tokens: Record<string, string>; css?: string }
+// Manifest, ManifestInput, ManifestPatch, ManifestValidation and ManifestTemplate: see the field list in ./manifest
+// and sdk/src/index.d.ts. `shortcuts.create({ manifest })` also works.
 interface Capability { available: boolean; reason?: string }
 type NotificationPermission = "granted" | "denied" | "prompt";
 type NotificationDelivery = "os" | "dashboard" | "silent";
