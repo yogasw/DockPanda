@@ -4,11 +4,13 @@ mod connect;
 mod events;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
+mod manifest;
 mod panels;
+mod theme;
 pub mod update;
 mod window;
 pub use connect::{ConnectPrompt, GrantView};
-pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow};
+pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow, Theme, ThemeMode};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
@@ -325,6 +327,12 @@ impl ApiServer {
                 get(window::get_settings).put(window::put_settings),
             )
             .route(
+                "/v1/theme",
+                get(theme::get_theme)
+                    .put(theme::put_theme)
+                    .delete(theme::delete_theme),
+            )
+            .route(
                 "/v1/shortcuts/{id}/desktop-shortcut",
                 post(window::create_desktop_shortcut),
             )
@@ -354,6 +362,16 @@ impl ApiServer {
                 axum::routing::patch(update_shortcut).delete(delete_shortcut),
             )
             .route("/v1/shortcuts/{id}/open", post(open_shortcut))
+            .route(
+                "/v1/shortcuts/{id}/manifest",
+                get(manifest::get_manifest)
+                    .put(manifest::put_manifest)
+                    .patch(manifest::patch_manifest),
+            )
+            .route("/v1/manifest/schema", get(manifest::get_schema))
+            .route("/v1/manifests/validate", post(manifest::validate))
+            .route("/v1/templates", get(manifest::list_templates))
+            .route("/v1/shortcuts/from-template", post(manifest::from_template))
             .route("/v1/connect", post(connect::request_connect))
             .route("/v1/connect/{id}", get(connect::poll_connect))
             .route(
@@ -499,7 +517,15 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         );
     }
     let mut features = std::collections::BTreeMap::new();
-    for name in ["profiles", "windows", "shortcuts", "events", "appInspect"] {
+    for name in [
+        "profiles",
+        "windows",
+        "shortcuts",
+        "events",
+        "appInspect",
+        "theme",
+        "manifest",
+    ] {
         features.insert(
             name,
             Capability {
@@ -833,6 +859,11 @@ async fn create_shortcut(
             "unauthorized",
             "A valid local bearer token is required",
         );
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if value.get("manifest").is_some() {
+            return manifest::create_from_body(&state, &value);
+        }
     }
     let input: CreateShortcut = match serde_json::from_slice(&body) {
         Ok(input) => input,
@@ -3448,6 +3479,468 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "unsupported_capability".to_owned()
             )
+        );
+    }
+
+    fn theme_router(dir: &std::path::Path) -> (ApiServer, Router) {
+        let store = Store::new(dir.join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into());
+        let router = server.router(store, Arc::new(PlainOpener));
+        (server, router)
+    }
+
+    #[tokio::test]
+    async fn theme_needs_a_token_and_a_grant_token_from_its_own_origin_may_use_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        for method in ["GET", "PUT", "DELETE"] {
+            let denied = call(&router, method, "/v1/theme", &[], "{}").await;
+            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED, "{method}");
+            let wrong = call(
+                &router,
+                method,
+                "/v1/theme",
+                &[("authorization", "Bearer nope")],
+                "{}",
+            )
+            .await;
+            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "{method}");
+        }
+        let site = [
+            ("authorization", "Bearer site-token"),
+            ("origin", "https://app.example.com"),
+            ("content-type", "application/json"),
+        ];
+        let put = call(
+            &router,
+            "PUT",
+            "/v1/theme",
+            &site,
+            r##"{"mode":"light","tokens":{"--accent":"#123456"}}"##,
+        )
+        .await;
+        assert_eq!(put.status(), StatusCode::OK);
+        assert_eq!(
+            put.headers()["access-control-allow-origin"],
+            "https://app.example.com"
+        );
+        let other = call(
+            &router,
+            "GET",
+            "/v1/theme",
+            &[
+                ("authorization", "Bearer site-token"),
+                ("origin", "https://other.example.com"),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(other.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn theme_defaults_then_replaces_whole_and_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let initial = json_body(call(&router, "GET", "/v1/theme", &[auth], "").await).await;
+        assert_eq!(initial, serde_json::json!({"mode": "system", "tokens": {}}));
+
+        let first = r##"{"mode":"dark","tokens":{"--accent":"#ff6600","--bg":"#101014"},"css":".rail{border-radius:12px}"}"##;
+        let stored = json_body(call(&router, "PUT", "/v1/theme", &[auth], first).await).await;
+        assert_eq!(stored["mode"], "dark");
+        assert_eq!(stored["tokens"]["--bg"], "#101014");
+        assert_eq!(stored["css"], ".rail{border-radius:12px}");
+
+        // PUT replaces the whole theme: keys that are left out are cleared.
+        let second = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/theme",
+                &[auth],
+                r##"{"mode":"light","tokens":{"--accent":"#00aa88"}}"##,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            second,
+            serde_json::json!({"mode": "light", "tokens": {"--accent": "#00aa88"}})
+        );
+        let read = json_body(call(&router, "GET", "/v1/theme", &[auth], "").await).await;
+        assert_eq!(read, second);
+
+        // Blank css is stored as none.
+        let blank =
+            json_body(call(&router, "PUT", "/v1/theme", &[auth], r#"{"css":"  "}"#).await).await;
+        assert_eq!(blank, serde_json::json!({"mode": "system", "tokens": {}}));
+
+        call(&router, "PUT", "/v1/theme", &[auth], first).await;
+        let reset = call(&router, "DELETE", "/v1/theme", &[auth], "").await;
+        assert_eq!(reset.status(), StatusCode::OK);
+        assert_eq!(
+            json_body(reset).await,
+            serde_json::json!({"mode": "system", "tokens": {}})
+        );
+        let after = json_body(call(&router, "GET", "/v1/theme", &[auth], "").await).await;
+        assert_eq!(after, initial);
+    }
+
+    #[tokio::test]
+    async fn theme_rejects_invalid_bodies_and_keeps_the_stored_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let good = r##"{"mode":"dark","tokens":{"--accent":"#ff6600"}}"##;
+        call(&router, "PUT", "/v1/theme", &[auth], good).await;
+        let too_many = format!(
+            r#"{{"tokens":{{{}}}}}"#,
+            (0..129)
+                .map(|i| format!(r#""--t{i}":"1""#))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let too_long_value = format!(r#"{{"tokens":{{"--a":"{}"}}}}"#, "x".repeat(201));
+        let too_big_css = format!(r#"{{"css":"{}"}}"#, "a".repeat(32 * 1024 + 1));
+        let bad: Vec<&str> = vec![
+            "not json",
+            r#"{"mode":"sepia"}"#,
+            r#"{"colors":{}}"#,
+            r#"{"tokens":{"--a":1}}"#,
+            r#"{"tokens":{"accent":"red"}}"#,
+            r#"{"tokens":{"--Accent":"red"}}"#,
+            r#"{"tokens":{"--a":"red; color: blue"}}"#,
+            r#"{"tokens":{"--a":"red}"}}"#,
+            r#"{"tokens":{"--a":"{red"}}"#,
+            r#"{"tokens":{"--a":"url(https://evil.example.com/a.png)"}}"#,
+            r#"{"tokens":{"--a":"@import 'x'"}}"#,
+            r#"{"tokens":{"--a":"expression(alert(1))"}}"#,
+            r#"{"css":"@import url(https://evil.example.com/x.css);"}"#,
+            r#"{"css":"a{background:url(https://evil.example.com/a.png)}"}"#,
+            r#"{"css":"a{}</style><script>alert(1)</script>"}"#,
+            &too_many,
+            &too_long_value,
+            &too_big_css,
+        ];
+        for body in bad {
+            let response = call(&router, "PUT", "/v1/theme", &[auth], body).await;
+            let label: String = body.chars().take(60).collect();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{label}");
+            assert_eq!(
+                json_body(response).await["error"]["code"],
+                "invalid_request"
+            );
+        }
+        let kept = json_body(call(&router, "GET", "/v1/theme", &[auth], "").await).await;
+        assert_eq!(kept["mode"], "dark");
+        assert_eq!(kept["tokens"]["--accent"], "#ff6600");
+    }
+
+    #[tokio::test]
+    async fn theme_accepts_the_documented_limits_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let tokens: Vec<String> = (0..128)
+            .map(|i| format!(r#""--t{i}":"{}""#, "x".repeat(200)))
+            .collect();
+        let css = "a".repeat(32 * 1024);
+        let body = format!(r#"{{"tokens":{{{}}},"css":"{css}"}}"#, tokens.join(","));
+        let response = call(&router, "PUT", "/v1/theme", &[auth], &body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn theme_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = ("authorization", "Bearer secret");
+        let body = r##"{"mode":"dark","tokens":{"--accent":"#ff6600"},"css":"a{color:red}"}"##;
+        {
+            let (_server, router) = theme_router(dir.path());
+            let put = call(&router, "PUT", "/v1/theme", &[auth], body).await;
+            assert_eq!(put.status(), StatusCode::OK);
+        }
+        let raw = std::fs::read_to_string(dir.path().join("state.json")).unwrap();
+        assert!(raw.contains("--accent"), "stored in the state file");
+        let (_server, restarted) = theme_router(dir.path());
+        let read = json_body(call(&restarted, "GET", "/v1/theme", &[auth], "").await).await;
+        assert_eq!(
+            read,
+            serde_json::from_str::<serde_json::Value>(body).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn theme_changes_emit_an_event_and_tell_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = theme_router(dir.path());
+        let seen_by_host = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen_by_host.clone();
+        server.set_theme_notifier(move |theme| sink.lock().unwrap().push(theme.clone()));
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/events")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let auth = ("authorization", "Bearer secret");
+
+        call(
+            &router,
+            "PUT",
+            "/v1/theme",
+            &[auth],
+            r##"{"mode":"dark","tokens":{"--accent":"#ff6600"}}"##,
+        )
+        .await;
+        let seen = read_events(&mut stream, 1).await;
+        assert!(seen.contains("event: theme.changed"), "{seen}");
+        assert!(seen.contains(r##""payload":{"mode":"dark","tokens":{"--accent":"#ff6600"}}"##));
+        assert!(
+            !seen.contains("panelId") && !seen.contains("profileId"),
+            "{seen}"
+        );
+
+        // The shell's menu changes the mode only: tokens and css stay.
+        let theme = server.set_theme_mode(ThemeMode::Light).unwrap();
+        assert_eq!(theme.mode, ThemeMode::Light);
+        assert_eq!(theme.tokens["--accent"], "#ff6600");
+        let seen = read_events(&mut stream, 1).await;
+        assert!(seen.contains(r##""payload":{"mode":"light","tokens":{"--accent":"#ff6600"}}"##));
+
+        call(&router, "DELETE", "/v1/theme", &[auth], "").await;
+        let seen = read_events(&mut stream, 1).await;
+        assert!(
+            seen.contains(r#""payload":{"mode":"system","tokens":{}}"#),
+            "{seen}"
+        );
+        assert_eq!(server.reset_theme().unwrap(), Theme::default());
+        assert_eq!(server.theme().unwrap(), Theme::default());
+
+        // A rejected body changes nothing and sends nothing.
+        let count = seen_by_host.lock().unwrap().len();
+        call(&router, "PUT", "/v1/theme", &[auth], r#"{"mode":"sepia"}"#).await;
+        assert_eq!(seen_by_host.lock().unwrap().len(), count);
+        let modes: Vec<ThemeMode> = seen_by_host
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|t| t.mode)
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                ThemeMode::Dark,
+                ThemeMode::Light,
+                ThemeMode::System,
+                ThemeMode::System
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn capabilities_list_the_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["theme"]["available"], true);
+    }
+    #[tokio::test]
+    async fn manifests_validate_create_patch_and_replace_with_events_and_old_clients_in_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = theme_router(dir.path());
+        let changed = Arc::new(Mutex::new(Vec::new()));
+        let seen = changed.clone();
+        server.set_manifest_notifier(move |id| seen.lock().unwrap().push(id));
+        let auth = ("authorization", "Bearer secret");
+
+        // Grant tokens use the same model as other shortcut writes.
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        let site = [
+            ("authorization", "Bearer site-token"),
+            ("origin", "https://app.example.com"),
+        ];
+        let created = call(&router, "POST", "/v1/shortcuts", &site, r#"{"manifest":{"name":"Acme","url":"https://acme.example.com","isolated":true,"display":{"autoHideHeader":true}}}"#).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created = json_body(created).await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["manifest"]["profile"], "app-acme");
+        assert_eq!(created["standalone"], false);
+        assert_eq!(changed.lock().unwrap().len(), 1);
+
+        // The classic fields and the manifest agree, and an old-style PATCH shows in the manifest.
+        let path = format!("/v1/shortcuts/{id}/manifest");
+        call(
+            &router,
+            "PATCH",
+            &format!("/v1/shortcuts/{id}"),
+            &[auth],
+            r#"{"showAddressBar":true,"name":"Acme 2"}"#,
+        )
+        .await;
+        let read = json_body(call(&router, "GET", &path, &[auth], "").await).await;
+        assert_eq!(read["name"], "Acme 2");
+        assert_eq!(read["display"]["addressBar"], true);
+        assert_eq!(read["display"]["autoHideHeader"], true);
+
+        // Merge patch keeps the rest; null removes a key; the classic fields follow.
+        let patched = json_body(
+            call(
+                &router,
+                "PATCH",
+                &path,
+                &[auth],
+                r#"{"description":"Mail","display":{"addressBar":false},"x-future":{"k":1}}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(patched["description"], "Mail");
+        assert_eq!(patched["x-future"]["k"], 1);
+        let list = json_body(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        assert_eq!(list[0]["showAddressBar"], false);
+        assert_eq!(list[0]["manifest"]["description"], "Mail");
+        let cleared =
+            json_body(call(&router, "PATCH", &path, &[auth], r#"{"description":null}"#).await)
+                .await;
+        assert!(cleared.get("description").is_none());
+
+        // A rejected change reports pointers and changes nothing.
+        let before = call(&router, "GET", &path, &[auth], "").await;
+        let before = json_body(before).await;
+        let bad = call(&router, "PUT", &path, &[auth], r#"{"name":"Acme","url":"https://acme.example.com","shortcuts":[{"key":"Ctrl+R","action":"nope"}],"window":{"width":5}}"#).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let bad = json_body(bad).await;
+        assert_eq!(bad["error"]["code"], "invalid_manifest");
+        let pointers: Vec<_> = bad["error"]["details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["pointer"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(pointers, ["/shortcuts/0/action", "/window/width"]);
+        assert_eq!(
+            json_body(call(&router, "GET", &path, &[auth], "").await).await,
+            before
+        );
+        let missing_profile = call(
+            &router,
+            "PUT",
+            &path,
+            &[auth],
+            r#"{"name":"Acme","url":"https://acme.example.com","profile":"nope"}"#,
+        )
+        .await;
+        assert_eq!(missing_profile.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            call(&router, "PATCH", &path, &[auth], "[1]").await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"manifest":{"name":"a","url":"https://a.example.com"},"name":"b"}"#
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+        for method in ["GET", "PUT", "PATCH"] {
+            assert_eq!(
+                call(&router, method, &path, &[], "{}").await.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method}"
+            );
+        }
+        assert_eq!(
+            server.manifest(Uuid::parse_str(&id).unwrap()).unwrap()["name"],
+            "Acme 2"
+        );
+    }
+
+    #[tokio::test]
+    async fn templates_list_and_create_and_a_dry_run_never_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let listed = json_body(call(&router, "GET", "/v1/templates", &[auth], "").await).await;
+        let ids: Vec<_> = listed["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, ["web-app", "wick-workspace", "kiosk", "chat-app"]);
+        let report = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/manifests/validate",
+                &[auth],
+                r#"{"name":"a","url":"https://a.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(report["valid"], true);
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/v1/manifests/validate",
+                &[auth],
+                "not json"
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(
+            json_body(call(&router, "GET", "/v1/shortcuts", &[auth], "").await)
+                .await
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let made = call(&router, "POST", "/v1/shortcuts/from-template", &[auth], r#"{"templateId":"chat-app","overrides":{"name":"Team chat","url":"https://chat.example.com"}}"#).await;
+        assert_eq!(made.status(), StatusCode::CREATED);
+        let made = json_body(made).await;
+        assert_eq!(made["manifest"]["window"]["closeToTray"], true);
+        assert_eq!(made["manifest"]["extensions"]["unreadBadge"], true);
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["manifest"]["available"], true);
+    }
+
+    #[tokio::test]
+    async fn the_manifest_schema_is_served_and_describes_every_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        assert_eq!(
+            call(&router, "GET", "/v1/manifest/schema", &[], "")
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let schema =
+            json_body(call(&router, "GET", "/v1/manifest/schema", &[auth], "").await).await;
+        assert_eq!(schema["title"], "DockPanda app manifest");
+        assert_eq!(
+            schema["properties"]["display"]["properties"]["autoHideSidebar"]["x-widget"],
+            "toggle"
         );
     }
 }

@@ -1,0 +1,557 @@
+{
+  "description": "Validate a manifest, create a shortcut from one, then read, patch and replace it. Unknown top-level keys survive; a bad action is rejected with a JSON pointer and changes nothing.",
+  "steps": [
+    {
+      "sdk": {
+        "call": "manifest.validate",
+        "args": [
+          {
+            "name": "Board"
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/manifests/validate",
+        "body": {
+          "name": "Board"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "valid": false,
+          "errors": [
+            {
+              "pointer": "/url",
+              "message": "$string"
+            }
+          ],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.validate",
+        "args": [
+          {
+            "name": "Board",
+            "url": "https://board.example.com",
+            "display": {
+              "standalone": true
+            },
+            "shortcuts": [
+              {
+                "key": "ctrl+r",
+                "action": "reload"
+              }
+            ],
+            "permissions": [
+              "theme"
+            ],
+            "x-future": {
+              "a": [
+                1,
+                2
+              ]
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/manifests/validate",
+        "body": {
+          "name": "Board",
+          "url": "https://board.example.com",
+          "display": {
+            "standalone": true
+          },
+          "shortcuts": [
+            {
+              "key": "ctrl+r",
+              "action": "reload"
+            }
+          ],
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "valid": true,
+          "errors": [],
+          "warnings": [
+            {
+              "pointer": "/x-future",
+              "message": "$string"
+            }
+          ],
+          "manifest": {
+            "schema": "dockpanda.manifest/v1",
+            "name": "Board",
+            "url": "https://board.example.com/",
+            "display": {
+              "standalone": true,
+              "addressBar": false,
+              "fullscreen": false,
+              "autoHideSidebar": false,
+              "autoHideHeader": false,
+              "startMinimized": false
+            },
+            "shortcuts": [
+              {
+                "key": "Ctrl+R",
+                "action": "reload"
+              }
+            ],
+            "window": {
+              "closeToTray": false
+            },
+            "permissions": [
+              "theme"
+            ],
+            "x-future": {
+              "a": [
+                1,
+                2
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "shortcuts.create",
+        "args": [
+          {
+            "manifest": {
+              "name": "Board",
+              "url": "https://board.example.com",
+              "display": {
+                "standalone": true
+              },
+              "shortcuts": [
+                {
+                  "key": "ctrl+r",
+                  "action": "reload"
+                }
+              ],
+              "permissions": [
+                "theme"
+              ],
+              "x-future": {
+                "a": [
+                  1,
+                  2
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/shortcuts",
+        "body": {
+          "manifest": {
+            "name": "Board",
+            "url": "https://board.example.com",
+            "display": {
+              "standalone": true
+            },
+            "shortcuts": [
+              {
+                "key": "ctrl+r",
+                "action": "reload"
+              }
+            ],
+            "permissions": [
+              "theme"
+            ],
+            "x-future": {
+              "a": [
+                1,
+                2
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "$uuid",
+          "kind": "web",
+          "name": "Board",
+          "url": "https://board.example.com/",
+          "profileId": "$uuid",
+          "fullscreen": false,
+          "iconId": null,
+          "dashboard": false,
+          "icon": null,
+          "themeColor": null,
+          "standalone": true,
+          "showAddressBar": false,
+          "manifest": "$any"
+        }
+      },
+      "capture": {
+        "shortcutId": "id"
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.get",
+        "args": [
+          "${shortcutId}"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/shortcuts/${shortcutId}/manifest"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "schema": "dockpanda.manifest/v1",
+          "name": "Board",
+          "url": "https://board.example.com/",
+          "profile": "default",
+          "display": {
+            "standalone": true,
+            "addressBar": false,
+            "fullscreen": false,
+            "autoHideSidebar": false,
+            "autoHideHeader": false,
+            "startMinimized": false
+          },
+          "shortcuts": [
+            {
+              "key": "Ctrl+R",
+              "action": "reload"
+            }
+          ],
+          "window": {
+            "closeToTray": false
+          },
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.patch",
+        "args": [
+          "${shortcutId}",
+          {
+            "description": "Team board",
+            "display": {
+              "autoHideSidebar": true
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/shortcuts/${shortcutId}/manifest",
+        "body": {
+          "description": "Team board",
+          "display": {
+            "autoHideSidebar": true
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "schema": "dockpanda.manifest/v1",
+          "name": "Board",
+          "url": "https://board.example.com/",
+          "profile": "default",
+          "display": {
+            "standalone": true,
+            "addressBar": false,
+            "fullscreen": false,
+            "autoHideSidebar": true,
+            "autoHideHeader": false,
+            "startMinimized": false
+          },
+          "shortcuts": [
+            {
+              "key": "Ctrl+R",
+              "action": "reload"
+            }
+          ],
+          "window": {
+            "closeToTray": false
+          },
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          },
+          "description": "Team board"
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.set",
+        "args": [
+          "${shortcutId}",
+          {
+            "name": "Board",
+            "url": "https://board.example.com",
+            "description": "Team board",
+            "display": {
+              "standalone": true,
+              "autoHideSidebar": true,
+              "fullscreen": true
+            },
+            "shortcuts": [
+              {
+                "key": "F11",
+                "action": "fullscreen"
+              }
+            ],
+            "permissions": [
+              "theme"
+            ],
+            "x-future": {
+              "a": [
+                1,
+                2
+              ]
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/v1/shortcuts/${shortcutId}/manifest",
+        "body": {
+          "name": "Board",
+          "url": "https://board.example.com",
+          "description": "Team board",
+          "display": {
+            "standalone": true,
+            "autoHideSidebar": true,
+            "fullscreen": true
+          },
+          "shortcuts": [
+            {
+              "key": "F11",
+              "action": "fullscreen"
+            }
+          ],
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "schema": "dockpanda.manifest/v1",
+          "name": "Board",
+          "url": "https://board.example.com/",
+          "profile": "default",
+          "display": {
+            "standalone": true,
+            "addressBar": false,
+            "fullscreen": true,
+            "autoHideSidebar": true,
+            "autoHideHeader": false,
+            "startMinimized": false
+          },
+          "shortcuts": [
+            {
+              "key": "F11",
+              "action": "fullscreen"
+            }
+          ],
+          "window": {
+            "closeToTray": false
+          },
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          },
+          "description": "Team board"
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.set",
+        "args": [
+          "${shortcutId}",
+          {
+            "name": "Board",
+            "url": "https://board.example.com",
+            "shortcuts": [
+              {
+                "key": "Ctrl+R",
+                "action": "explode"
+              }
+            ]
+          }
+        ]
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/v1/shortcuts/${shortcutId}/manifest",
+        "body": {
+          "name": "Board",
+          "url": "https://board.example.com",
+          "shortcuts": [
+            {
+              "key": "Ctrl+R",
+              "action": "explode"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "code": "invalid_manifest",
+            "message": "$string",
+            "details": [
+              {
+                "pointer": "/shortcuts/0/action",
+                "message": "$string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.get",
+        "args": [
+          "${shortcutId}"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/shortcuts/${shortcutId}/manifest"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "schema": "dockpanda.manifest/v1",
+          "name": "Board",
+          "url": "https://board.example.com/",
+          "profile": "default",
+          "display": {
+            "standalone": true,
+            "addressBar": false,
+            "fullscreen": true,
+            "autoHideSidebar": true,
+            "autoHideHeader": false,
+            "startMinimized": false
+          },
+          "shortcuts": [
+            {
+              "key": "F11",
+              "action": "fullscreen"
+            }
+          ],
+          "window": {
+            "closeToTray": false
+          },
+          "permissions": [
+            "theme"
+          ],
+          "x-future": {
+            "a": [
+              1,
+              2
+            ]
+          },
+          "description": "Team board"
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "manifest.get",
+        "args": [
+          "00000000-0000-4000-8000-000000000000"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/shortcuts/00000000-0000-4000-8000-000000000000/manifest"
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "shortcut_not_found",
+            "message": "$string"
+          }
+        }
+      }
+    },
+    {
+      "auth": "none",
+      "sdk": {
+        "call": "manifest.get",
+        "args": [
+          "${shortcutId}"
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/shortcuts/${shortcutId}/manifest"
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "unauthorized",
+            "message": "$string"
+          }
+        }
+      }
+    }
+  ]
+}
