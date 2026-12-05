@@ -386,7 +386,7 @@ impl ApiServer {
             .get()
             .ok_or_else(|| BridgeError::new(503, "unavailable", "DockPanda is not ready"))?
             .clone();
-        let request = build_request(&found, args, &self.token())?;
+        let request = build_request(&found, &args, &self.token())?;
         let response = router
             .oneshot(request)
             .await
@@ -464,6 +464,7 @@ impl ApiServer {
     }
 
     async fn poll_events(&self, args: &Value) -> Value {
+        let args = &args["body"];
         let last = args
             .get("lastEventId")
             .and_then(Value::as_str)
@@ -497,18 +498,15 @@ fn denied(origin: &str, scope: &str) -> BridgeError {
     )
 }
 
-/// Fills the path from `args` and turns the rest into the JSON body.
-fn build_request(op: &Op, args: Value, token: &str) -> Result<Request<Body>, BridgeError> {
-    let mut rest = match args {
-        Value::Null => serde_json::Map::new(),
-        Value::Object(map) => map,
-        _ => {
-            return Err(BridgeError::new(
-                400,
-                "invalid_arguments",
-                "Arguments must be an object",
-            ))
-        }
+/// Builds the handler request. `args` is `{ path?: {name: string}, body?: any }`:
+/// path values fill the `{name}` parts of the operation's path, `body` is the JSON
+/// body. Keeping them apart means a body field can never collide with a path value.
+fn build_request(op: &Op, args: &Value, token: &str) -> Result<Request<Body>, BridgeError> {
+    let invalid = |message: String| BridgeError::new(400, "invalid_arguments", message);
+    let (paths, body) = match args {
+        Value::Null => (None, None),
+        Value::Object(map) => (map.get("path"), map.get("body")),
+        _ => return Err(invalid("Arguments must be an object".into())),
     };
     let mut path = String::new();
     let mut remaining = op.path;
@@ -519,36 +517,35 @@ fn build_request(op: &Op, args: Value, token: &str) -> Result<Request<Body>, Bri
             .ok_or_else(|| BridgeError::new(500, "internal", "bad operation path"))?;
         path.push_str(&remaining[..start]);
         let key = &remaining[start + 1..end];
-        let value = match rest.remove(key) {
+        let value = match paths.and_then(|p| p.get(key)) {
             Some(Value::String(v)) if !v.is_empty() => v,
             _ => {
-                return Err(BridgeError::new(
-                    400,
-                    "invalid_arguments",
-                    format!("{} needs a string argument named {key}", op.name),
-                ))
+                return Err(invalid(format!(
+                    "{} needs a string path value named {key}",
+                    op.name
+                )))
             }
         };
-        path.push_str(&encode_segment(&value));
+        path.push_str(&encode_segment(value));
         remaining = &remaining[end + 1..];
     }
     path.push_str(remaining);
-    let has_body = match op.method {
-        Method::PUT | Method::PATCH => true,
-        Method::POST => !rest.is_empty(),
-        _ => false,
+    let body = match (&op.method, body) {
+        (&Method::PUT | &Method::PATCH, None | Some(Value::Null)) => Some(json!({})),
+        (&Method::GET | &Method::DELETE, _) => None,
+        (_, Some(Value::Null) | None) => None,
+        (_, Some(body)) => Some(body.clone()),
     };
     let builder = Request::builder()
         .method(op.method.clone())
         .uri(path)
         // Calls run inside this process: the master token is never handed out.
         .header(header::AUTHORIZATION, format!("Bearer {token}"));
-    let request = if has_body {
-        builder
+    let request = match body {
+        Some(body) => builder
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(Value::Object(rest).to_string()))
-    } else {
-        builder.body(Body::empty())
+            .body(Body::from(body.to_string())),
+        None => builder.body(Body::empty()),
     };
     let mut request =
         request.map_err(|_| BridgeError::new(500, "internal", "bad operation request"))?;
@@ -571,6 +568,8 @@ fn encode_segment(value: &str) -> String {
     }
     out
 }
+
+pub mod page;
 
 #[cfg(test)]
 mod tests;

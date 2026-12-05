@@ -11,7 +11,11 @@ mod panels;
 mod theme;
 pub mod update;
 mod window;
-pub use bridge::{operation_names, BridgeError, ScopePrompt};
+pub use bridge::{
+    operation_names,
+    page::{bridge_script, parse_bridge_call, reply_script, BridgeCall},
+    BridgeError, ScopePrompt,
+};
 pub use connect::{ConnectPrompt, GrantView};
 pub use dockpanda_core::apps::{AppKind, AppsError, InstalledApp};
 pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow, Theme, ThemeMode};

@@ -45,6 +45,7 @@ pub fn run() {
             app.manage(ActivePanel::default());
             app.manage(PanelInset::default());
             app.manage(PanelRegistry::default());
+            app.manage(BridgeNonces::default());
             app.manage(native_panels::NativeHost::default());
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
             app.manage(api.clone());
@@ -63,6 +64,11 @@ pub fn run() {
             let manifest_handle = app.handle().clone();
             api.set_manifest_notifier(move |id| {
                 let _ = manifest_handle.emit_to("main", "manifest-changed", id.to_string());
+            });
+            // A sensitive permission asks the shell for its Allow / Deny card.
+            let ask_handle = app.handle().clone();
+            api.set_ask_notifier(move |prompt| {
+                let _ = ask_handle.emit_to("main", "permission-requested", &prompt);
             });
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
             // The shell's open_shortcut command shares this opener so a saved
@@ -124,6 +130,11 @@ pub fn run() {
             rotate_api_token,
             pending_connect,
             resolve_connect,
+            pending_ask,
+            resolve_ask,
+            list_origins,
+            set_origin_policy,
+            revoke_origin,
             list_grants,
             revoke_grant,
             list_native_apps,
@@ -173,7 +184,7 @@ fn open_profile_window(
     profile_name: Option<&str>,
     existing_label: Option<String>,
     placement: Option<dockpanda_api::PanelPlacement>,
-    dashboard: bool,
+    _dashboard: bool,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
     use tauri::{Emitter, WebviewBuilder, WindowEvent};
@@ -242,16 +253,18 @@ fn open_profile_window(
     // Every panel reports `new Notification(...)` to `/v1/events`; the page
     // still gets its own Notification (see `route_new_window`).
     let builder = builder.initialization_script(dockpanda_api::NOTIFICATION_SHIM);
-    // Only a dashboard page whose origin has a grant gets the bridge: the script
-    // checks `location.origin` itself, so a redirect to another site loses it.
-    let builder = match app.try_state::<dockpanda_api::ApiServer>() {
-        Some(api) if dashboard => builder.initialization_script(state.dashboard_bridge_script(
-            "http://127.0.0.1:19340/v1",
-            &api.token(),
-            env!("DOCKPANDA_VERSION"),
-        )),
-        _ => builder,
-    };
+    // Every page gets `window.dockpanda` (top frame only). Calls arrive through
+    // `route_new_window` with this webview's secret; see `handle_bridge_call`.
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    if let Some(nonces) = app.try_state::<BridgeNonces>() {
+        if let Ok(mut map) = nonces.0.lock() {
+            map.insert(label.clone(), nonce.clone());
+        }
+    }
+    let builder = builder.initialization_script(dockpanda_api::bridge_script(
+        &nonce,
+        env!("DOCKPANDA_VERSION"),
+    ));
     let builder = extensions::configure(builder, &root, profile.id)?;
     let first = area_bounds(&area, x, y, width, height);
     let webview = main
@@ -652,6 +665,48 @@ fn record_notification(app: &tauri::AppHandle, label: &str, title: &str, body: &
     }
 }
 
+/// The secret each panel's `window.dockpanda` script sends with its calls, so a
+/// frame embedded in the page cannot speak for it.
+#[derive(Default)]
+struct BridgeNonces(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+/// Answers a page's `dockpanda-bridge:` call. The nonce shows the call came from
+/// the top frame's own script. The origin is read from the webview itself, never
+/// from the page, and the answer is evaluated back into that webview.
+fn handle_bridge_call(app: &tauri::AppHandle, label: &str, call: dockpanda_api::BridgeCall) {
+    let known = app
+        .try_state::<BridgeNonces>()
+        .and_then(|nonces| nonces.0.lock().ok().and_then(|map| map.get(label).cloned()));
+    if known.as_deref() != Some(call.nonce.as_str()) {
+        return;
+    }
+    let (Some(webview), Some(api)) = (
+        app.get_webview(label),
+        app.try_state::<dockpanda_api::ApiServer>(),
+    ) else {
+        return;
+    };
+    let api = api.inner().clone();
+    let dockpanda_api::BridgeCall { id, op, args, .. } = call;
+    // The handler runs on the main thread; reading the URL and waiting for the
+    // user's answer happen on a worker.
+    tauri::async_runtime::spawn(async move {
+        let result = match webview.url() {
+            Ok(url) => {
+                api.bridge_call(&url.origin().ascii_serialization(), &op, args)
+                    .await
+            }
+            Err(error) => Err(dockpanda_api::BridgeError {
+                status: 503,
+                code: "unavailable".into(),
+                message: error.to_string(),
+                details: None,
+            }),
+        };
+        let _ = webview.eval(dockpanda_api::reply_script(id, &result));
+    });
+}
+
 /// `window.open` and `target=_blank` never leave DockPanda. With a client on
 /// `/v1/events` the request becomes a `panel.newWindow` event and the client
 /// decides; otherwise the page opens as a new panel in the same profile.
@@ -665,6 +720,11 @@ fn route_new_window(
     // scheme. It is consumed here and never opens a window.
     if let Some((title, body)) = dockpanda_api::parse_notification_report(url.as_str()) {
         record_notification(app, label, &title, &body);
+        return NewWindowResponse::Deny;
+    }
+    // A page's SDK call, consumed here like the notification report.
+    if let Some(call) = dockpanda_api::parse_bridge_call(url.as_str()) {
+        handle_bridge_call(app, label, call);
         return NewWindowResponse::Deny;
     }
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -1315,6 +1375,66 @@ fn resolve_connect(
 ) -> Result<dockpanda_api::ConnectPrompt, String> {
     ensure_trusted_shell(&window)?;
     api.resolve_connect(&request_id, allow)
+}
+
+/// The permission card waiting for the user, if any (the shell asks on load).
+#[tauri::command]
+fn pending_ask(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<Option<dockpanda_api::ScopePrompt>, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.pending_ask())
+}
+
+/// Allow or Deny from the permission card.
+#[tauri::command]
+fn resolve_ask(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    request_id: String,
+    allow: bool,
+) -> Result<dockpanda_api::ScopePrompt, String> {
+    ensure_trusted_shell(&window)?;
+    api.resolve_ask(&request_id, allow)
+}
+
+/// Origins that use the SDK, for the shell's permissions list.
+#[tauri::command]
+fn list_origins(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_core::OriginPermission>, String> {
+    ensure_trusted_shell(&window)?;
+    api.list_origins()
+}
+
+/// Flips one origin between Allow and Block.
+#[tauri::command]
+fn set_origin_policy(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    origin: String,
+    block: bool,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let policy = if block {
+        dockpanda_core::Policy::Block
+    } else {
+        dockpanda_core::Policy::Allow
+    };
+    api.set_origin_policy(&origin, policy)
+}
+
+/// Forgets an origin: allowed again, sensitive scopes asked again.
+#[tauri::command]
+fn revoke_origin(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    origin: String,
+) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    api.revoke_origin(&origin)
 }
 
 /// Connected apps, for the shell's Connected apps dialog.

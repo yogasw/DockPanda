@@ -62,7 +62,7 @@ async fn an_unknown_origin_can_use_the_sdk_without_any_setup() {
         &api,
         SITE,
         "windows.open",
-        json!({"url": "https://example.com"}),
+        json!({"body": {"url": "https://example.com"}}),
     )
     .await
     .unwrap();
@@ -86,7 +86,7 @@ async fn path_values_and_the_body_come_from_the_arguments() {
         &api,
         SITE,
         "shortcuts.create",
-        json!({"name": "Docs", "url": "https://docs.example.com"}),
+        json!({"body": {"name": "Docs", "url": "https://docs.example.com"}}),
     )
     .await
     .unwrap();
@@ -95,7 +95,7 @@ async fn path_values_and_the_body_come_from_the_arguments() {
         &api,
         SITE,
         "shortcuts.update",
-        json!({"id": id, "name": "Docs 2"}),
+        json!({"path": {"id": id}, "body": {"name": "Docs 2"}}),
     )
     .await
     .unwrap();
@@ -108,12 +108,12 @@ async fn path_values_and_the_body_come_from_the_arguments() {
         .await
         .unwrap_err();
     assert_eq!(missing.code, "invalid_arguments");
-    let gone = call(&api, SITE, "shortcuts.remove", json!({"id": id}))
+    let gone = call(&api, SITE, "shortcuts.remove", json!({"path": {"id": id}}))
         .await
         .unwrap();
     assert_eq!(gone, Value::Null);
     // A handler's own error keeps its stable code and HTTP-like status.
-    let error = call(&api, SITE, "shortcuts.open", json!({"id": id}))
+    let error = call(&api, SITE, "shortcuts.open", json!({"path": {"id": id}}))
         .await
         .unwrap_err();
     assert_eq!(
@@ -199,12 +199,22 @@ async fn a_sensitive_scope_is_asked_once_and_allow_is_remembered() {
         .await
         .unwrap();
     assert_eq!(list["apps"][0]["id"], id);
-    call(&api, SITE, "installedApps.launch", json!({"id": id}))
-        .await
-        .unwrap();
-    call(&api, SITE, "installedApps.launch", json!({"id": id}))
-        .await
-        .unwrap();
+    call(
+        &api,
+        SITE,
+        "installedApps.launch",
+        json!({"path": {"id": id}}),
+    )
+    .await
+    .unwrap();
+    call(
+        &api,
+        SITE,
+        "installedApps.launch",
+        json!({"path": {"id": id}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(opener.launched.load(Ordering::SeqCst), 2);
     let cards = seen.lock().unwrap();
     assert_eq!(cards.len(), 1, "the card shows once");
@@ -220,7 +230,7 @@ async fn deny_rejects_the_call_and_is_remembered_without_asking_again() {
     let dir = tempfile::tempdir().unwrap();
     let (api, opener) = server(dir.path());
     let seen = answer_cards(&api, false);
-    let args = json!({"id": "app_0123456789abcdef"});
+    let args = json!({"path": {"id": "app_0123456789abcdef"}});
     let error = call(&api, SITE, "installedApps.launch", args.clone())
         .await
         .unwrap_err();
@@ -252,7 +262,7 @@ async fn an_unanswered_card_times_out_without_remembering_anything() {
         &api,
         SITE,
         "installedApps.launch",
-        json!({"id": "app_0123456789abcdef"}),
+        json!({"path": {"id": "app_0123456789abcdef"}}),
     )
     .await
     .unwrap_err();
@@ -278,7 +288,7 @@ async fn blocking_while_a_card_is_open_wins_over_allow() {
         &api,
         SITE,
         "installedApps.launch",
-        json!({"id": "app_0123456789abcdef"}),
+        json!({"path": {"id": "app_0123456789abcdef"}}),
     )
     .await
     .unwrap_err();
@@ -293,7 +303,7 @@ async fn events_are_polled_with_a_resume_id() {
     let waiting = {
         let api = api.clone();
         tokio::spawn(async move {
-            api.bridge_call(SITE, "events.poll", json!({"waitMs": 2000}))
+            api.bridge_call(SITE, "events.poll", json!({"body": {"waitMs": 2000}}))
                 .await
         })
     };
@@ -308,12 +318,12 @@ async fn events_are_polled_with_a_resume_id() {
         &api,
         SITE,
         "events.poll",
-        json!({"lastEventId": id, "waitMs": 50}),
+        json!({"body": {"lastEventId": id, "waitMs": 50}}),
     )
     .await
     .unwrap();
     assert_eq!(next["events"][0]["payload"]["reason"], "again");
-    let quiet = call(&api, SITE, "events.poll", json!({"waitMs": 30}))
+    let quiet = call(&api, SITE, "events.poll", json!({"body": {"waitMs": 30}}))
         .await
         .unwrap();
     assert_eq!(quiet["events"].as_array().unwrap().len(), 0);
@@ -327,4 +337,13 @@ fn path_segments_are_encoded_and_the_operation_list_has_no_token_or_grant_calls(
     assert!(!names
         .iter()
         .any(|n| n.starts_with("grants") || n.starts_with("connect")));
+}
+
+/// The host runs calls on a multi-threaded runtime.
+#[test]
+fn a_bridge_call_future_is_send() {
+    fn is_send<T: Send>(_: &T) {}
+    let api = ApiServer::new("internal".into());
+    let future = api.bridge_call(SITE, "profiles.list", Value::Null);
+    is_send(&future);
 }
