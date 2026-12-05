@@ -104,6 +104,16 @@ pub fn physical_rect(x: f64, y: f64, width: f64, height: f64, scale: f64) -> Nat
     }
 }
 
+/// The horizontal extent `(x, width)` of a page-area panel after leaving `left` and `right`
+/// logical pixels free, for a popover drawn over the page. Bad insets (negative, not a number) count
+/// as zero, and the panel never shrinks below one pixel.
+pub fn inset_span(x: f64, width: f64, left: f64, right: f64) -> (f64, f64) {
+    let clean = |value: f64| if value.is_finite() && value > 0.0 { value } else { 0.0 };
+    let left = clean(left).min((width - 1.0).max(0.0));
+    let right = clean(right).min((width - left - 1.0).max(0.0));
+    (x + left, (width - left - right).max(1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +179,22 @@ mod tests {
         .unwrap();
         assert_eq!(json["class"], "Edit");
         assert!(json.get("className").is_none());
+    }
+
+    #[test]
+    fn inset_span_leaves_room_on_either_side() {
+        assert_eq!(inset_span(0.0, 1000.0, 0.0, 0.0), (0.0, 1000.0));
+        assert_eq!(inset_span(0.0, 1000.0, 0.0, 372.0), (0.0, 628.0));
+        assert_eq!(inset_span(10.0, 1000.0, 300.0, 0.0), (310.0, 700.0));
+        assert_eq!(inset_span(0.0, 1000.0, 100.0, 200.0), (100.0, 700.0));
+    }
+
+    #[test]
+    fn inset_span_ignores_bad_insets_and_keeps_a_pixel() {
+        assert_eq!(inset_span(0.0, 500.0, -50.0, f64::NAN), (0.0, 500.0));
+        assert_eq!(inset_span(0.0, 500.0, f64::INFINITY, 0.0), (0.0, 500.0));
+        assert_eq!(inset_span(0.0, 500.0, 0.0, 9999.0), (0.0, 1.0));
+        assert_eq!(inset_span(0.0, 500.0, 9999.0, 9999.0), (499.0, 1.0));
+        assert_eq!(inset_span(0.0, 0.5, 10.0, 10.0), (0.0, 1.0));
     }
 }
