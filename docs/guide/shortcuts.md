@@ -43,7 +43,7 @@ The menu opens over the app without leaving it:
 | Local API, Updates, Fullscreen | Settings. |
 | About | Version, platform, updates, reinstall and links. See [Updates](./updates). |
 
-While the menu, the profile list or a dialog is open, the page is hidden so the popover is not covered by it, and it comes back when you close it. The keyboard works too: arrow keys move, Esc closes.
+While the menu or the profile list is open, the page stays visible and makes room beside the popover (in a very narrow window it hides instead). A dialog hides the page until you close it. The keyboard works too: arrow keys move, Esc closes. The menu has a single **Profile** row that shows the current profile and opens the list. The list ends with **Manage profiles…**, which opens the profile manager.
 
 ## Add a server
 

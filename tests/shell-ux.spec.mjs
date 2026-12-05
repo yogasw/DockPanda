@@ -1090,3 +1090,78 @@ test("a dialog opened from the menu still hides the page, and closing it shows i
     assert.equal(after.command, "show_active_panel");
   } finally { await close(); }
 });
+
+/* ---------- menu: one Profile row, a tidy order, scrolls on small windows ---------- */
+
+test("the menu has one Profile row with the current name, and the profile popover ends with Manage profiles", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.click("#menu-button");
+    assert.equal(await page.locator("#menu-profiles").count(), 0, "the separate Profiles row is gone");
+    const row = page.locator("#menu-profile-switch");
+    assert.equal((await row.locator("#menu-profile-label").textContent()).trim(), "Profile");
+    assert.ok((await row.locator("#menu-profile-name").textContent()).trim().length > 0, "the current profile name is shown on the right");
+    assert.equal(await row.locator(".menu-chevron").count(), 1, "a chevron marks the submenu");
+    assert.equal(await row.getAttribute("aria-haspopup"), "menu");
+    await row.click();
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    const last = await page.evaluate(() => [...document.querySelectorAll("#profile-pop > [role=menuitem]")].map((item) => item.id));
+    assert.deepEqual(last, ["profile-new", "profile-manage"], "New profile, then Manage profiles last");
+    await page.click("#profile-manage");
+    await page.waitForSelector("#profile-dialog[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-dialog", { state: "hidden" });
+  } finally { await close(); }
+});
+
+test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Escape returns to the menu button", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.click("#menu-button");
+    await page.focus("#menu-profile-switch");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    assert.ok(await page.evaluate(() => document.activeElement.closest("#profile-pop") !== null), "focus moves into the popover");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-pop", { state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "menu-button");
+  } finally { await close(); }
+});
+
+test("menu order: Home, Add server, Profile | app | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.focus(".card-open");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=panel]");
+    await page.waitForTimeout(200);
+    await page.click("#menu-button");
+    const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
+      .filter((node) => node.offsetParent !== null)
+      .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
+    assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
+    const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
+    assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
+  } finally { await close(); }
+});
+
+test("a short window keeps the whole menu reachable by scrolling it", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.setViewportSize({ width: 800, height: 360 });
+    await page.click("#menu-button");
+    await page.waitForTimeout(300);
+    const fit = await page.evaluate(() => {
+      const menu = document.querySelector("#menu");
+      const box = menu.getBoundingClientRect();
+      return { bottom: box.bottom, height: innerHeight, scrolls: menu.scrollHeight > menu.clientHeight, overflowY: getComputedStyle(menu).overflowY, overflowX: menu.scrollWidth > menu.clientWidth };
+    });
+    assert.ok(fit.bottom <= fit.height, "the menu stays inside the window");
+    assert.ok(fit.scrolls && fit.overflowY === "auto", "what does not fit scrolls inside the menu");
+    assert.equal(fit.overflowX, false, "no sideways scrolling");
+    await page.focus("#menu-about");
+    assert.ok(await page.evaluate(() => { const item = document.querySelector("#menu-about").getBoundingClientRect(); return item.bottom <= innerHeight + 1; }), "keyboard focus scrolls the last row into view");
+  } finally { await close(); }
+});

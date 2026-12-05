@@ -257,7 +257,8 @@ function showSettings(settings) {
 async function loadSettings() {
   $("#menu-settings-group").hidden = state.mobile;
   if (state.mobile) return;
-  try { showSettings(await invoke("get_settings")); } catch { $("#menu-settings-group").hidden = true; }
+  // The group also holds Fullscreen, so only the tray rows go when the host has no settings.
+  try { showSettings(await invoke("get_settings")); } catch { for (const [button] of Object.values(settingRows)) $(button).hidden = true; }
 }
 async function toggleSetting(key) {
   const [button] = settingRows[key];
@@ -428,7 +429,7 @@ window.addEventListener("blur", () => { if (openPop) closePopovers(false); });
 /* menu actions */
 $("#menu-home").addEventListener("click", goHome);
 $("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
-$("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton, null); });
+$("#profile-manage").addEventListener("click", () => { closePopovers(true); openProfileDialog(menuButton, null); });
 $("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
 $("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
 $("#menu-manifest").addEventListener("click", () => { closeMenu(); if (state.app) void openManifestDialog(state.app, menuButton); });

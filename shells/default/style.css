@@ -309,7 +309,7 @@ body.is-loading .progress { opacity: 1; }
 /* ---------- Popovers (menu, profile) ---------- */
 .popover {
   position: fixed; z-index: 30; top: 0; left: 0;
-  width: min(288px, calc(100vw - 24px)); max-height: calc(100vh - var(--toolbar-h) - 24px); overflow: auto;
+  width: min(288px, calc(100vw - 24px)); max-height: calc(100vh - var(--toolbar-h) - 24px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   padding: var(--space-2);
   background: var(--menu-bg); color: var(--menu-fg); border: 1px solid var(--menu-border); border-radius: var(--menu-radius);
   box-shadow: var(--menu-shadow);
@@ -324,6 +324,7 @@ body.is-loading .progress { opacity: 1; }
 .menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .menu-item .icon { color: var(--menu-muted); }
 .menu-item > span:not(.menu-state):not(.update-dot):not(.avatar) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-chevron { width: 14px; height: 14px; flex: none; rotate: -90deg; color: var(--menu-muted); }
 .menu-state { margin-left: auto; font-size: var(--text-sm); color: var(--menu-muted); }
 .menu-item[aria-checked="true"] .menu-state { color: var(--accent); font-weight: 600; }
 .menu-item[aria-checked="true"] .icon.check { color: var(--accent); }
