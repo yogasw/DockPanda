@@ -1,0 +1,11 @@
+{
+  "identifier": "panel-zoom",
+  "description": "A panel's page can zoom itself with the browser zoom keys. On macOS and Linux Tauri injects a script that calls set_webview_zoom from the page, and that call is refused without this permission. Windows uses the native WebView2 zoom control and needs nothing.",
+  "local": false,
+  "remote": {
+    "urls": ["https://*", "https://*:*", "http://*", "http://*:*"]
+  },
+  "webviews": ["panel-*"],
+  "permissions": ["core:webview:allow-set-webview-zoom"],
+  "platforms": ["macOS", "linux"]
+}
