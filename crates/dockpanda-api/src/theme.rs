@@ -79,9 +79,7 @@ pub async fn delete_theme(State(state): State<ApiState>) -> Response {
 
 impl ApiServer {
     fn theme_store(&self) -> Result<&std::sync::Arc<Mutex<Store>>, String> {
-        self.store
-            .get()
-            .ok_or("DockPanda is not ready".into())
+        self.store.get().ok_or("DockPanda is not ready".into())
     }
 
     /// Called with the stored theme after every change made through the API or

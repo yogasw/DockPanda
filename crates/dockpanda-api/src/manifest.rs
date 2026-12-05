@@ -273,9 +273,7 @@ pub async fn from_template(State(state): State<ApiState>, body: Bytes) -> Respon
 
 impl ApiServer {
     fn manifest_store(&self) -> Result<&std::sync::Arc<Mutex<Store>>, String> {
-        self.store
-            .get()
-            .ok_or("DockPanda is not ready".into())
+        self.store.get().ok_or("DockPanda is not ready".into())
     }
 
     /// Called with the shortcut id after every manifest change, so the host
