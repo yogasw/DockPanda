@@ -49,8 +49,11 @@
         "standalone": { "type": "boolean", "title": "Standalone", "description": "Opens the page as an installed app: no browser chrome where the host supports it.", "default": false, "x-widget": "toggle" },
         "addressBar": { "type": "boolean", "title": "Show address bar", "description": "Shows the address bar for this app.", "default": false, "x-widget": "toggle" },
         "fullscreen": { "type": "boolean", "title": "Open in fullscreen", "description": "Opens the app in fullscreen. Press Esc to leave.", "default": false, "x-widget": "toggle" },
-        "autoHideSidebar": { "type": "boolean", "title": "Auto-hide sidebar", "description": "Hides the app rail. Touch the left edge (the bottom edge on narrow windows) to reveal it.", "default": false, "x-widget": "toggle" },
-        "autoHideHeader": { "type": "boolean", "title": "Auto-hide header", "description": "Hides the header. Touch the top edge to reveal it, like Office's full mode.", "default": false, "x-widget": "toggle" },
+        "autoHideSidebar": { "type": "boolean", "title": "Auto-hide sidebar", "description": "Hides the app rail. Touch the left edge (the bottom edge on narrow windows) to reveal it.", "default": true, "x-widget": "toggle" },
+        "autoHideHeader": { "type": "boolean", "title": "Auto-hide header", "description": "Hides the header. Touch the top edge to reveal it, like Office's full mode.", "default": true, "x-widget": "toggle" },
+        "revealOnEdge": { "type": "boolean", "title": "Reveal on edge", "description": "Brings a hidden part of the window back when the pointer touches its edge. Applied by the shell in a later release.", "default": true, "x-widget": "toggle" },
+        "hideWindowControls": { "type": "boolean", "title": "Hide window controls", "description": "Hides the window buttons (minimize, maximize, close) until they are needed. Applied by the shell in a later release.", "default": true, "x-widget": "toggle" },
+        "hidePanelIcons": { "type": "boolean", "title": "Hide panel icons", "description": "Hides the icons of the other panels until they are needed. Applied by the shell in a later release.", "default": true, "x-widget": "toggle" },
         "startMinimized": { "type": "boolean", "title": "Start minimized", "description": "Declared for hosts that can start the app minimized. Stored; the built-in shell does not act on it yet.", "default": false, "x-widget": "toggle" }
       }
     },
@@ -86,7 +89,8 @@
       "properties": {
         "width": { "type": "integer", "title": "Width", "description": "Preferred window width.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
         "height": { "type": "integer", "title": "Height", "description": "Preferred window height.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
-        "closeToTray": { "type": "boolean", "title": "Close to tray", "description": "Closing the window hides it to the tray.", "default": false, "x-widget": "toggle" }
+        "closeToTray": { "type": "boolean", "title": "Close to tray", "description": "Closing the window hides it to the tray.", "default": false, "x-widget": "toggle" },
+        "pinchZoom": { "type": "boolean", "title": "Pinch zoom", "description": "Page zoom works like a normal browser: touchpad pinch, Ctrl+wheel, Ctrl+plus and Ctrl+minus zoom the page and Ctrl+0 resets it. Turn it off for a page that handles pinch itself and should never zoom. Applied when the app opens.", "default": true, "x-widget": "toggle" }
       }
     },
     "theme": {

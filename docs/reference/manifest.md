@@ -56,9 +56,14 @@ The manifest without its icon is limited to 64 KB.
 | `standalone` | `false` | Opens the page as an installed app: no browser chrome where the host supports it. |
 | `addressBar` | `false` | Shows the address bar for this app. |
 | `fullscreen` | `false` | Opens the app in fullscreen. Press Esc to leave. |
-| `autoHideSidebar` | `false` | Hides the app rail. Move the pointer to the left edge (the bottom edge on narrow windows) to reveal it; it hides again when the pointer leaves. |
-| `autoHideHeader` | `false` | Hides the header. Move the pointer to the top edge to reveal it. Like Office's full mode. |
+| `autoHideSidebar` | `true` | Hides the app rail. Move the pointer to the left edge (the bottom edge on narrow windows) to reveal it; it hides again when the pointer leaves. |
+| `autoHideHeader` | `true` | Hides the header. Move the pointer to the top edge to reveal it. Like Office's full mode. |
+| `revealOnEdge` | `true` | Brings a hidden part of the window back when the pointer touches its edge. Stored; the shell applies it in a later release. |
+| `hideWindowControls` | `true` | Hides the window buttons (minimize, maximize, close) until they are needed. Stored; the shell applies it in a later release. |
+| `hidePanelIcons` | `true` | Hides the icons of the other panels until they are needed. Stored; the shell applies it in a later release. |
 | `startMinimized` | `false` | Declared for hosts that can start the app minimized. The built-in shell stores it but does not act on it yet. |
+
+The chrome keys (`autoHideSidebar`, `autoHideHeader`, `revealOnEdge`, `hideWindowControls`, `hidePanelIcons`) are on unless a manifest says otherwise. A manifest that spells a key out keeps that value; only a key it leaves out takes the default. The manifest DockPanda returns always lists every key, so an app saved before a key existed shows the key with its default. To keep the rail and header visible, set `autoHideSidebar` and `autoHideHeader` to `false`.
 
 Unknown keys inside `display` are rejected, so a typo is reported instead of silently ignored.
 
@@ -93,8 +98,11 @@ The shell handles these keys while the shell has the keyboard focus, like `Ctrl+
 |---|---|---|
 | `width`, `height` | none | Preferred window size, whole numbers from 200 to 10000. |
 | `closeToTray` | `false` | Closing the window hides it to the tray. |
+| `pinchZoom` | `true` | Page zoom works like a normal browser in the app's panel: a touchpad pinch, Ctrl+wheel, Ctrl+plus and Ctrl+minus zoom the page and Ctrl+0 resets it. Set it to `false` for a page that must never zoom. The desktop host applies it when the app's panel opens (Windows today); reopen the app after changing it. |
 
-These are stored and returned for hosts that size a window per app. The built-in shell does not apply them yet; the global equivalents are under **Settings**.
+`width`, `height` and `closeToTray` are stored and returned for hosts that size a window per app. The built-in shell does not apply them yet; the global equivalents are under **Settings**.
+
+When a page is zoomed, the menu shows **Reset zoom** (Ctrl+0) in the app's group; it puts the page back to 100 %. With `pinchZoom` off there is no page zoom to reset.
 
 ## Unknown keys
 
@@ -166,7 +174,7 @@ The shell serves this file through `GET /v1/manifest/schema` and renders from it
 
 ### Behaviour registry
 
-What a setting *does* is wired separately, in a small registry in the shell keyed by field path (`shells/default/main.js`, `BEHAVIORS`). Today it wires `display.autoHideSidebar`, `display.autoHideHeader`, `display.fullscreen`, `shortcuts` and `theme`. A field with no entry is just stored, shown in the form, and exposed to the app through the SDK (`manifest.get(id)`), so a new setting can ship before any behaviour exists for it.
+What a setting *does* is wired separately, in a small registry in the shell keyed by field path (`shells/default/main.js`, `BEHAVIORS`). Today it wires `display.autoHideSidebar`, `display.autoHideHeader` (`display.revealOnEdge`, `display.hideWindowControls`, `display.hidePanelIcons` and `window.pinchZoom` are stored; the host applies `window.pinchZoom`), `display.fullscreen`, `shortcuts` and `theme`. A field with no entry is just stored, shown in the form, and exposed to the app through the SDK (`manifest.get(id)`), so a new setting can ship before any behaviour exists for it.
 
 ### The editor
 

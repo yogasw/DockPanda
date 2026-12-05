@@ -42,7 +42,7 @@ export function previewStore() {
   const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], grants: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
   if (location.hash.includes("seed")) {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
-    seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null }));
+    seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null, savedChrome: true }));
     seed.grants = [{ origin: "https://wick.example.com", name: "Wick", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 3, lastUsedAt: Math.floor(Date.now() / 1000) - 600, hasToken: true }, { origin: "https://board.example.com", name: "Team board", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 9, lastUsedAt: null, hasToken: false }, { origin: "local:backup-script", name: "Backup script", local: true, createdAt: Math.floor(Date.now() / 1000) - 7200, lastUsedAt: Math.floor(Date.now() / 1000) - 86400 * 2, hasToken: true }];
     seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
     seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
@@ -66,10 +66,12 @@ const PREVIEW_TEMPLATES = [
   { id: "kiosk", name: "Kiosk / fullscreen", description: "Fullscreen with the rail and header hidden until the pointer touches the edge.", manifest: { schema: "dockpanda.manifest/v1", name: "Kiosk", display: { standalone: true, fullscreen: true, autoHideSidebar: true, autoHideHeader: true }, shortcuts: [{ key: "F11", action: "fullscreen" }, { key: "Ctrl+Shift+H", action: "toggleHeader" }, { key: "Ctrl+Shift+B", action: "toggleSidebar" }] } },
   { id: "chat-app", name: "Chat app with unread badge", description: "Shows an unread dot in the rail and stays in the tray when the window closes.", manifest: { schema: "dockpanda.manifest/v1", name: "Chat", isolated: true, display: { standalone: true }, window: { closeToTray: true }, permissions: ["notifications"], shortcuts: [{ key: "Ctrl+R", action: "reload" }], extensions: { unreadBadge: true } } },
 ];
-const DISPLAY_KEYS = ["standalone", "addressBar", "fullscreen", "autoHideSidebar", "autoHideHeader", "startMinimized"];
+const DISPLAY_KEYS = ["standalone", "addressBar", "fullscreen", "autoHideSidebar", "autoHideHeader", "revealOnEdge", "hideWindowControls", "hidePanelIcons", "startMinimized"];
+// Keys that are on when a manifest leaves them out; keep in step with the schema defaults.
+const DISPLAY_DEFAULT_ON = ["autoHideSidebar", "autoHideHeader", "revealOnEdge", "hideWindowControls", "hidePanelIcons"];
 function previewNormalizeManifest(input) {
-  const display = Object.fromEntries(DISPLAY_KEYS.map((key) => [key, Boolean(input.display && input.display[key])]));
-  return { ...input, schema: "dockpanda.manifest/v1", display, shortcuts: input.shortcuts ?? [], window: { closeToTray: false, ...(input.window ?? {}) }, permissions: input.permissions ?? [] };
+  const display = Object.fromEntries(DISPLAY_KEYS.map((key) => [key, input.display && input.display[key] != null ? Boolean(input.display[key]) : DISPLAY_DEFAULT_ON.includes(key)]));
+  return { ...input, schema: "dockpanda.manifest/v1", display, shortcuts: input.shortcuts ?? [], window: { closeToTray: false, pinchZoom: true, ...(input.window ?? {}) }, permissions: input.permissions ?? [] };
 }
 function previewValidateManifest(input) {
   const errors = [];
@@ -86,10 +88,11 @@ function previewValidateManifest(input) {
   const warnings = Object.keys(input).filter((key) => !known.includes(key)).map((key) => ({ pointer: `/${key}`, message: "unknown key, kept as it is" }));
   return { valid: true, errors: [], warnings, manifest: previewNormalizeManifest(input) };
 }
+// Sample apps stand for apps saved before the chrome keys existed: their manifests spell the rail and header out as shown.
 function previewManifestOf(item, data) {
   if (item.manifest) return item.manifest;
   const profile = data.profiles.find((candidate) => candidate.id === item.profileId);
-  return previewNormalizeManifest({ name: item.name, url: item.url, profile: profile ? profile.name : "default", ...(item.icon ? { icon: item.icon } : {}), ...(item.themeColor ? { themeColor: item.themeColor } : {}), display: { standalone: Boolean(item.standalone), addressBar: Boolean(item.showAddressBar), fullscreen: Boolean(item.fullscreen) } });
+  return previewNormalizeManifest({ name: item.name, url: item.url, profile: profile ? profile.name : "default", ...(item.icon ? { icon: item.icon } : {}), ...(item.themeColor ? { themeColor: item.themeColor } : {}), display: { standalone: Boolean(item.standalone), addressBar: Boolean(item.showAddressBar), fullscreen: Boolean(item.fullscreen), ...(item.savedChrome ? { autoHideSidebar: false, autoHideHeader: false } : {}) } });
 }
 function previewApplyManifest(data, item, manifest) {
   const profile = manifest.isolated ? { id: `p${Date.now()}`, name: `app-${manifest.name.toLowerCase().replace(/\W+/g, "-")}` } : data.profiles.find((candidate) => candidate.name === manifest.profile) ?? data.profiles[0];
@@ -177,6 +180,9 @@ export async function previewInvoke(command, args = {}) {
       previewSave();
       return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
     }
+    // Page zoom of the active panel: a test sets window.__previewZoom to a factor; a real host reports null when it cannot tell.
+    case "active_panel_zoom": return typeof window.__previewZoom === "number" ? window.__previewZoom : null;
+    case "reset_active_zoom": window.__previewZoom = 1; return null;
     case "get_theme": return previewTheme();
     case "set_theme_mode": data.theme = { ...previewTheme(), mode: args.mode }; previewSave(); return data.theme;
     case "reset_theme": data.theme = undefined; previewSave(); return previewTheme();

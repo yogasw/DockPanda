@@ -104,8 +104,11 @@
               "standalone": true,
               "addressBar": false,
               "fullscreen": false,
-              "autoHideSidebar": false,
-              "autoHideHeader": false,
+              "autoHideSidebar": true,
+              "autoHideHeader": true,
+              "revealOnEdge": true,
+              "hideWindowControls": true,
+              "hidePanelIcons": true,
               "startMinimized": false
             },
             "shortcuts": [
@@ -115,7 +118,8 @@
               }
             ],
             "window": {
-              "closeToTray": false
+              "closeToTray": false,
+              "pinchZoom": true
             },
             "permissions": [
               "theme"
@@ -232,8 +236,11 @@
             "standalone": true,
             "addressBar": false,
             "fullscreen": false,
-            "autoHideSidebar": false,
-            "autoHideHeader": false,
+            "autoHideSidebar": true,
+            "autoHideHeader": true,
+            "revealOnEdge": true,
+            "hideWindowControls": true,
+            "hidePanelIcons": true,
             "startMinimized": false
           },
           "shortcuts": [
@@ -243,7 +250,8 @@
             }
           ],
           "window": {
-            "closeToTray": false
+            "closeToTray": false,
+            "pinchZoom": true
           },
           "permissions": [
             "theme"
@@ -292,7 +300,10 @@
             "addressBar": false,
             "fullscreen": false,
             "autoHideSidebar": true,
-            "autoHideHeader": false,
+            "autoHideHeader": true,
+            "revealOnEdge": true,
+            "hideWindowControls": true,
+            "hidePanelIcons": true,
             "startMinimized": false
           },
           "shortcuts": [
@@ -302,7 +313,8 @@
             }
           ],
           "window": {
-            "closeToTray": false
+            "closeToTray": false,
+            "pinchZoom": true
           },
           "permissions": [
             "theme"
@@ -390,7 +402,10 @@
             "addressBar": false,
             "fullscreen": true,
             "autoHideSidebar": true,
-            "autoHideHeader": false,
+            "autoHideHeader": true,
+            "revealOnEdge": true,
+            "hideWindowControls": true,
+            "hidePanelIcons": true,
             "startMinimized": false
           },
           "shortcuts": [
@@ -400,7 +415,8 @@
             }
           ],
           "window": {
-            "closeToTray": false
+            "closeToTray": false,
+            "pinchZoom": true
           },
           "permissions": [
             "theme"
@@ -485,7 +501,10 @@
             "addressBar": false,
             "fullscreen": true,
             "autoHideSidebar": true,
-            "autoHideHeader": false,
+            "autoHideHeader": true,
+            "revealOnEdge": true,
+            "hideWindowControls": true,
+            "hidePanelIcons": true,
             "startMinimized": false
           },
           "shortcuts": [
@@ -495,7 +514,8 @@
             }
           ],
           "window": {
-            "closeToTray": false
+            "closeToTray": false,
+            "pinchZoom": true
           },
           "permissions": [
             "theme"
