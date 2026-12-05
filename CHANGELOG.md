@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Page pinch zoom and several display settings now default to enabled in the manifest. ([#79](https://github.com/yogasw/DockPanda/pull/79))
-- The app page is now shrunk instead of hidden when the three-dot menu is opened, and the menu itself has been reorganized and redesigned. ([#77](https://github.com/yogasw/DockPanda/pull/77))
+- feat(shell): correct panel offset and edge reveal for auto-hidden bars ([#81](https://github.com/yogasw/DockPanda/pull/81))
+- Page pinch zoom is now enabled by default through a new manifest key, and several display settings now default to true with new stored-only keys added. ([#79](https://github.com/yogasw/DockPanda/pull/79))
+- Opening the three-dot menu now shrinks the active app page instead of hiding it, and redesigns the menu structure. ([#77](https://github.com/yogasw/DockPanda/pull/77))
 
 ## v0.4.2 (2026-12-05)
 
