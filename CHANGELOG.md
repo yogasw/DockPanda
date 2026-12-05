@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- chore: bump version to 0.5.0 ([3b659f1](https://github.com/yogasw/DockPanda/commit/3b659f12ee3af18a4d1c6c136195d2c45c7b68ac))
+- style: rustfmt ([1d61c47](https://github.com/yogasw/DockPanda/commit/1d61c4748cbb4272d7c0b3f6086c77497ebf2eb4))
+- docs: rewrite or remove examples and pages that described the old loopback API, tokens and pairing ([339cfea](https://github.com/yogasw/DockPanda/commit/339cfeaf0c495f52fbbabd70d0c3ebb4577da2e0))
+- ci: startup, emulator and installer smoke no longer depend on the removed local server ([2366cde](https://github.com/yogasw/DockPanda/commit/2366cdee133046477d9a0897bcedbbc14bef32cc))
+- feat(host): fill and serve an app's offline copy, with a header badge and Clear offline cache ([cdc1378](https://github.com/yogasw/DockPanda/commit/cdc1378bb7963f0c0fee7439c324e7043770ed16))
+- feat(core): remember where a redirecting start page ended up ([7b82edb](https://github.com/yogasw/DockPanda/commit/7b82edb572f94be4eca113b03d9adec91ddadd7c))
+- feat(api): page report of loaded files and host-side offline fill ([84126f2](https://github.com/yogasw/DockPanda/commit/84126f289c4a5462baef13f198ddb53dc63a48cc))
+- feat(core): offline fill planning, copy addressing and storage rules ([6981fc4](https://github.com/yogasw/DockPanda/commit/6981fc49437b0ddb2f997571fb5b2d77945e19bf))
+- feat(core): per-app offline copy switch in the manifest (window.offlineCache, default on) ([e2075d7](https://github.com/yogasw/DockPanda/commit/e2075d716acbc130e4a8000efd912f433bb0ee77))
+- feat: Connecting… and offline states, SDK network state, docs for offline and the in-app SDK ([c8f829c](https://github.com/yogasw/DockPanda/commit/c8f829c5e151155a234e50287284ddb3e15d0d9b))
+- feat(host): probe an app's server and report the connection state ([aa67ce4](https://github.com/yogasw/DockPanda/commit/aa67ce450f15941c6692c2cf8593303938af2d69))
+- feat(api): network.get and network.changed from the host's connection state ([ec39195](https://github.com/yogasw/DockPanda/commit/ec391953cf54e8b0636b200f6b2657975acf2bc9))
+- feat(core): offline cache rules and connection state ([1ed453c](https://github.com/yogasw/DockPanda/commit/1ed453cc86df32e835460d54268521c2e70c6823))
+- docs(contracts): the operations description no longer mentions tokens, pairing or a server ([0088512](https://github.com/yogasw/DockPanda/commit/0088512fac65159315a38eae33494249cfccfec4))
+- refactor: remove the old token, grant and pairing code ([e44c2a2](https://github.com/yogasw/DockPanda/commit/e44c2a2b173f00d893c1ac87fb63bf5faebdede1))
+- feat(shell): This site toggle in the menu; single Allow / Don't allow card ([4f45f7e](https://github.com/yogasw/DockPanda/commit/4f45f7e2b14e05ca07a6ed388b38c32422e674f2))
+- refactor(core,api,host): one decision per origin, asked once ([166d38b](https://github.com/yogasw/DockPanda/commit/166d38bfcc62881b42fddad76fa9222732f9b226))
+- docs: describe the in-app SDK, bridge operations and Site permissions ([2edd454](https://github.com/yogasw/DockPanda/commit/2edd454687af6a2aa5e4bfad276ed11a2d47e03f))
+- feat: drop the loopback server and token screens; add Site permissions ([52c8439](https://github.com/yogasw/DockPanda/commit/52c84394f4d8238c056e2cd33aec2800ee0f980c))
+- feat(sdk): call the in-app bridge directly; no endpoint, token or pairing ([e001a1c](https://github.com/yogasw/DockPanda/commit/e001a1c657c955442d8bee2d1572ef94b1d8b26f))
+- feat(host): inject window.dockpanda into every page and answer its calls in-process ([8f90197](https://github.com/yogasw/DockPanda/commit/8f901978a8763806be4c11eca186b3831bd7474d))
+- feat(api): in-process bridge commands with per-origin permissions ([3b0b09f](https://github.com/yogasw/DockPanda/commit/3b0b09fe293b63c638a7a2fcb816ce8ea157ea99))
+- feat(core): per-origin permission store for in-app pages ([c2d6230](https://github.com/yogasw/DockPanda/commit/c2d62300a218118fbfdff8d59e6bb257b245829d))
+
+## v0.4.5 (2026-12-05)
+
 - chore: bump version to 0.4.5 ([f137995](https://github.com/yogasw/DockPanda/commit/f1379951bb62a6e691dae6d1077de40cbcba6657))
 - style(core): collapse a nested condition flagged by clippy ([ca13369](https://github.com/yogasw/DockPanda/commit/ca13369d1d6a11df0d2554b6586118b5e3142187))
 - feat(shell): per-app profiles; the header profile is the main window's only ([2f3ab35](https://github.com/yogasw/DockPanda/commit/2f3ab35d1bc329aa121cfd10b67a4742abbce84d))
@@ -15,7 +41,20 @@
 - feat(sdk): installedApps client, connect scopes and a contract fixture ([9de2df7](https://github.com/yogasw/DockPanda/commit/9de2df73c8a19110f3631e112a54e5c55aa93d13))
 - feat(api): list and launch installed apps behind an apps.launch scope ([6d817e3](https://github.com/yogasw/DockPanda/commit/6d817e32804d0be3ab8cba85e502aa4d3d4ca60f))
 - feat(core): installed app catalog and permission scopes for grants ([dcfa7d8](https://github.com/yogasw/DockPanda/commit/dcfa7d83d3e5e162b66bb813d3876bbb5134bab4))
-- Release notes now include instructions on how to bypass macOS Gatekeeper to open the application. ([#97](https://github.com/yogasw/DockPanda/pull/97))
+- Release notes now include a macOS section explaining that the app is ad-hoc signed and unnotarized, along with a terminal command and link to bypass Gatekeeper. ([#97](https://github.com/yogasw/DockPanda/pull/97))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.4.4...v0.4.5)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.4.4 (2026-12-05)
 
