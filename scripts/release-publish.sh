@@ -57,7 +57,7 @@ if [[ $draft != false ]]; then
       printf '## %s (%s)\n\n' "$tag" "$(date -u +%F)"
       python3 scripts/release-notes.py "$base" "$frozen" "$GITHUB_REPOSITORY" --resolve-prs
       if [[ -n $previous ]]; then
-        printf '\n[Bandingkan perubahan](https://github.com/%s/compare/%s...%s)\n' "$GITHUB_REPOSITORY" "$previous" "$tag"
+        printf '\n[Compare changes](https://github.com/%s/compare/%s...%s)\n' "$GITHUB_REPOSITORY" "$previous" "$tag"
       fi
     } > "$work/notes.md"
     gh release create "$tag" --target "$head" --title "$tag" --notes-file "$work/notes.md" --draft

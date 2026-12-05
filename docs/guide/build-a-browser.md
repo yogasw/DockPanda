@@ -5,7 +5,7 @@ DockPanda can be the only browser you use. A web dashboard (your own, or a hoste
 You need:
 
 - DockPanda desktop with the Local API running.
-- A dashboard page served from an origin you control, [paired](./pair-a-website) with DockPanda.
+- A dashboard page served from an origin you control, [connected](./connect-a-site) to DockPanda.
 - The [SDK](../reference/sdk), or plain `fetch` against the [Local API](../reference/api).
 
 ## The model
@@ -24,7 +24,7 @@ DockPanda does not draw any chrome for these panels. The dashboard is itself a p
 
 A page needs the endpoint and token to call the API. Copying a token by hand is awkward, so DockPanda hands it over when it opens the dashboard.
 
-1. Pair the dashboard's origin (**Local API → Paired websites**, or `PUT /v1/origins`).
+1. Connect the dashboard's origin once: call `DockPanda.connect({ name })` from the page and click **Allow** (see [Connect a site or app](./connect-a-site)).
 2. Create a shortcut for the dashboard with `dashboard: true`:
 
    ```js
@@ -46,13 +46,13 @@ A page needs the endpoint and token to call the API. Copying a token by hand is 
 
 ### Security model
 
-- **Two conditions, both required.** The panel must come from a shortcut with `dashboard: true`, and the page's `location.origin` must equal a paired origin. The origin check runs **inside the injected script, before anything is defined**, on every document load. A dashboard that redirects to another site loses the bridge on that document.
+- **Two conditions, both required.** The panel must come from a shortcut with `dashboard: true`, and the page's `location.origin` must equal a connected origin. The origin check runs **inside the injected script, before anything is defined**, on every document load. A dashboard that redirects to another site loses the bridge on that document.
 - **Main frame only.** The script runs in the top-level document of that panel, not in iframes, so an embedded third-party frame never sees it.
 - **The object is frozen, not enumerable and not configurable.** Page code cannot replace or delete it, and it does not show up in `Object.keys(window)`.
-- **No new power.** A page on a paired origin could already call the API with the token. The bridge only saves copying it. It is the same bearer token, and rotating it in **Local API** settings revokes it.
-- **Pair only sites you control.** Anything running on a paired origin, including its third-party scripts, can read the token and drive DockPanda. Treat pairing like granting that site your workspace.
+- **No new power.** A page on a connected origin could already call the API with its own key. The bridge only saves the Allow click. It is the master bearer token, and replacing it under **Connected apps → Advanced (for developers)** revokes it.
+- **Connect only sites you control.** Anything running on a connected origin, including its third-party scripts, can read the token and drive DockPanda. Treat Allow like granting that site your workspace.
 - **Pages you browse get nothing.** The panels your dashboard opens are ordinary remote pages with no access to DockPanda's commands or the API token. DockPanda reads their title, URL and new-window requests through native hooks, not by running code for the page.
-- **Snapshots.** The paired origins and the token are captured when the panel opens. After you change pairing or rotate the token, reopen the dashboard shortcut.
+- **Snapshots.** The connected origins and the token are captured when the panel opens. After you connect a site, disconnect one or replace the token, reopen the dashboard shortcut.
 - Mobile (Android and iOS) runs in single-page mode and has no panels, so there is no bridge there.
 
 ## Windows and stacking
@@ -131,7 +131,7 @@ Only `http` and `https` URLs are honored.
 
 ## A complete small example
 
-One HTML page: windows with tabs, an address bar, a new-window button, and tabs opened from new-window events. It assumes the page is served from a paired origin and opened from a `dashboard: true` shortcut. It keeps one window per call to `newWindow()` and stacks windows by `z`.
+One HTML page: windows with tabs, an address bar, a new-window button, and tabs opened from new-window events. It assumes the page is served from a connected origin and opened from a `dashboard: true` shortcut. It keeps one window per call to `newWindow()` and stacks windows by `z`.
 
 ```html
 <!doctype html>
@@ -251,7 +251,7 @@ After `panels.close(id)`, send a layout that no longer lists that panel, or the 
 
 ## Checklist
 
-- [ ] Dashboard origin paired; dashboard opened from a shortcut with `dashboard: true`.
+- [ ] Dashboard origin connected; dashboard opened from a shortcut with `dashboard: true`.
 - [ ] Every layout lists every panel, uses `revision + 1`, and gives overlapping visible panels different `z`.
 - [ ] You subscribed to `/v1/events` before pages can open windows, so `panel.newWindow` reaches you instead of a fallback panel.
 - [ ] You checked stacking on each platform you ship to.

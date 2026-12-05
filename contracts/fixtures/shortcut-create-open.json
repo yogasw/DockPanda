@@ -1,0 +1,32 @@
+{
+  "description": "Create a shortcut, then open it. The ID from the first response is reused in the second request.",
+  "steps": [
+    {
+      "sdk": { "call": "shortcuts.create", "args": [{ "name": "Office", "url": "https://example.com/app" }] },
+      "request": { "method": "POST", "path": "/v1/shortcuts", "body": { "name": "Office", "url": "https://example.com/app" } },
+      "response": {
+        "status": 201,
+        "body": {
+          "id": "$uuid",
+          "kind": "web",
+          "name": "Office",
+          "url": "https://example.com/app",
+          "profileId": "$uuid",
+          "fullscreen": false,
+          "iconId": null,
+          "dashboard": false,
+          "icon": null,
+          "themeColor": null,
+          "standalone": false,
+          "showAddressBar": false
+        }
+      },
+      "capture": { "shortcutId": "id" }
+    },
+    {
+      "sdk": { "call": "shortcuts.open", "args": ["${shortcutId}"] },
+      "request": { "method": "POST", "path": "/v1/shortcuts/${shortcutId}/open" },
+      "response": { "status": 200, "body": { "windowId": "win-test", "profile": "default" } }
+    }
+  ]
+}

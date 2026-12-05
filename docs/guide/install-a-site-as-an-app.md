@@ -1,19 +1,20 @@
 # Install a site as an app
 
-Any website can become an app in DockPanda: it gets its own icon and color on the start page, opens without an address bar, and can keep its own cookies and sign-ins. Nothing is installed on the site's side. DockPanda only reads what the site already publishes.
+Any website can become an app in DockPanda: it gets its own icon and color on the start page, opens without an address bar by default, and can keep its own cookies and sign-ins. Nothing is installed on the site's side. DockPanda only reads what the site already publishes.
 
 ## In the launcher
 
 1. Choose **Add server** and type the address, for example `mail.example.com`.
 2. Press Enter, or move to the next field. DockPanda loads the page and shows what it found: the icon, the name, and whether the site is a web app (it has a Web App Manifest) or a plain website. The name field fills in for you, and you can still change it.
 3. Choose how it opens:
-   - **Open as app (no address bar)** is on by default when the site asks for `standalone`, `minimal-ui` or `fullscreen` display. The toolbar then shows the app's name and icon instead of the address bar, with back, forward and reload kept. Press **Ctrl+L**, or the globe button, to bring the address bar back for that session.
    - **Separate profile** creates a profile named `app-<name>` for this app only (`app-<name>-2` when the name is taken). Its cookies and sign-ins are not shared with any other site.
+   - **Create desktop shortcut** (on by default) adds an icon to your desktop that opens straight into the app. See [Desktop shortcuts](./shortcuts#desktop-shortcuts).
+   - **Show address bar** (off by default). An app opens like an app, with its name, icon and profile in the header and no address field. Turn it on here, or later from the ⋮ menu inside the app. **Ctrl+L** shows it too. The choice is remembered per app.
 4. **Save** or **Save & open**.
 
 If the site cannot be read (offline, blocked, too large), the dialog says so and you can still add it as a normal server.
 
-On the start page the tile shows the real icon on the site's theme color. A small window symbol marks apps that open without the address bar.
+The app appears in the rail on the left and on the start page with its real icon on the site's theme color.
 
 ## From code
 
@@ -28,16 +29,19 @@ await client.shortcuts.create({
   url: found.startUrl,
   icon: found.icon ?? undefined,
   themeColor: found.themeColor ?? undefined,
-  standalone: ["standalone", "minimal-ui", "fullscreen"].includes(found.display),
+  standalone: true,
+  showAddressBar: false,
   isolated: true
 });
 ```
 
 The fetch is done by DockPanda, not by your page, so it works for sites that do not allow cross-origin requests. See [`POST /v1/apps/inspect`](../reference/api#post-v1-apps-inspect) for the exact limits and the icon rules.
 
-## What `standalone` means
+## What `standalone` and `showAddressBar` mean
 
-`standalone` is a stored preference. The built-in launcher honors it by hiding the address bar. A custom shell or dashboard that draws its own chrome reads `GET /v1/shortcuts` and decides for itself, for example by hiding its toolbar. The page's own window is not changed, and OS shortcuts that open an app in a window of its own are not part of this release.
+Both are stored preferences. `standalone` marks the shortcut as an installed app (use the manifest's `display` as a hint). In the built-in launcher every saved app opens without an address bar, and `showAddressBar` turns it on for that app. A custom shell or dashboard that draws its own chrome reads `GET /v1/shortcuts` and decides for itself. The page's own window is not changed: apps open inside DockPanda, and the OS shortcut starts DockPanda on that app.
+
+An app can also get its own profile from code: send `isolated: true` when creating it, or `{ "isolated": true }` in a `PATCH` to move an existing app to a new profile named `app-<name>`. `{ "profile": "work" }` moves it to an existing one. Open the shortcut again to apply it to the panel.
 
 ## Limits
 

@@ -1,0 +1,10 @@
+{
+  "description": "A layout batch with a stale revision is refused as a whole.",
+  "steps": [
+    {
+      "sdk": { "call": "panels.setLayout", "args": [{ "revision": 2, "items": [] }] },
+      "request": { "method": "PATCH", "path": "/v1/panels/layout", "body": { "revision": 2, "items": [] } },
+      "response": { "status": 409, "body": { "error": { "code": "revision_conflict", "message": "$string" } } }
+    }
+  ]
+}

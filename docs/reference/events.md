@@ -19,10 +19,10 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | Field | Type | |
 |---|---|---|
 | `id` | UUID | Unique event ID. Use it to resume. |
-| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title` or `panel.newWindow`. |
+| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title`, `panel.newWindow`, `panel.badge`, `panel.notification`, `window.fullscreen` or `capabilities.changed`. |
 | `timestamp` | number | Unix time in **milliseconds**. |
-| `profileId` | UUID | Profile that owns the panel. |
-| `panelId` | string | Panel the event refers to. |
+| `profileId` | UUID | Profile that owns the panel. Absent on `window.fullscreen` and `capabilities.changed`. |
+| `panelId` | string | Panel the event refers to. Absent on `window.fullscreen` and `capabilities.changed`. |
 | `payload` | object | Event details; the shape depends on `type` (see below). |
 
 ## Event types
@@ -39,6 +39,10 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | `panel.navigated` | | A panel committed a navigation. `payload`: `{ "url": "https://…" }`. Redirects emit one event per hop; `history.pushState` changes inside a page do not emit one. |
 | `panel.title` | | A panel's document title changed. `payload`: `{ "title": "…" }`. Not repeated for an identical title. |
 | `panel.newWindow` | | A page called `window.open` or followed a `target="_blank"` link. `payload`: `{ "url": "https://…", "disposition": "tab" }`. |
+| `panel.badge` | | A panel's unread count changed. `payload`: `{ "count": 3 }`. See [Badges](#badges). |
+| `panel.notification` | | A page created a web `Notification`. `payload`: `{ "title": "…", "body": "…" }`. See [Notifications](#notifications). |
+| `window.fullscreen` | | The launcher window entered or left fullscreen. `payload`: `{ "enabled": true }`, the actual state after the OS transition. |
+| `capabilities.changed` | | The set of available [capabilities](./capabilities) changed. `payload`: `{ "reason": "…" }`. Read `GET /v1/capabilities` again. |
 
 `panel.navigated`, `panel.title` and `panel.newWindow` carry the data in `payload` and the panel in the envelope's `panelId`. The current URL and title are also on the [panel descriptor](./api#panels).
 
@@ -51,7 +55,15 @@ DockPanda never opens the operating system's browser for a page. When a page ask
 
 Only `http` and `https` URLs are honored; any other scheme is dropped. See [Build your own in-app browser](../guide/build-a-browser).
 
-Notification, badge and audio events are planned; see [Capabilities](./capabilities).
+### Badges
+
+`panel.badge` is derived from the page title that `panel.title` already reports: a title that starts with `(N) ` or `[N] ` (for example `(3) Inbox`) means N unread items. The event is sent only when the count changes, and `count` is `0` once the prefix disappears. A panel that never had a prefix emits nothing, and closing a panel forgets its count.
+
+### Notifications
+
+Every panel wraps `window.Notification` so that creating a notification is also reported as `panel.notification`. The page still gets its own `Notification` object and behaves as it did before. Only `title` and `body` are reported (truncated to 200 and 600 characters), and a page is limited to 20 reports a minute. The event is a report from an untrusted page, not a confirmed OS banner: treat the text as untrusted input. Notifications raised through a service worker are not reported yet.
+
+Audio events are planned; see [Capabilities](./capabilities).
 
 ## Reconnect and replay
 
