@@ -53,7 +53,7 @@
         <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
         <span class="identity-name" id="identity-name">Home</span>
       </div>
-      <button class="chip-btn" id="profile-chip" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-pop" title="Profile">
+      <button class="chip-btn" id="profile-chip" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="profile-pop" title="Profile">
         <span class="avatar" id="profile-avatar" aria-hidden="true">d</span>
         <span class="chip-label" id="profile-label">default</span>
         <svg class="icon caret" aria-hidden="true"><use href="#i-chevron"/></svg>
@@ -77,6 +77,7 @@
       <button class="menu-item" role="menuitem" type="button" id="menu-home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-profile-switch" aria-haspopup="menu"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span id="menu-profile-label">Profile</span><span class="menu-state" id="menu-profile-name"></span></button>
       <div id="menu-app-group" hidden>
         <hr class="menu-sep">
         <p class="menu-label" id="menu-app-label">This app</p>
