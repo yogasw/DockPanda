@@ -127,6 +127,11 @@ The bar above the page: app name, back/forward/reload, address field, three-dot 
 | `--header-shadow` | `none` | Shadow of the header (`none` by default). |
 | `--header-ring` | `var(--surface)` | Ring around the update dot; set it to the header color when the header is solid. |
 | `--address-bg` | `var(--surface-2)` | Fill of the address field and profile chip in the header. |
+| `--offline-badge-bg` | `var(--accent-soft)` | Fill of the "Offline copy" badge shown in the header while an app's offline copy is in front. |
+| `--offline-badge-fg` | `var(--text)` | Text color of that badge. |
+| `--offline-badge-border` | `var(--accent)` | Outline of that badge. |
+| `--offline-badge-dot` | `var(--accent)` | The pulsing dot in that badge. |
+| `--offline-badge-radius` | `999px` | Corner radius of that badge. |
 
 ### Rail
 

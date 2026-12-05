@@ -40,6 +40,11 @@
   --header-muted: var(--muted); /* back, forward and reload icons */
   --header-hover-bg: var(--surface-2); /* hover and pressed fill of header buttons */
   --header-ring: var(--surface); /* ring around the update dot; match a solid header */
+  --offline-badge-bg: var(--accent-soft); /* "Offline copy" badge in the header */
+  --offline-badge-fg: var(--text);
+  --offline-badge-border: var(--accent);
+  --offline-badge-dot: var(--accent);
+  --offline-badge-radius: 999px;
   --rail-bg: var(--surface);
   --rail-fg: var(--muted);
   --rail-fg-hover: var(--text);
@@ -269,6 +274,12 @@ body.panel-icons-hidden .panel-icon, body.window-controls-hidden .window-control
 .identity-icon img { width: 20px; height: 20px; object-fit: contain; display: block; }
 .identity-name { font-weight: 650; font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar-spacer { flex: 1; min-width: 0; }
+.offline-badge { display: inline-flex; align-items: center; gap: var(--space-2); flex: 0 1 auto; min-width: 0; height: calc(var(--control) - var(--space-2)); padding: 0 var(--space-3); font: inherit; font-size: var(--text-sm); color: var(--offline-badge-fg); background: var(--offline-badge-bg); border: 1px solid var(--offline-badge-border); border-radius: var(--offline-badge-radius); cursor: pointer; }
+.offline-badge[hidden] { display: none; }
+.offline-badge > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offline-badge-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--offline-badge-dot); }
+@media (prefers-reduced-motion: no-preference) { .offline-badge-dot { animation: offline-pulse 1.4s ease-in-out infinite; } }
+@keyframes offline-pulse { 50% { opacity: .35; } }
 .nav-group { display: flex; gap: 2px; flex: none; }
 .icon-btn {
   width: var(--control); height: var(--control); flex: none;

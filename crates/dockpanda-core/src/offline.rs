@@ -26,6 +26,9 @@ pub const DEFAULT_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Most files kept per profile.
 pub const MAX_ENTRIES: usize = 400;
+/// The host name WebView2 gives the offline copy's private scheme (`dpcache`);
+/// the other webviews use `dpcache://localhost`.
+pub const SNAPSHOT_SCHEME_HOST: &str = "dpcache.localhost";
 /// Most remembered redirects of start pages per profile.
 pub const MAX_ALIASES: usize = 64;
 

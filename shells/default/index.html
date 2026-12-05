@@ -70,6 +70,7 @@
         <input id="address" type="text" inputmode="url" enterkeyhint="go" placeholder="Search or enter a web address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false">
       </form>
       <span class="toolbar-spacer" id="toolbar-spacer"></span>
+      <button data-part="offline-badge" class="offline-badge" id="offline-badge" type="button" hidden title="Showing an offline copy. Click to try the server now."><span class="offline-badge-dot" aria-hidden="true"></span><span id="offline-badge-text">Offline copy</span></button>
       <div class="nav-group panel-icon" role="group" aria-label="Navigation" id="nav-group">
         <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
         <button class="icon-btn nav-forward" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
@@ -94,6 +95,7 @@
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-address"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Show address bar</span><span class="menu-state" id="menu-address-state"></span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-app-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles of this app…</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-desktop"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Create desktop shortcut</span></button>
+        <button class="menu-item" role="menuitem" type="button" id="menu-clear-offline" title="Forget the copies of apps this profile kept for offline use"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Clear offline cache</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-reset-zoom" aria-keyshortcuts="Control+0" hidden><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Reset zoom</span><span class="menu-state">Ctrl+0</span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-manifest"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Edit manifest</span></button>
         <button class="menu-item narrow-only" role="menuitem" type="button" id="menu-forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>

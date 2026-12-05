@@ -200,6 +200,10 @@ export async function previewInvoke(command, args = {}) {
       if (/down/.test(url) && previewProbes[url] <= 2) return { state: "connecting", hint: "Check your VPN connection or the server." };
       return { state: "online", hint: "" };
     }
+    // Test hooks for the offline copy: a URL with "cached" has its start page cached.
+    case "offline_ready": return /cached/.test(String(args.url));
+    case "reconnect_snapshot": previewEmit("panel-live", { windowId: args.panel }); return true;
+    case "clear_offline_cache": return 2048;
     case "site_policy": return data.origins.find((o) => o.origin === args.origin)?.policy ?? null;
     case "set_site_policy": { const entry = data.origins.find((o) => o.origin === args.origin); const policy = args.block ? "block" : "allow"; if (entry) entry.policy = policy; else data.origins.push({ origin: args.origin, policy }); previewSave(); return null; }
     case "check_update": return previewUpdateInfo();

@@ -1890,6 +1890,55 @@ test("an unreachable server shows Connecting with a plain hint, retries by itsel
   } finally { await close(); }
 });
 
+test("an app with an offline copy opens it while its server is down, shows the badge and hides it once the host is live again", async () => {
+  const { page, close } = await open();
+  try {
+    await page.evaluate(() => localStorage.setItem("dockpanda-preview", JSON.stringify({
+      profiles: [{ id: "p1", name: "default" }],
+      shortcuts: [{ id: "s1", name: "Docs", url: "https://docs-cached-down.example.com", profileId: "p1", iconId: null, savedChrome: true, standalone: true }],
+      origins: [],
+    })));
+    await page.reload();
+    await page.waitForSelector('.rail-btn[data-label="Docs"]');
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForSelector("#stage[data-view=panel]");
+    assert.equal(await page.isVisible("#error-state"), false, "no Connecting screen: the copy opened");
+    assert.ok(await page.evaluate(() => window.__calls.includes("offline_ready")));
+    // The host announces the copy; the badge sits in the header.
+    await page.evaluate(() => window.__previewEmit("panel-snapshot", { windowId: "panel-preview", state: "connecting", hint: "Check your VPN connection or the server." }));
+    await page.waitForSelector("#offline-badge:not([hidden])");
+    assert.equal(await page.innerText("#offline-badge-text"), "Offline copy · Connecting…");
+    await page.evaluate(() => window.__previewEmit("panel-snapshot", { windowId: "panel-preview", state: "offline", hint: "" }));
+    assert.equal(await page.innerText("#offline-badge-text"), "Offline copy · You are offline");
+    await shot(page, "offline-copy-badge");
+    await page.click("#offline-badge");
+    await page.waitForSelector("#offline-badge", { state: "hidden" });
+    assert.ok(await page.evaluate(() => window.__calls.includes("reconnect_snapshot")), "the badge asks the host to try now");
+    // The menu clears the cache of the app's profile.
+    await openMenu(page);
+    await page.click("#menu-clear-offline");
+    await page.waitForFunction(() => /Offline cache cleared \(2\.0 KB\)/.test(document.querySelector("#toast").textContent));
+    assert.ok(await page.evaluate(() => window.__calls.includes("clear_offline_cache")));
+  } finally { await close(); }
+});
+
+test("an app without a cached copy still shows Connecting", async () => {
+  const { page, close } = await open();
+  try {
+    await page.evaluate(() => localStorage.setItem("dockpanda-preview", JSON.stringify({
+      profiles: [{ id: "p1", name: "default" }],
+      shortcuts: [{ id: "s1", name: "Docs", url: "https://docs-down.example.com", profileId: "p1", iconId: null, savedChrome: true, standalone: true }],
+      origins: [],
+    })));
+    await page.reload();
+    await page.waitForSelector('.rail-btn[data-label="Docs"]');
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "Connecting…");
+    assert.equal(await page.isVisible("#offline-badge"), false);
+  } finally { await close(); }
+});
+
 test("no network says plainly that the app is offline and Retry probes again", async () => {
   const { page, close } = await open();
   try {

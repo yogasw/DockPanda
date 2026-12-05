@@ -33,6 +33,8 @@ const state = {
   browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
   mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   draft: null, manifestTouched: false, // the Add server dialog's manifest
+  panelLabel: null, // the page panel in front
+  copies: new Map(), // panels that show an offline copy, by panel label -> { state, hint }
 };
 
 /* ---------- helpers ---------- */
@@ -152,19 +154,25 @@ function showConnecting(url, net, retry) {
   connectTimer = setTimeout(() => { if (state.view === "error" && state.retry === retry) void retry(); }, retryDelay(connectFailures) * 1000);
 }
 window.addEventListener("online", () => { if (state.view === "error" && $("#error-state").dataset.kind === "connecting" && state.retry) void state.retry(); });
-async function run(url, task) {
+/** Would the host open this app from its offline copy? Only an app that keeps one and has its start page cached. */
+async function hasOfflineCopy(url, app) {
+  if (!app) return false;
+  return (await safe("offline_ready", { url, id: app.id, profile: app.profile })) === true;
+}
+async function run(url, task, app) {
   setLoading(true);
   state.opening = true;
   try {
     const net = await reachability(url);
-    if (net.state !== "online") { showConnecting(url, net, () => run(url, task)); return; }
+    const copy = net.state !== "online" && await hasOfflineCopy(url, app);
+    if (net.state !== "online" && !copy) { showConnecting(url, net, () => run(url, task, app)); return; }
     connectFailures = 0;
     clearTimeout(connectTimer);
     await task();
     setView("panel");
-    announce("Page opened.");
+    announce(copy ? "Opened the offline copy. Connecting…" : "Page opened.");
   } catch (error) {
-    showError(url, error, () => run(url, task));
+    showError(url, error, () => run(url, task, app));
   } finally {
     state.opening = false;
     setLoading(false);
@@ -216,6 +224,8 @@ function renderChrome() {
     $("#menu-address-state").textContent = app.showAddressBar ? "On" : "Off";
     $("#menu-desktop").hidden = state.mobile;
   }
+  $("#menu-clear-offline").hidden = state.mobile;
+  renderOfflineBadge();
   renderBackdrop();
   renderRail();
   applyBehaviors("render");
@@ -256,7 +266,7 @@ async function openAddress(raw, field) {
   closePopovers(true);
   state.app = null;
   address.value = url;
-  await run(url, () => invoke("open_web_window", { url, profile: state.browseProfile }));
+  await run(url, async () => { state.panelLabel = await invoke("open_web_window", { url, profile: state.browseProfile }); });
   if (state.view === "panel") address.blur();
 }
 $("#address-form").addEventListener("submit", (event) => { event.preventDefault(); void openAddress(address.value, address); });
@@ -322,6 +332,7 @@ void loadSettings();
 
 listen("panel-opened", ({ payload }) => {
   state.hadPanel = true;
+  state.panelLabel = payload.windowId ?? state.panelLabel;
   address.value = payload.url ?? "";
   // A page opened by something else (the API, a link) is not one of our apps
   // until a shortcut-opened event says so.
@@ -687,9 +698,9 @@ async function focusApp(item, trigger, profile) {
   renderChrome();
   await run(item.url || item.name, async () => {
     // `profile` is one of the app's own; without it the app's default opens. Opening never edits the app.
-    await invoke("open_shortcut", profile ? { id: item.id, profile } : { id: item.id });
+    state.panelLabel = await invoke("open_shortcut", profile ? { id: item.id, profile } : { id: item.id });
     await applyBehaviors("open", item);
-  });
+  }, { id: item.id, profile });
   if (state.view !== "panel" && state.view !== "error") { state.app = before; renderChrome(); trigger?.focus?.(); }
 }
 async function removeShortcut(item) {
@@ -952,6 +963,51 @@ $("#server-form").addEventListener("submit", async (event) => {
   } catch (error) { setStatus(status, messageOf(error), true); }
   finally { buttons.forEach((button) => { button.disabled = false; }); }
 });
+
+/* ---------- offline copy: the app opened from its cached start page while the server does not answer ---------- */
+
+/** "Offline copy · Connecting…" in the header while the page in front is a copy; the host swaps the live page back in. */
+function renderOfflineBadge() {
+  const copy = state.view === "panel" ? state.copies.get(state.panelLabel) : null;
+  const badge = $("#offline-badge");
+  badge.hidden = !copy;
+  if (!copy) return;
+  const offline = copy.state === "offline";
+  $("#offline-badge-text").textContent = offline ? "Offline copy · You are offline" : "Offline copy · Connecting…";
+  badge.dataset.state = copy.state;
+  badge.title = `${copy.hint || "Check your VPN connection or the server."} Click to try now.`;
+}
+listen("panel-snapshot", ({ payload }) => {
+  const first = !state.copies.has(payload.windowId);
+  state.copies.set(payload.windowId, { state: payload.state, hint: payload.hint });
+  renderOfflineBadge();
+  if (first) announce("Showing an offline copy of the app. Connecting…");
+});
+listen("panel-live", ({ payload }) => {
+  state.copies.delete(payload.windowId);
+  renderOfflineBadge();
+  announce("Back online.");
+});
+async function tryServerNow() {
+  const label = state.panelLabel;
+  if (!label || !state.copies.has(label)) return;
+  await safe("reconnect_snapshot", { panel: label });
+}
+$("#offline-badge").addEventListener("click", () => { void tryServerNow(); });
+window.addEventListener("online", () => { void tryServerNow(); });
+$("#menu-clear-offline").addEventListener("click", async () => {
+  closePopovers(false);
+  if (!state.app) return;
+  try {
+    const freed = await invoke("clear_offline_cache", { profile: profileName(state.app.profileId) });
+    toast(freed > 0 ? `Offline cache cleared (${formatBytes(freed)}).` : "Offline cache was already empty.", "ok");
+  } catch (error) { toast(messageOf(error)); }
+});
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /* ---------- this site: the menu toggle for the page's single decision ---------- */
 

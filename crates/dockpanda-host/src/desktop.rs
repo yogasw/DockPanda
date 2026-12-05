@@ -5,6 +5,8 @@ use tauri::Manager;
 mod extensions;
 #[path = "native_panels.rs"]
 mod native_panels;
+#[path = "offline_host.rs"]
+mod offline_host;
 #[path = "window_control.rs"]
 mod window_control;
 
@@ -22,6 +24,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .on_window_event(window_control::on_window_event)
+        // The offline copy of an app: served from the profile's cache while its server is unreachable.
+        .register_uri_scheme_protocol(offline_host::SNAPSHOT_SCHEME, |ctx, request| {
+            offline_host::serve(ctx.app_handle(), ctx.webview_label(), &request)
+        })
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
@@ -44,6 +50,7 @@ pub fn run() {
             app.manage(PanelInset::default());
             app.manage(PanelRegistry::default());
             app.manage(BridgeNonces::default());
+            app.manage(offline_host::OfflineHost::default());
             app.manage(native_panels::NativeHost::default());
             let api = dockpanda_api::ApiServer::new();
             app.manage(api.clone());
@@ -119,6 +126,9 @@ pub fn run() {
             pending_ask,
             resolve_ask,
             probe_server,
+            offline_ready,
+            reconnect_snapshot,
+            clear_offline_cache,
             site_policy,
             set_site_policy,
             list_native_apps,
@@ -189,6 +199,12 @@ fn open_profile_window(
     let label = existing_label.unwrap_or_else(|| format!("panel-{}", uuid::Uuid::new_v4()));
     // Page zoom follows the app's manifest (`window.pinchZoom`, on by default).
     let pinch_zoom = state.pinch_zoom_for(parsed.as_str(), profile.id);
+    // An app that keeps an offline copy opens it when its server did not answer.
+    let offline_enabled = state.offline_cache_for(parsed.as_str(), profile.id);
+    let copy = offline_host::plan_open(app, &parsed, profile.id, offline_enabled);
+    let initial_url = copy
+        .as_ref()
+        .map_or_else(|| parsed.clone(), |c| c.url.clone());
     let main = app
         .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
@@ -204,28 +220,34 @@ fn open_profile_window(
     let (x, y, width, height) = geometry.unwrap_or((0.0, 0.0, window_width, window_height));
     let app_handle = app.clone();
     let navigation_handle = app.clone();
+    let navigation_label = label.clone();
     let page_load_handle = app.clone();
     let page_load_label = label.clone();
     let title_handle = app.clone();
     let title_label = label.clone();
     let new_window_handle = app.clone();
     let new_window_label = label.clone();
-    let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(parsed.clone()))
+    let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(initial_url))
         .data_directory(data_dir)
         // On: the page zooms like in a browser (touchpad pinch, ctrl+wheel,
         // ctrl+plus/minus, ctrl+0). Off: the page gets those gestures itself.
         .zoom_hotkeys_enabled(pinch_zoom)
         .profile_identifier(*profile.id.as_bytes())
         .on_navigation(move |url| {
-            let allowed = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
+            // An offline copy lives at a private address; the shell sees the real one.
+            let allowed = offline_host::is_snapshot_url(url)
+                || (matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
             if allowed {
-                let _ = navigation_handle.emit_to("main", "panel-navigated", url.as_str());
+                let shown = offline_host::shown_url(&navigation_handle, &navigation_label, url);
+                let _ = navigation_handle.emit_to("main", "panel-navigated", shown.as_str());
             }
             allowed
         })
         .on_page_load(move |_webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                record_navigation(&page_load_handle, &page_load_label, payload.url());
+                let shown =
+                    offline_host::shown_url(&page_load_handle, &page_load_label, payload.url());
+                record_navigation(&page_load_handle, &page_load_label, &shown);
             }
         })
         .on_document_title_changed(move |_webview, title| {
@@ -249,11 +271,29 @@ fn open_profile_window(
         &nonce,
         env!("DOCKPANDA_VERSION"),
     ));
+    // A live page of an app that keeps a copy reports the files it loaded, so the host can cache them.
+    let builder = if offline_enabled && copy.is_none() {
+        offline_host::note_live(app, &label, parsed.as_str(), profile.id);
+        builder.initialization_script(dockpanda_api::offline::OFFLINE_REPORT_SCRIPT)
+    } else {
+        builder
+    };
     let builder = extensions::configure(builder, &root, profile.id)?;
     let first = area_bounds(&area, x, y, width, height);
-    let webview = main
-        .add_child(builder, first.position, first.size)
-        .map_err(|e| e.to_string())?;
+    // A copy is registered first so the webview's very first request finds it.
+    if let Some(copy) = &copy {
+        offline_host::begin_snapshot(app, &label, profile.id, &copy.origin, &parsed);
+    }
+    let webview = match main.add_child(builder, first.position, first.size) {
+        Ok(webview) => webview,
+        Err(error) => {
+            offline_host::cancel_snapshot(app, &label);
+            return Err(error.to_string());
+        }
+    };
+    if copy.is_some() {
+        offline_host::watch_snapshot(app, &label);
+    }
     #[cfg(windows)]
     apply_page_settings(&webview, pinch_zoom);
     let webview = std::sync::Arc::new(std::sync::Mutex::new(webview));
@@ -664,6 +704,19 @@ fn handle_bridge_call(app: &tauri::AppHandle, label: &str, call: dockpanda_api::
     if known.as_deref() != Some(call.nonce.as_str()) {
         return;
     }
+    // An offline copy is not the app: it gets no operations until the live page is back.
+    if offline_host::is_snapshot_panel(app, label) {
+        if let Some(webview) = app.get_webview(label) {
+            let refused = Err(dockpanda_api::BridgeError {
+                status: 503,
+                code: "offline_copy".into(),
+                message: "This is an offline copy of the app. DockPanda operations are available once the live page is back.".into(),
+                details: None,
+            });
+            let _ = webview.eval(dockpanda_api::reply_script(call.id, &refused));
+        }
+        return;
+    }
     let (Some(webview), Some(api)) = (
         app.get_webview(label),
         app.try_state::<dockpanda_api::ApiServer>(),
@@ -704,6 +757,11 @@ fn route_new_window(
     // scheme. It is consumed here and never opens a window.
     if let Some((title, body)) = dockpanda_api::parse_notification_report(url.as_str()) {
         record_notification(app, label, &title, &body);
+        return NewWindowResponse::Deny;
+    }
+    // The list of files a page loaded, for the offline copy.
+    if let Some(urls) = dockpanda_api::offline::parse_offline_report(url.as_str()) {
+        offline_host::handle_report(app, label, urls);
         return NewWindowResponse::Deny;
     }
     // A page's SDK call, consumed here like the notification report.
@@ -1376,6 +1434,67 @@ async fn probe_server(
         .map_err(|e| e.to_string())?;
     api.set_connectivity(state);
     Ok(serde_json::json!({ "state": state, "hint": state.hint() }))
+}
+
+/// Would this app open from its offline copy? True when the app keeps a copy
+/// (`window.offlineCache`) and the profile has its start page cached. The shell asks
+/// before it shows "Connecting…", so an app with a copy opens instead.
+#[tauri::command]
+fn offline_ready(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    url: String,
+    id: Option<String>,
+    profile: Option<String>,
+) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    let Ok(parsed) = dockpanda_core::validate_web_url(&url) else {
+        return Ok(false);
+    };
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let profile = match id.as_deref().map(uuid::Uuid::parse_str) {
+        Some(Ok(id)) => state.profile_for_open(id, profile.as_deref()),
+        _ => state.resolve_profile(profile.as_deref()),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(state.offline_cache_for(parsed.as_str(), profile.id)
+        && offline_host::has_copy(&app, &parsed, profile.id))
+}
+
+/// Tries the server of the app behind an offline copy now. True when it answered
+/// and the live page is loading. The probe blocks, so it runs on the blocking pool.
+#[tauri::command]
+async fn reconnect_snapshot(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    panel: String,
+) -> Result<bool, String> {
+    ensure_trusted_shell(&window)?;
+    tauri::async_runtime::spawn_blocking(move || offline_host::reconnect_now(&app, &panel))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// "Clear offline cache": forgets what a profile cached for its apps. Returns the
+/// bytes freed.
+#[tauri::command]
+fn clear_offline_cache(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    profile: Option<String>,
+) -> Result<u64, String> {
+    ensure_trusted_shell(&window)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let state = dockpanda_core::Store::new(root.join("state.json"))
+        .load()
+        .map_err(|e| e.to_string())?;
+    let profile = state
+        .resolve_profile(profile.as_deref())
+        .map_err(|e| e.to_string())?;
+    offline_host::clear(&app, profile.id)
 }
 
 /// The remembered decision for the current page's origin (`allow`, `block`, or none
