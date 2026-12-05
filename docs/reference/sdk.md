@@ -114,7 +114,9 @@ const dockpanda = DockPandaClient.fromWindow();
 | `shortcuts.create(input)` | `POST /shortcuts` | `Shortcut` |
 | `shortcuts.update(id, changes)` (`icon` and `themeColor` accept `null`) | `PATCH /shortcuts/{id}` | `Shortcut` |
 | `shortcuts.remove(id)` | `DELETE /shortcuts/{id}` | `void` |
-| `shortcuts.open(id, { url? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` |
+| `shortcuts.open(id, { url?, profile? })` | `POST /shortcuts/{id}/open` | `{ windowId, profile }` (`profile` picks one of the app's profiles) |
+| `shortcuts.addProfile(id, { name } \| { profile })` <Badge type="tip" text="new" /> | `POST /shortcuts/{id}/profiles` | `Shortcut` (`profileIds` lists the app's profiles) |
+| `shortcuts.removeProfile(id, profileId)` <Badge type="tip" text="new" /> | `DELETE /shortcuts/{id}/profiles/{profileId}` | `Shortcut` |
 | `openPanel({ target, profile?, slotId? })` | `POST /panels` | `Panel` |
 | `panels.list()` | `GET /panels` | `Panel[]` |
 | `panels.open({ url, profile?, x?, y?, width?, height?, visible? })` <Badge type="tip" text="new" /> | `POST /panels` | `Panel` |

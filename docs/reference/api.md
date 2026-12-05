@@ -106,6 +106,7 @@ A shortcut object:
   "name": "Office",
   "url": "https://office.example.com/",
   "profileId": "7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10",
+  "profileIds": ["7d3c4f0e-5d57-4c7a-9a0e-6a5d3c2b1f10", "0b6c2f3a-1d8e-4f57-9c1a-52d3e8a7b911"],
   "fullscreen": true,
   "iconId": null,
   "dashboard": false,
@@ -153,13 +154,35 @@ Send only the fields to change: `name`, `url`, `profile`, `fullscreen`, `iconId`
 
 ### `POST /v1/shortcuts/{id}/open`
 
-Open the shortcut, or focus its panel if it is already open. An optional body `{ "url": "https://…" }` overrides the target for this call only.
+Open the shortcut, or focus its panel if it is already open. An optional body overrides the target for this call only: `{ "url": "https://…" }`, and `{ "profile": "work" }` to open it with one of the app's [own profiles](#app-profiles) (the default profile when left out). An app open in one profile and the same app in another are separate windows: opening one never replaces or moves the other, and the app's default profile never changes.
 
 ```json
 { "windowId": "win-43", "profile": "work" }
 ```
 
-Errors: `404 shortcut_not_found`, `400 invalid_url`, `500 window_open_failed`.
+Errors: `404 shortcut_not_found`, `404 profile_not_found`, `400 profile_not_in_app` (a profile the app does not hold), `400 invalid_url`, `500 window_open_failed`.
+
+### App profiles
+
+Like a browser, each app holds its own list of profiles. `profileId` is the **default** (what opens when none is chosen) and `profileIds` lists every profile the app holds, the default included. Saved apps from before this existed hold just their default; they are migrated when the state is read. A profile keeps its own cookies and sign-ins; removing it from an app keeps its data.
+
+#### `POST /v1/shortcuts/{id}/profiles`
+
+Gives the app another profile: `{ "name": "work" }` creates a new one (named `work`, or `<app>-work` when another app already uses that name), `{ "profile": "personal" }` attaches one that exists. Send exactly one. Answers `201` with the updated shortcut.
+
+```sh
+curl -X POST http://127.0.0.1:19340/v1/shortcuts/$ID/profiles \
+  -H "Authorization: Bearer $DOCKPANDA_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"work"}'
+```
+
+Errors: `400 invalid_request`, `400 invalid_profile` (empty or duplicate name), `404 shortcut_not_found`, `404 profile_not_found`.
+
+#### `DELETE /v1/shortcuts/{id}/profiles/{profileId}`
+
+Takes a profile off the app and answers the updated shortcut. Removing the default makes the next profile the default. Errors: `404 shortcut_not_found`, `404 profile_not_in_app`, `409 last_app_profile` (an app keeps at least one).
+
+Make another profile the default with `PATCH /v1/shortcuts/{id}` and `{ "profile": "work" }`; it is added to the list when the app did not hold it.
 
 ## Apps
 
