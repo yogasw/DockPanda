@@ -40,6 +40,11 @@ pub fn run() {
             api.set_connect_notifier(move |prompt| {
                 let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
             });
+            // A theme set through the API reaches the shell as an event.
+            let theme_handle = app.handle().clone();
+            api.set_theme_notifier(move |theme| {
+                let _ = theme_handle.emit_to("main", "theme-changed", theme);
+            });
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
             // The shell's open_shortcut command shares this opener so a saved
             // shortcut re-activates its panel instead of opening a duplicate.
@@ -79,6 +84,9 @@ pub fn run() {
             delete_shortcut,
             open_shortcut,
             get_settings,
+            get_theme,
+            set_theme_mode,
+            reset_theme,
             set_settings,
             get_api_info,
             rotate_api_token,
@@ -1041,6 +1049,38 @@ fn revoke_grant(
 ) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
     api.revoke_grant(&origin)
+}
+
+/// The shell theme: system mode with nothing set until a connected app (or the
+/// Theme menu) changes it.
+#[tauri::command]
+fn get_theme(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.theme()
+}
+
+/// The Theme menu changes the color mode only; tokens and css stay.
+#[tauri::command]
+fn set_theme_mode(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    mode: dockpanda_api::ThemeMode,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.set_theme_mode(mode)
+}
+
+/// "Reset web app theme": back to the built-in look.
+#[tauri::command]
+fn reset_theme(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<dockpanda_api::Theme, String> {
+    ensure_trusted_shell(&window)?;
+    api.reset_theme()
 }
 
 struct AppWindowOpener {

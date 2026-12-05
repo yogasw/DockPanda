@@ -122,6 +122,9 @@ const dockpanda = DockPandaClient.fromWindow();
 | `panels.getLayout()` / `panels.setLayout(layout)` | `GET` / `PATCH /panels/layout` | `Layout` |
 | `panels.focus(id)` `hide` `show` `maximize` `close` | `POST /panels/{id}/actions` | `Panel` |
 | `window.setFullscreen(enabled)` | `PUT /window/fullscreen` | `{ enabled }` |
+| `theme.get()` <Badge type="tip" text="new" /> | `GET /theme` | `Theme` |
+| `theme.set({ mode?, tokens?, css? })` <Badge type="tip" text="new" /> | `PUT /theme` | `Theme` (replaces the whole theme; see [Theme](./theme)) |
+| `theme.reset()` <Badge type="tip" text="new" /> | `DELETE /theme` | `Theme` (the default) |
 | `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |
 | `grants.revoke(origin)` <Badge type="tip" text="new" /> | `DELETE /grants?origin=` | `void` (master token only) |
 | `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
@@ -156,7 +159,10 @@ type DockPandaEvent =
   | EventBase<"panel.closed", { action: "closed" }>
   | EventBase<"panel.navigated", { url: string }>
   | EventBase<"panel.title", { title: string }>
-  | EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+  | EventBase<"panel.newWindow", { url: string; disposition: "tab" }>
+  | { id: string; type: "theme.changed"; timestamp: number; payload: Theme };
+type ThemeMode = "light" | "dark" | "system";
+interface Theme { mode: ThemeMode; tokens: Record<string, string>; css?: string }
 interface Capability { available: boolean; reason?: string }
 type NotificationPermission = "granted" | "denied" | "prompt";
 type NotificationDelivery = "os" | "dashboard" | "silent";

@@ -281,6 +281,51 @@ listen("shortcut-unread", ({ payload }) => {
   renderRail();
 });
 
+/* ---------- theme: set by a connected app (theme-changed) or from the menu ---------- */
+
+// The host validates every theme before it is stored. The shell still treats it as data:
+// a mode attribute, inline custom properties and one <style> element (textContent only).
+const themeRoot = document.documentElement;
+let themeTokens = [];
+function isCustomTheme(theme) { return theme.mode !== "system" || Object.keys(theme.tokens).length > 0 || Boolean(theme.css); }
+function applyTheme(value) {
+  const input = value && typeof value === "object" ? value : {};
+  const theme = {
+    mode: input.mode === "light" || input.mode === "dark" ? input.mode : "system",
+    tokens: input.tokens && typeof input.tokens === "object" ? input.tokens : {},
+    css: typeof input.css === "string" ? input.css : "",
+  };
+  if (theme.mode === "system") themeRoot.removeAttribute("data-theme");
+  else themeRoot.dataset.theme = theme.mode;
+  for (const name of themeTokens) themeRoot.style.removeProperty(name);
+  themeTokens = [];
+  for (const [name, token] of Object.entries(theme.tokens)) {
+    if (!/^--[a-z0-9-]{1,48}$/.test(name) || typeof token !== "string") continue;
+    themeRoot.style.setProperty(name, token);
+    themeTokens.push(name);
+  }
+  let style = document.getElementById("custom-theme");
+  if (theme.css) {
+    if (!style) { style = document.createElement("style"); style.id = "custom-theme"; document.head.append(style); }
+    style.textContent = theme.css;
+  } else if (style) style.remove();
+  for (const button of document.querySelectorAll("#theme-modes [data-theme-mode]")) button.setAttribute("aria-checked", String(button.dataset.themeMode === theme.mode));
+  $("#theme-reset").disabled = !isCustomTheme(theme);
+}
+listen("theme-changed", ({ payload }) => applyTheme(payload));
+// The host may still be starting its local API: ask again a few times before giving up.
+(async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
+$("#theme-modes").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-theme-mode]");
+  if (!button) return;
+  closePopovers(false);
+  invoke("set_theme_mode", { mode: button.dataset.themeMode }).then(applyTheme).catch((error) => toast(messageOf(error)));
+});
+$("#theme-reset").addEventListener("click", () => {
+  closePopovers(false);
+  invoke("reset_theme").then(applyTheme).catch((error) => toast(messageOf(error)));
+});
+
 /* ---------- popovers (menu and profile): custom, keyboard friendly ---------- */
 
 let openPop = null; // { el, anchor }
@@ -301,7 +346,7 @@ function openPopover(pop, anchor, align) {
   // Native panels sit above this page, so hide the active one while a popover is open.
   void safe("hide_active_panel");
   const items = popItems(pop);
-  const checked = items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
+  const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
 }
 /** keepHidden: a dialog or another view opens next, so the panel stays hidden. */

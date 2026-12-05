@@ -53,8 +53,10 @@
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
+/* Dark palette: the OS preference unless a theme forces a mode. A connected app (or
+   the Theme menu) sets data-theme="light" or "dark" on :root; "system" removes it. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0e131f;
     --surface: #171e2d;
     --surface-2: #212a3d;
@@ -70,6 +72,24 @@
     --shadow-lg: 0 24px 64px rgb(0 0 0 / 60%);
     --backdrop: rgb(4 7 14 / 62%);
   }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e131f;
+  --surface: #171e2d;
+  --surface-2: #212a3d;
+  --border: #2d374c;
+  --text: #e8ecf5;
+  --muted: #98a4bb;
+  --accent: #86a2ff;
+  --accent-contrast: #0b1226;
+  --accent-soft: #232f55;
+  --danger: #ff8c96;
+  --danger-soft: #3a2027;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 30%);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / 60%);
+  --backdrop: rgb(4 7 14 / 62%);
 }
 
 /* Touch devices and narrow windows get 44px targets. */
@@ -528,8 +548,12 @@ input[role="switch"]:checked::before { translate: 18px 0; }
 /* Add server: Website / Desktop app tabs and the running-app picker */
 .seg { display: inline-flex; align-self: flex-start; padding: 3px; gap: 2px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .seg-btn { padding: 6px 14px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--muted); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
-.seg-btn[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.seg-btn[aria-selected="true"], .seg-btn[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.menu-theme { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control); padding: 0 var(--space-3); }
+.menu-theme > span { min-width: 0; }
+.menu-theme .seg { margin-left: auto; }
+@media (max-width: 640px), (pointer: coarse) { .menu-theme .seg-btn { min-height: 36px; } }
 .native-pane { display: flex; flex-direction: column; gap: var(--space-2); }
 .native-pane[hidden], [data-pane][hidden] { display: none; }
 .native-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-sm); }

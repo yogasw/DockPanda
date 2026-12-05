@@ -140,6 +140,21 @@ export interface Settings {
   startMinimized: boolean;
 }
 
+/** Which color scheme the shell uses; `system` follows the OS preference. */
+export type ThemeMode = "light" | "dark" | "system";
+/**
+ * The look of the DockPanda shell. `tokens` maps CSS custom properties of the shell
+ * (`--accent`, `--bg`, ...; see the theme token reference) to values. `css` is an extra
+ * stylesheet of at most 32 KB. Every key is optional when you set a theme: a missing
+ * `mode` is `"system"` and missing `tokens` is `{}`, because `set` replaces the whole theme.
+ */
+export interface Theme {
+  mode: ThemeMode;
+  tokens: Record<string, string>;
+  css?: string;
+}
+export type ThemeInput = Partial<Theme>;
+
 /** A panel's unread count changed. Taken from a title like `(3) Inbox` or `[3] Inbox`; 0 when the prefix is gone. Sent on change only. */
 export type PanelBadgeEvent = EventBase<"panel.badge", { count: number }>;
 /** A page in a panel showed a web `Notification`. The page still receives its own notification. */
@@ -148,6 +163,8 @@ export type PanelNotificationEvent = EventBase<"panel.notification", { title: st
 export type WindowFullscreenEvent = GlobalEventBase<"window.fullscreen", { enabled: boolean }>;
 /** The feature set changed; call `capabilities.get()` again. */
 export type CapabilitiesChangedEvent = GlobalEventBase<"capabilities.changed", { reason: string }>;
+/** The shell theme was set or reset (by an app or from the shell's menu). `payload` is the stored theme. */
+export type ThemeChangedEvent = GlobalEventBase<"theme.changed", Theme>;
 export type DockPandaEvent =
   | WindowStateEvent
   | PanelChangedEvent
@@ -158,7 +175,8 @@ export type DockPandaEvent =
   | PanelBadgeEvent
   | PanelNotificationEvent
   | WindowFullscreenEvent
-  | CapabilitiesChangedEvent;
+  | CapabilitiesChangedEvent
+  | ThemeChangedEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
 /** A site or app the user allowed to use the API. The token itself is never listed. */
@@ -218,6 +236,12 @@ export declare class DockPandaClient {
   };
   /** Desktop only: `unsupported_capability` on mobile. Keys you leave out keep their value. */
   settings: { get(): Promise<Settings>; set(settings: Partial<Settings>): Promise<Settings> };
+  /**
+   * The look of the DockPanda shell, for any connected app. `set` replaces the whole theme and rejects
+   * with `invalid_request` for a bad token name, a value with `;`, `{`, `}`, `url(` or `@import`, or a
+   * stylesheet with an external `url()` or `@import`. `reset` restores the built-in look and returns it.
+   */
+  theme: { get(): Promise<Theme>; set(theme: ThemeInput): Promise<Theme>; reset(): Promise<Theme> };
   /** Connected apps. Needs the master token; a connected app cannot manage grants. */
   grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {

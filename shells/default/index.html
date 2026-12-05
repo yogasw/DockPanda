@@ -92,6 +92,18 @@
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-tray"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Close to tray</span><span class="menu-state" id="setting-tray-state">Off</span></button>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-minimized"><svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Start minimized</span><span class="menu-state" id="setting-minimized-state">Off</span></button>
       </div>
+      <div id="menu-theme-group">
+        <hr class="menu-sep">
+        <div class="menu-theme" role="group" aria-labelledby="menu-theme-label">
+          <span id="menu-theme-label">Theme</span>
+          <div class="seg" id="theme-modes">
+            <button class="seg-btn" role="menuitemradio" aria-checked="true" type="button" data-theme-mode="system">System</button>
+            <button class="seg-btn" role="menuitemradio" aria-checked="false" type="button" data-theme-mode="light">Light</button>
+            <button class="seg-btn" role="menuitemradio" aria-checked="false" type="button" data-theme-mode="dark">Dark</button>
+          </div>
+        </div>
+        <button class="menu-item" role="menuitem" type="button" id="theme-reset" disabled><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg><span>Reset web app theme</span></button>
+      </div>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
