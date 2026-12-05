@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- chore: bump version to 0.4.5 ([f137995](https://github.com/yogasw/DockPanda/commit/f1379951bb62a6e691dae6d1077de40cbcba6657))
 - style(core): collapse a nested condition flagged by clippy ([ca13369](https://github.com/yogasw/DockPanda/commit/ca13369d1d6a11df0d2554b6586118b5e3142187))
 - feat(shell): per-app profiles; the header profile is the main window's only ([2f3ab35](https://github.com/yogasw/DockPanda/commit/2f3ab35d1bc329aa121cfd10b67a4742abbce84d))
 - docs: per-app profiles in the guide, API and SDK reference ([b26d83a](https://github.com/yogasw/DockPanda/commit/b26d83a9b340e46fd6e31ef87d115a359e84e34d))
@@ -14,7 +15,7 @@
 - feat(sdk): installedApps client, connect scopes and a contract fixture ([9de2df7](https://github.com/yogasw/DockPanda/commit/9de2df73c8a19110f3631e112a54e5c55aa93d13))
 - feat(api): list and launch installed apps behind an apps.launch scope ([6d817e3](https://github.com/yogasw/DockPanda/commit/6d817e32804d0be3ab8cba85e502aa4d3d4ca60f))
 - feat(core): installed app catalog and permission scopes for grants ([dcfa7d8](https://github.com/yogasw/DockPanda/commit/dcfa7d83d3e5e162b66bb813d3876bbb5134bab4))
-- Every release now includes ([#97](https://github.com/yogasw/DockPanda/pull/97))
+- Release notes now include instructions on how to bypass macOS Gatekeeper to open the application. ([#97](https://github.com/yogasw/DockPanda/pull/97))
 
 ## v0.4.4 (2026-12-05)
 
