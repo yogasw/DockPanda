@@ -348,6 +348,9 @@ fn page_zoom_off(webview: &tauri::Webview) {
             // sees them, so a canvas that zooms itself (workflow editors,
             // maps) never gets the gesture.
             let _ = settings.SetIsZoomControlEnabled(false);
+            // F12 / Ctrl+Shift+I / right-click Inspect work in a panel, so a page
+            // that misbehaves here (realtime, console errors) can be debugged.
+            let _ = settings.SetAreDevToolsEnabled(true);
             if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
                 let _ = settings5.SetIsPinchZoomEnabled(false);
             }
