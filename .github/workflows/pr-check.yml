@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run still going for the old commit.
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number || inputs.candidate_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: '26.14.0'
   TAURI_CLI_VERSION: '2.13.0'
@@ -85,7 +90,8 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         if: needs.changes.outputs.docs_only != 'true'
         with:
@@ -150,7 +156,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
       - name: Stage version metadata
         run: python scripts/stage-version.py
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
@@ -212,7 +219,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: sdk/package-lock.json
       - name: Install Linux desktop dependencies
         if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install --yes libxdo-dev libssl-dev librsvg2-dev patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev xvfb

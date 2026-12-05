@@ -65,6 +65,8 @@ async function open({ viewport = "desktop", scheme = "light", reducedMotion = "n
     hasTouch: mobile,
   });
   const page = await context.newPage();
+  // Fail fast: a broken shell should cost seconds, not minutes of 30 s timeouts.
+  page.setDefaultTimeout(8000);
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   await page.goto(base + hash);
