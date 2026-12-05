@@ -6,7 +6,7 @@ Each changed file adds the jobs of the first rule it matches. A file that matche
 
 | Changed path | Rust tests, fmt, clippy | SDK tests | Shell UX tests | Windows | Linux | macOS | Android + emulator | iOS |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `docs/**`, any `*.md`, `LICENSE`, `.gitignore` | | | | | | | | |
+| `docs/**`, any `*.md`, `LICENSE`, `.gitignore`, `VERSION`, `scripts/ci-scope.py` | | | | | | | | |
 | `.github/workflows/*.yml` (YAML is parsed) | | | | | | | | |
 | `.github/build-targets`, `skills/**`, `scripts/release-*` | | | | | | | | |
 | `shells/**`, `tests/**` | | | ✔ | | | | | |

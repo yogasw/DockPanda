@@ -18,7 +18,8 @@ MOBILE = {"android", "emulator", "ios"}
 
 RULES = [
     # Nothing to build or test.
-    (r"^(docs/.+|.+\.md|LICENSE|\.gitignore)$", set()),
+    (r"^(docs/.+|.+\.md|LICENSE|\.gitignore|VERSION)$", set()),
+    (r"^scripts/ci-scope\.py$", set()),
     (r"^\.github/workflows/[^/]+\.ya?ml$", set()),
     (r"^\.github/build-targets$", set()),
     # Front end, SDK, contracts and their tests: tests only, no platform build.
