@@ -10,10 +10,24 @@ use dockpanda_core::{validate_web_url, DomainError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelKind {
+    /// A page in a launcher webview.
+    Web,
+    /// A desktop app's window embedded in the launcher.
+    Native,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelDescriptor {
     pub panel_id: String,
+    pub kind: PanelKind,
+    /// The embedded app window (native panels only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_window: Option<String>,
+    /// Empty for native panels.
     pub url: String,
     pub profile_id: Uuid,
     pub profile: String,
@@ -151,7 +165,9 @@ pub struct ActionRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PanelRequest {
-    target: Target,
+    target: Option<Target>,
+    /// Embeds this window from `GET /v1/apps/{id}/windows` (Windows only).
+    native_window: Option<String>,
     profile: Option<String>,
     slot_id: Option<String>,
     x: Option<f64>,
@@ -164,9 +180,17 @@ struct PanelRequest {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Target {
-    Web { url: String },
-    Native {},
+    Web {
+        url: String,
+    },
+    Native {
+        #[serde(rename = "nativeWindow", default)]
+        native_window: Option<String>,
+    },
 }
+
+/// Longest native window id accepted (they are decimal handles).
+const MAX_NATIVE_ID: usize = 64;
 
 pub async fn open_panel(
     State(state): State<ApiState>,
@@ -186,19 +210,25 @@ pub async fn open_panel(
             )
         }
     };
-    let Target::Web { url } = request.target else {
-        return unsupported("The desktop backend does not embed native applications");
-    };
     if request.slot_id.is_some() {
         return unsupported("Dashboard slots are unavailable");
     }
-    let url = match validate_web_url(&url) {
-        Ok(url) => url,
-        Err(_) => {
+    let (url, native_window) = match (request.target, request.native_window) {
+        (Some(Target::Web { .. }), Some(_)) => {
             return error(
                 StatusCode::BAD_REQUEST,
-                "invalid_url",
-                "URL must use HTTP or HTTPS",
+                "invalid_request",
+                "Give either a web target or a nativeWindow, not both",
+            )
+        }
+        (Some(Target::Web { url }), None) => (Some(url), None),
+        (Some(Target::Native { native_window }), top) => (None, top.or(native_window)),
+        (None, Some(window)) => (None, Some(window)),
+        (None, None) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "A panel needs a web target or a nativeWindow",
             )
         }
     };
@@ -212,6 +242,19 @@ pub async fn open_panel(
     if let Err(message) = placement.validate() {
         return error(StatusCode::BAD_REQUEST, "invalid_geometry", message);
     }
+    let Some(url) = url else {
+        return open_native_panel(&state, native_window, &placement);
+    };
+    let url = match validate_web_url(&url) {
+        Ok(url) => url,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_url",
+                "URL must use HTTP or HTTPS",
+            )
+        }
+    };
     let data = match lock_and_load(&state.store) {
         Ok(data) => data,
         Err(e) => return store_error(e),
@@ -237,6 +280,8 @@ pub async fn open_panel(
                 StatusCode::CREATED,
                 Json(PanelDescriptor {
                     panel_id,
+                    kind: PanelKind::Web,
+                    native_window: None,
                     url: url.into(),
                     profile_id: profile.id,
                     profile: profile.name.clone(),
@@ -257,6 +302,89 @@ pub async fn open_panel(
     }
 }
 
+/// `POST /v1/panels` with a `nativeWindow`: embeds an app window.
+fn open_native_panel(
+    state: &ApiState,
+    native_window: Option<String>,
+    placement: &PanelPlacement,
+) -> Response {
+    if let Some(reason) = state.opener.native_unavailable_reason() {
+        return unsupported(reason);
+    }
+    let window = native_window.unwrap_or_default();
+    if window.trim().is_empty()
+        || window.len() > MAX_NATIVE_ID
+        || window.chars().any(char::is_control)
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "nativeWindow must be a window id from GET /v1/apps/{id}/windows",
+        );
+    }
+    match state.opener.open_native_panel(&window, placement) {
+        Ok(panel) => {
+            state.events.opened(&panel.panel_id, panel.profile_id);
+            (StatusCode::CREATED, Json(panel)).into_response()
+        }
+        Err(message) => native_error(&message, "panel_open_failed"),
+    }
+}
+
+/// Maps the host's native-window error strings to stable API answers.
+pub(crate) fn native_error(message: &str, fallback_code: &'static str) -> Response {
+    match message {
+        "native_window_not_found" => error(
+            StatusCode::NOT_FOUND,
+            "native_window_not_found",
+            "The window is gone or cannot be embedded; list windows again",
+        ),
+        "native_window_already_embedded" => error(
+            StatusCode::CONFLICT,
+            "native_window_already_embedded",
+            "The window is already shown in a panel",
+        ),
+        "app_not_found" => error(
+            StatusCode::NOT_FOUND,
+            "app_not_found",
+            "The app is not running or has no window to embed",
+        ),
+        other => error(StatusCode::INTERNAL_SERVER_ERROR, fallback_code, other),
+    }
+}
+
+/// `GET /v1/apps`: running apps with embeddable windows.
+pub async fn list_apps(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state) {
+        return unauthorized();
+    }
+    if let Some(reason) = state.opener.native_unavailable_reason() {
+        return unsupported(reason);
+    }
+    match state.opener.list_native_apps() {
+        Ok(apps) => Json(apps).into_response(),
+        Err(message) => native_error(&message, "app_list_failed"),
+    }
+}
+
+/// `GET /v1/apps/{id}/windows`: the windows of one running app.
+pub async fn list_app_windows(
+    State(state): State<ApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers, &state) {
+        return unauthorized();
+    }
+    if let Some(reason) = state.opener.native_unavailable_reason() {
+        return unsupported(reason);
+    }
+    match state.opener.list_native_windows(&id) {
+        Ok(windows) => Json(windows).into_response(),
+        Err(message) => native_error(&message, "window_list_failed"),
+    }
+}
+
 pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if let Some(response) = panel_management_rejection(&state, &headers) {
         return response;
@@ -272,7 +400,7 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
 }
 
 pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -293,7 +421,7 @@ pub async fn set_layout(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     if !state.opener.supports_panel_layout() {
@@ -404,6 +532,9 @@ pub async fn panel_action(
             "panel_not_found",
             "The requested panel does not exist",
         ),
+        Err(message) if message == "panel_action_unsupported" => {
+            unsupported("This action does not apply to this kind of panel")
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "panel_action_failed",
@@ -436,7 +567,10 @@ pub async fn set_fullscreen(
         }
     };
     match state.opener.set_fullscreen(settings.enabled) {
-        Ok(enabled) => Json(FullscreenSettings { enabled }).into_response(),
+        Ok(enabled) => {
+            state.events.fullscreen(enabled);
+            Json(FullscreenSettings { enabled }).into_response()
+        }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "fullscreen_failed",
@@ -446,14 +580,14 @@ pub async fn set_fullscreen(
 }
 
 pub async fn unsupported_operation(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return unauthorized();
     }
     unsupported("This backend capability is unavailable")
 }
 
 fn panel_management_rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, &state.token) {
+    if !authorized(headers, state) {
         return Some(unauthorized());
     }
     (!state.opener.supports_panel_management())

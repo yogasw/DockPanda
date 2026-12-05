@@ -17,7 +17,8 @@ path = "src/main.rs"
 [dependencies]
 dockpanda-core = { path = "../dockpanda-core" }
 dockpanda-api = { path = "../dockpanda-api" }
-tauri = { version = "2.13.0", features = ["unstable"] }
+dockpanda-native = { path = "../dockpanda-native" }
+tauri = { version = "2.13.0", features = ["unstable", "tray-icon"] }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -25,6 +26,12 @@ tauri-plugin-deep-link = "2"
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+
+# Windows only: WebView2 settings for page panels (pinch and zoom hotkeys). The
+# versions are the ones tauri already locks, so no new crate enters the build.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -1,13 +1,21 @@
 //! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
 
+mod connect;
 mod events;
+pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
 mod panels;
 pub mod update;
+mod window;
+pub use connect::{ConnectPrompt, GrantView};
+pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
-pub use panels::{PanelAction, PanelDescriptor, PanelLayout, PanelLayoutItem, PanelPlacement};
+pub use panels::{
+    PanelAction, PanelDescriptor, PanelKind, PanelLayout, PanelLayoutItem, PanelPlacement,
+};
+pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
     body::Bytes,
@@ -22,13 +30,13 @@ use axum::{
     Json, Router,
 };
 use dockpanda_core::{
-    validate_icon, validate_theme_color, validate_web_url, DomainError, OpenedWindow,
+    unix_now, validate_icon, validate_theme_color, validate_web_url, DomainError, OpenedWindow,
     PersistedState, Store, StoreError, WindowRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 use uuid::Uuid;
 
@@ -88,6 +96,64 @@ pub trait WindowOpener: Send + Sync + 'static {
     fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
         Err("Fullscreen is unavailable".into())
     }
+
+    /// True when the backend has a window of its own to control.
+    fn supports_window_control(&self) -> bool {
+        false
+    }
+    fn window_state(&self) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    /// Performs the action and returns the window as it is afterwards.
+    fn window_action(&self, _action: WindowAction) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_always_on_top(&self, _enabled: bool) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_window_size(&self, _size: WindowSize) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    fn set_window_position(&self, _position: WindowPosition) -> Result<WindowState, String> {
+        Err("Window control is unavailable".into())
+    }
+    /// Writes the OS shortcut for a saved app and returns the file's path. A
+    /// backend without OS shortcuts answers `desktop_shortcut_unsupported`.
+    fn create_desktop_shortcut(&self, _shortcut_id: Uuid) -> Result<String, String> {
+        Err("desktop_shortcut_unsupported".into())
+    }
+
+    /// `None` when this backend can embed desktop app windows, otherwise why
+    /// not (shown to clients as the capability reason).
+    fn native_unavailable_reason(&self) -> Option<&'static str> {
+        Some("This backend capability is not implemented yet")
+    }
+    /// Running apps with embeddable windows.
+    fn list_native_apps(&self) -> Result<Vec<NativeApp>, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// The windows of one app; `app_not_found` when it is not running.
+    fn list_native_windows(&self, _app_id: &str) -> Result<Vec<NativeWindow>, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// Embeds a listed window as a panel. Errors `native_window_not_found` and
+    /// `native_window_already_embedded` get their own HTTP answers.
+    fn open_native_panel(
+        &self,
+        _window_id: &str,
+        _placement: &PanelPlacement,
+    ) -> Result<PanelDescriptor, String> {
+        Err("Native app panels are unavailable".into())
+    }
+    /// Opens a saved native shortcut: shows its panel, or finds (and starts the
+    /// app if needed) and embeds its window.
+    fn open_native_shortcut(
+        &self,
+        _shortcut_id: Uuid,
+        _target: &NativeTarget,
+    ) -> Result<PanelDescriptor, String> {
+        Err("Native app panels are unavailable".into())
+    }
 }
 
 #[derive(Clone)]
@@ -96,6 +162,7 @@ struct ApiState {
     store: Arc<Mutex<Store>>,
     opener: Arc<dyn WindowOpener>,
     events: Arc<events::EventBus>,
+    connect: Arc<connect::Connect>,
 }
 
 #[derive(Serialize)]
@@ -112,6 +179,10 @@ struct ErrorBody {
 pub struct ApiServer {
     token: Arc<RwLock<String>>,
     events: Arc<events::EventBus>,
+    connect: Arc<connect::Connect>,
+    /// The state store the router serves from, shared so the host can answer
+    /// pairing requests and manage grants through the same lock.
+    store: Arc<OnceLock<Arc<Mutex<Store>>>>,
 }
 
 impl std::fmt::Debug for ApiServer {
@@ -125,6 +196,8 @@ impl ApiServer {
         Self {
             token: Arc::new(RwLock::new(token)),
             events: Arc::new(events::EventBus::new()),
+            connect: Arc::new(connect::Connect::default()),
+            store: Arc::new(OnceLock::new()),
         }
     }
 
@@ -132,6 +205,12 @@ impl ApiServer {
     /// host uses it to decide whether a new window becomes an event or a panel.
     pub fn has_event_subscribers(&self) -> bool {
         self.events.has_subscribers()
+    }
+
+    /// The launcher window changed on its own (the user resized, minimized or
+    /// focused it). Repeated identical states are dropped.
+    pub fn emit_window_state(&self, window: &WindowState) {
+        self.events.window_state_if_changed(window);
     }
 
     /// A panel committed a navigation (`panel.navigated`).
@@ -147,6 +226,27 @@ impl ApiServer {
     /// A panel asked for a new window (`panel.newWindow`).
     pub fn emit_panel_new_window(&self, panel_id: &str, profile_id: Uuid, url: &str) {
         self.events.new_window(panel_id, profile_id, url);
+    }
+
+    /// A page showed a `Notification` (`panel.notification`).
+    pub fn emit_panel_notification(
+        &self,
+        panel_id: &str,
+        profile_id: Uuid,
+        title: &str,
+        body: &str,
+    ) {
+        self.events.notification(panel_id, profile_id, title, body);
+    }
+
+    /// The launcher window changed fullscreen state (`window.fullscreen`).
+    pub fn emit_window_fullscreen(&self, enabled: bool) {
+        self.events.fullscreen(enabled);
+    }
+
+    /// The feature set changed (`capabilities.changed`).
+    pub fn emit_capabilities_changed(&self, reason: &str) {
+        self.events.capabilities_changed(reason);
     }
 
     pub fn token(&self) -> String {
@@ -182,11 +282,14 @@ impl ApiServer {
     }
 
     fn router(&self, store: Store, opener: Arc<dyn WindowOpener>) -> Router {
+        let store = Arc::new(Mutex::new(store));
+        let _ = self.store.set(store.clone());
         let state = ApiState {
             token: self.token.clone(),
-            store: Arc::new(Mutex::new(store)),
+            store,
             opener,
             events: self.events.clone(),
+            connect: self.connect.clone(),
         };
         Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
@@ -206,9 +309,28 @@ impl ApiServer {
                 "/v1/window/fullscreen",
                 axum::routing::put(panels::set_fullscreen),
             )
+            .route("/v1/window", get(window::get_window))
+            .route("/v1/window/actions", post(window::window_action))
+            .route(
+                "/v1/window/always-on-top",
+                axum::routing::put(window::set_always_on_top),
+            )
+            .route("/v1/window/size", axum::routing::put(window::set_size))
+            .route(
+                "/v1/window/position",
+                axum::routing::put(window::set_position),
+            )
+            .route(
+                "/v1/settings",
+                get(window::get_settings).put(window::put_settings),
+            )
+            .route(
+                "/v1/shortcuts/{id}/desktop-shortcut",
+                post(window::create_desktop_shortcut),
+            )
             .route("/v1/apps/inspect", post(inspect_site))
-            .route("/v1/apps", get(panels::unsupported_operation))
-            .route("/v1/apps/{id}/windows", get(panels::unsupported_operation))
+            .route("/v1/apps", get(panels::list_apps))
+            .route("/v1/apps/{id}/windows", get(panels::list_app_windows))
             .route(
                 "/v1/panels/{id}/notification-permission",
                 get(panels::unsupported_operation).post(panels::unsupported_operation),
@@ -232,15 +354,22 @@ impl ApiServer {
                 axum::routing::patch(update_shortcut).delete(delete_shortcut),
             )
             .route("/v1/shortcuts/{id}/open", post(open_shortcut))
-            .route("/v1/origins", get(list_origins).put(set_origins))
+            .route("/v1/connect", post(connect::request_connect))
+            .route("/v1/connect/{id}", get(connect::poll_connect))
+            .route(
+                "/v1/grants",
+                get(connect::list_grants).delete(connect::revoke_grant),
+            )
             .layer(middleware::from_fn_with_state(state.clone(), cors))
             .with_state(state)
     }
 }
 
-/// Browser pages may call the API only from a paired origin. Requests without
-/// an Origin header (native clients, the SDK under Node) are unaffected; every
-/// operation still needs the bearer token.
+/// Browser pages may call the API only from an origin the user allowed (it
+/// has a grant). The pairing endpoints are the exception: any page may ask,
+/// and the user decides. Requests without an Origin header (native clients,
+/// the SDK under Node) are unaffected; every other operation still needs a
+/// bearer token.
 async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Response {
     let Some(origin) = request
         .headers()
@@ -250,12 +379,13 @@ async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Re
     else {
         return next.run(request).await;
     };
-    let allowed = lock_and_load(&state.store).is_ok_and(|s| s.origin_allowed(&origin));
+    let may_ask = request.uri().path().starts_with("/v1/connect");
+    let allowed = may_ask || lock_and_load(&state.store).is_ok_and(|s| s.origin_allowed(&origin));
     if !allowed {
         return error(
             StatusCode::FORBIDDEN,
             "origin_not_allowed",
-            "Pair this website in DockPanda (Local API settings) before calling the API from it",
+            "This site is not connected to DockPanda. Ask to connect (POST /v1/connect) and allow it in DockPanda first",
         );
     }
     let private_network = request
@@ -292,76 +422,59 @@ async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Re
     response
 }
 
-#[derive(Serialize, Deserialize)]
-struct Origins {
-    origins: Vec<String>,
+/// Who is calling: the master token, or a grant token that belongs to the
+/// request's `Origin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Master,
+    Grant,
 }
 
-async fn list_origins(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
-    match lock_and_load(&state.store) {
-        Ok(data) => (
-            StatusCode::OK,
-            Json(Origins {
-                origins: data.allowed_origins,
-            }),
-        )
-            .into_response(),
-        Err(e) => store_error(e),
-    }
-}
-
-async fn set_origins(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&headers, &state.token) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
-    let Ok(input) = serde_json::from_slice::<Origins>(&body) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "Request body must contain an origins array",
-        );
-    };
-    let Ok(guard) = state.store.lock() else {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "state_error",
-            "State lock poisoned",
-        );
-    };
-    let mut data = match guard.load() {
-        Ok(data) => data,
-        Err(e) => return store_error(e),
-    };
-    let origins = match data.set_allowed_origins(&input.origins) {
-        Ok(list) => list.to_vec(),
-        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_origin", e.to_string()),
-    };
-    if let Err(e) = guard.save(&data) {
-        return store_error(e);
-    }
-    (StatusCode::OK, Json(Origins { origins })).into_response()
-}
-
-fn authorized(headers: &HeaderMap, expected: &RwLock<String>) -> bool {
-    let Ok(expected) = expected.read() else {
-        return false;
-    };
+fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|v| !expected.is_empty() && v == expected.as_str())
+}
+
+fn request_origin(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
+}
+
+/// Checks a bearer token. A grant token is refused from any origin but its
+/// own; `touch` records the use (at most one write a minute per grant).
+fn check_bearer(
+    state: &ApiState,
+    bearer: &str,
+    origin: Option<&str>,
+    touch: bool,
+) -> Option<Caller> {
+    if let Ok(expected) = state.token.read() {
+        if !expected.is_empty() && bearer == expected.as_str() {
+            return Some(Caller::Master);
+        }
+    }
+    let store = state.store.lock().ok()?;
+    let mut data = store.load().ok()?;
+    let grant_origin = data.grant_for_token(bearer, origin)?.origin.clone();
+    if touch && data.touch_grant(&grant_origin, unix_now()) {
+        let _ = store.save(&data);
+    }
+    Some(Caller::Grant)
+}
+
+fn caller(headers: &HeaderMap, state: &ApiState) -> Option<Caller> {
+    check_bearer(state, bearer(headers)?, request_origin(headers), true)
+}
+
+fn authorized(headers: &HeaderMap, state: &ApiState) -> bool {
+    caller(headers, state).is_some()
+}
+
+/// Managing grants takes the master token, and never from a browser page:
+/// a page that was handed the bridge token still cannot revoke other apps.
+fn authorized_master(headers: &HeaderMap, state: &ApiState) -> bool {
+    request_origin(headers).is_none() && caller(headers, state) == Some(Caller::Master)
 }
 
 #[derive(Serialize)]
@@ -378,7 +491,7 @@ struct Capabilities {
 }
 
 async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -395,19 +508,22 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             },
         );
     }
-    for name in [
-        "apps",
-        "nativeWindows",
-        "notifications",
-        "audio",
-        "recipes",
-        "extensions",
-    ] {
+    for name in ["notifications", "audio", "recipes", "extensions"] {
         features.insert(
             name,
             Capability {
                 available: false,
                 reason: Some("This backend capability is not implemented yet"),
+            },
+        );
+    }
+    let native = state.opener.native_unavailable_reason();
+    for name in ["apps", "nativeWindows"] {
+        features.insert(
+            name,
+            Capability {
+                available: native.is_none(),
+                reason: native,
             },
         );
     }
@@ -418,6 +534,16 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             Capability {
                 available,
                 reason: (!available).then_some("Panel management is unavailable on this backend"),
+            },
+        );
+    }
+    let window_available = state.opener.supports_window_control();
+    for name in ["window", "settings"] {
+        features.insert(
+            name,
+            Capability {
+                available: window_available,
+                reason: (!window_available).then_some("This backend has no desktop window"),
             },
         );
     }
@@ -440,26 +566,33 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
 }
 
 async fn subscribe_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    let Some(expected) = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|_| authorized(&headers, &state.token))
-        .map(str::to_owned)
-    else {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
+    let Some(bearer) = bearer(&headers).map(str::to_owned) else {
+        return unauthorized_response();
     };
+    let origin = request_origin(&headers).map(str::to_owned);
+    if check_bearer(&state, &bearer, origin.as_deref(), true).is_none() {
+        return unauthorized_response();
+    }
     let last_id = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| Uuid::parse_str(value).ok());
-    axum::response::Sse::new(state.events.subscribe(last_id, state.token, expected))
+    // The stream ends as soon as its token is replaced or its grant revoked.
+    let still_valid = {
+        let state = state.clone();
+        move || check_bearer(&state, &bearer, origin.as_deref(), false).is_some()
+    };
+    axum::response::Sse::new(state.events.subscribe(last_id, still_valid))
         .keep_alive(axum::response::sse::KeepAlive::default())
         .into_response()
+}
+
+fn unauthorized_response() -> Response {
+    error(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "A valid local bearer token is required",
+    )
 }
 
 async fn open_window(
@@ -475,7 +608,7 @@ async fn open_window(
             "API accepts loopback clients only",
         );
     }
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -544,7 +677,7 @@ async fn open_window(
 }
 
 async fn list_profiles(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -570,7 +703,7 @@ async fn create_profile(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -612,7 +745,7 @@ async fn create_profile(
 }
 
 async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -633,7 +766,13 @@ async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Re
 #[serde(rename_all = "camelCase")]
 struct CreateShortcut {
     name: String,
+    #[serde(default)]
     url: String,
+    /// `web` (default) or `native`.
+    #[serde(default)]
+    kind: dockpanda_core::ShortcutKind,
+    /// The program and window a `native` shortcut reopens.
+    native: Option<NativeTarget>,
     profile: Option<String>,
     #[serde(default)]
     fullscreen: bool,
@@ -644,6 +783,8 @@ struct CreateShortcut {
     theme_color: Option<String>,
     #[serde(default)]
     standalone: bool,
+    #[serde(default)]
+    show_address_bar: bool,
     /// Creates a profile of its own (`app-<name>`) and uses it.
     #[serde(default)]
     isolated: bool,
@@ -686,7 +827,7 @@ async fn create_shortcut(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -737,6 +878,16 @@ async fn create_shortcut(
         Ok(data) => data,
         Err(e) => return store_error(e),
     };
+    if input.kind == dockpanda_core::ShortcutKind::Native {
+        return create_native_shortcut(&state, &store, data, input);
+    }
+    if input.native.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "native is only valid for kind native",
+        );
+    }
     let mut profile = input.profile.clone();
     if input.isolated {
         match data.create_app_profile(&input.name) {
@@ -769,6 +920,7 @@ async fn create_shortcut(
     record.icon = input.icon;
     record.theme_color = theme_color;
     record.standalone = input.standalone;
+    record.show_address_bar = input.show_address_bar;
     if let Err(e) = store.save(&data) {
         return store_error(e);
     }
@@ -777,6 +929,57 @@ async fn create_shortcut(
         Json(data.shortcuts.get(&shortcut).expect("created shortcut")),
     )
         .into_response()
+}
+
+/// Saves a desktop app as a shortcut that reopens its window after a restart.
+fn create_native_shortcut(
+    state: &ApiState,
+    store: &Store,
+    mut data: PersistedState,
+    input: CreateShortcut,
+) -> Response {
+    if let Some(reason) = state.opener.native_unavailable_reason() {
+        return unsupported_native(reason);
+    }
+    let Some(target) = input.native else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut needs native.exePath",
+        );
+    };
+    if !input.url.is_empty() || input.profile.is_some() || input.isolated || input.dashboard {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut has no url, profile or dashboard option",
+        );
+    }
+    let id = match data.create_native_shortcut(&input.name, target) {
+        Ok(shortcut) => shortcut.id,
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_shortcut", e.to_string()),
+    };
+    let record = data.shortcuts.get_mut(&id).expect("created shortcut");
+    record.fullscreen = input.fullscreen;
+    record.icon_id = input.icon_id;
+    record.icon = input.icon;
+    record.standalone = input.standalone;
+    if let Err(e) = store.save(&data) {
+        return store_error(e);
+    }
+    (
+        StatusCode::CREATED,
+        Json(data.shortcuts.get(&id).expect("created shortcut")),
+    )
+        .into_response()
+}
+
+fn unsupported_native(message: &'static str) -> Response {
+    error(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "unsupported_capability",
+        message,
+    )
 }
 
 #[derive(Deserialize, Default)]
@@ -793,6 +996,7 @@ struct UpdateShortcut {
     #[serde(default, deserialize_with = "double_option")]
     theme_color: Option<Option<String>>,
     standalone: Option<bool>,
+    show_address_bar: Option<bool>,
     /// `true` moves the shortcut to a new profile of its own.
     isolated: Option<bool>,
 }
@@ -803,7 +1007,7 @@ async fn update_shortcut(
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -893,6 +1097,13 @@ async fn update_shortcut(
         }
         shortcut.name = name.to_owned();
     }
+    if changes.url.is_some() && shortcut.kind == dockpanda_core::ShortcutKind::Native {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_shortcut",
+            "A native shortcut has no url",
+        );
+    }
     if let Some(url) = changes.url {
         shortcut.url = match validate_web_url(&url) {
             Ok(url) => url.to_string(),
@@ -916,6 +1127,9 @@ async fn update_shortcut(
     }
     if let Some(value) = changes.standalone {
         shortcut.standalone = value;
+    }
+    if let Some(value) = changes.show_address_bar {
+        shortcut.show_address_bar = value;
     }
     if let Some(icon) = changes.icon {
         shortcut.icon = icon;
@@ -956,7 +1170,7 @@ struct InspectRequest {
 /// can offer to install it as an app. The fetch is blocking, so it runs on the
 /// blocking pool.
 async fn inspect_site(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -993,7 +1207,7 @@ async fn delete_shortcut(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -1033,7 +1247,7 @@ async fn open_shortcut(
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state.token) {
+    if !authorized(&headers, &state) {
         return error(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -1072,6 +1286,32 @@ async fn open_shortcut(
             "Shortcut references a missing profile",
         );
     };
+    if shortcut.kind == dockpanda_core::ShortcutKind::Native {
+        let Some(target) = shortcut.native.as_ref() else {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "Native shortcut has no target",
+            );
+        };
+        if let Some(reason) = state.opener.native_unavailable_reason() {
+            return unsupported_native(reason);
+        }
+        return match state.opener.open_native_shortcut(id, target) {
+            Ok(panel) => {
+                state.events.opened(&panel.panel_id, panel.profile_id);
+                (
+                    StatusCode::OK,
+                    Json(OpenedWindow {
+                        window_id: panel.panel_id,
+                        profile: profile.name.clone(),
+                    }),
+                )
+                    .into_response()
+            }
+            Err(message) => panels::native_error(&message, "window_open_failed"),
+        };
+    }
     let url = overrides.url.as_deref().unwrap_or(&shortcut.url);
     let url = match validate_web_url(url) {
         Ok(url) => url,
@@ -1192,6 +1432,10 @@ mod tests {
             Ok(descriptor(id, url))
         }
 
+        fn set_fullscreen(&self, enabled: bool) -> Result<bool, String> {
+            Ok(enabled)
+        }
+
         fn supports_panel_layout(&self) -> bool {
             true
         }
@@ -1207,6 +1451,8 @@ mod tests {
     fn descriptor(id: &str, url: &str) -> PanelDescriptor {
         PanelDescriptor {
             panel_id: id.into(),
+            kind: PanelKind::Web,
+            native_window: None,
             url: url.into(),
             profile_id: Uuid::nil(),
             profile: "default".into(),
@@ -1225,6 +1471,15 @@ mod tests {
         fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
             Ok("win-plain".into())
         }
+    }
+
+    fn seed_grant(dir: &std::path::Path, origin: &str, token: &str) {
+        let store = Store::new(dir.join("state.json"));
+        let mut state = store.load().unwrap();
+        state
+            .upsert_grant(origin, "Test app", dockpanda_core::hash_token(token), 1)
+            .unwrap();
+        store.save(&state).unwrap();
     }
 
     async fn send_method(method: &str, path: &str, auth: Option<&str>, body: &str) -> Response {
@@ -1287,7 +1542,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paired_origin_gets_cors_and_others_are_refused() {
+    async fn granted_origin_gets_cors_and_others_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
@@ -1311,30 +1566,7 @@ mod tests {
             (StatusCode::FORBIDDEN, "origin_not_allowed".into())
         );
 
-        let bad = call(
-            &router,
-            "PUT",
-            "/v1/origins",
-            &[auth],
-            r#"{"origins":["https://x.example.com/path"]}"#,
-        )
-        .await;
-        assert_eq!(
-            post_code(bad).await,
-            (StatusCode::BAD_REQUEST, "invalid_origin".into())
-        );
-        let paired = call(
-            &router,
-            "PUT",
-            "/v1/origins",
-            &[auth],
-            r#"{"origins":["https://Wick.Example.com/"]}"#,
-        )
-        .await;
-        assert_eq!(paired.status(), StatusCode::OK);
-        let bytes = to_bytes(paired.into_body(), 16 * 1024).await.unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(json["origins"][0], "https://wick.example.com");
+        seed_grant(dir.path(), "https://Wick.Example.com/", "grant-token");
 
         let preflight = call(
             &router,
@@ -1387,9 +1619,6 @@ mod tests {
         assert!(no_token
             .headers()
             .contains_key("access-control-allow-origin"));
-
-        let listed = call(&router, "GET", "/v1/origins", &[auth], "").await;
-        assert_eq!(listed.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -1749,6 +1978,224 @@ mod tests {
         assert!(!server.has_event_subscribers());
     }
 
+    async fn read_events(
+        stream: &mut (impl futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin),
+        count: usize,
+    ) -> String {
+        use futures_util::StreamExt;
+        let mut seen = String::new();
+        for _ in 0..count {
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            seen.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn badge_notification_fullscreen_and_capability_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into());
+        let router = server.router(store, Arc::new(TestOpener));
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/events")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let id = Uuid::nil();
+
+        // A badge event follows a title only when the count changes.
+        server.emit_panel_title("p1", id, "Inbox");
+        server.emit_panel_title("p1", id, "(3) Inbox");
+        server.emit_panel_title("p1", id, "(3) Inbox - update");
+        server.emit_panel_title("p1", id, "[5] Inbox");
+        server.emit_panel_title("p1", id, "Inbox");
+        let seen = read_events(&mut stream, 8).await;
+        let badges = seen
+            .lines()
+            .filter(|line| line.starts_with("event: panel.badge"))
+            .count();
+        assert_eq!(badges, 3, "{seen}");
+        assert!(seen.contains(r#""payload":{"count":3}"#));
+        assert!(seen.contains(r#""payload":{"count":5}"#));
+        assert!(seen.contains(r#""payload":{"count":0}"#));
+
+        server.emit_panel_notification("p1", id, "New DM", "Hello");
+        let seen = read_events(&mut stream, 1).await;
+        assert!(seen.contains("event: panel.notification"));
+        assert!(seen.contains(r#""payload":{"body":"Hello","title":"New DM"}"#));
+        assert!(seen.contains(r#""panelId":"p1""#));
+
+        server.emit_capabilities_changed("extensions loaded");
+        let seen = read_events(&mut stream, 1).await;
+        assert!(seen.contains("event: capabilities.changed"));
+        assert!(seen.contains(r#""payload":{"reason":"extensions loaded"}"#));
+        assert!(!seen.contains("panelId"), "{seen}");
+
+        // The API reports the actual fullscreen state, without panel fields.
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/v1/window/fullscreen")
+            .header(AUTHORIZATION, "Bearer secret")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"enabled":true}"#))
+            .unwrap();
+        assert_eq!(
+            router.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::OK
+        );
+        let seen = read_events(&mut stream, 1).await;
+        assert!(seen.contains("event: window.fullscreen"));
+        assert!(seen.contains(r#""payload":{"enabled":true}"#));
+        assert!(
+            !seen.contains("panelId") && !seen.contains("profileId"),
+            "{seen}"
+        );
+    }
+
+    /// Substitutes `${name}` in every string of a fixture value.
+    fn fill(
+        value: &serde_json::Value,
+        vars: &std::collections::HashMap<String, String>,
+    ) -> serde_json::Value {
+        match value {
+            serde_json::Value::String(text) => {
+                let mut text = text.clone();
+                for (name, replacement) in vars {
+                    text = text.replace(&format!("${{{name}}}"), replacement);
+                }
+                serde_json::Value::String(text)
+            }
+            serde_json::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(|item| fill(item, vars)).collect())
+            }
+            serde_json::Value::Object(map) => serde_json::Value::Object(
+                map.iter()
+                    .map(|(key, item)| (key.clone(), fill(item, vars)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// Exact comparison except for the `$uuid`, `$string` and `$any` matchers.
+    fn fixture_matches(
+        expected: &serde_json::Value,
+        actual: &serde_json::Value,
+        path: &str,
+    ) -> Result<(), String> {
+        use serde_json::Value;
+        match (expected, actual) {
+            (Value::String(matcher), _) if matcher == "$any" => Ok(()),
+            (Value::String(matcher), Value::String(text)) if matcher == "$uuid" => {
+                Uuid::parse_str(text)
+                    .map(|_| ())
+                    .map_err(|_| format!("{path}: {text} is not a UUID"))
+            }
+            (Value::String(matcher), Value::String(text)) if matcher == "$string" => {
+                if text.is_empty() {
+                    Err(format!("{path}: empty string"))
+                } else {
+                    Ok(())
+                }
+            }
+            (Value::Object(want), Value::Object(got)) => {
+                for key in want.keys().chain(got.keys()) {
+                    if !want.contains_key(key) || !got.contains_key(key) {
+                        return Err(format!("{path}.{key}: present on one side only"));
+                    }
+                }
+                want.iter().try_for_each(|(key, value)| {
+                    fixture_matches(value, &got[key], &format!("{path}.{key}"))
+                })
+            }
+            (Value::Array(want), Value::Array(got)) if want.len() == got.len() => want
+                .iter()
+                .zip(got)
+                .enumerate()
+                .try_for_each(|(index, (want, got))| {
+                    fixture_matches(want, got, &format!("{path}[{index}]"))
+                }),
+            (want, got) if want == got => Ok(()),
+            (want, got) => Err(format!("{path}: expected {want}, got {got}")),
+        }
+    }
+
+    #[tokio::test]
+    async fn contract_fixtures_replay_against_the_router() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/fixtures");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        assert!(
+            files.len() >= 6,
+            "expected the contract fixtures in {dir:?}"
+        );
+        for file in files {
+            let scenario: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            let state_dir = tempfile::tempdir().unwrap();
+            let store = Store::new(state_dir.path().join("state.json"));
+            store.load().unwrap();
+            let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+            let mut vars = std::collections::HashMap::new();
+            for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+                let label = format!(
+                    "{} step {index}",
+                    file.file_name().unwrap().to_string_lossy()
+                );
+                let request = fill(&step["request"], &vars);
+                let mut builder = Request::builder()
+                    .method(request["method"].as_str().unwrap())
+                    .uri(request["path"].as_str().unwrap());
+                if step["auth"] != "none" {
+                    builder = builder.header(AUTHORIZATION, "Bearer secret");
+                }
+                let body = match request.get("body") {
+                    Some(body) => {
+                        builder = builder.header("content-type", "application/json");
+                        Body::from(body.to_string())
+                    }
+                    None => Body::empty(),
+                };
+                let mut request = builder.body(body).unwrap();
+                request
+                    .extensions_mut()
+                    .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(
+                    u64::from(response.status().as_u16()),
+                    step["response"]["status"].as_u64().unwrap(),
+                    "{label}: status"
+                );
+                let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+                let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if let Err(message) = fixture_matches(&step["response"]["body"], &actual, "body") {
+                    panic!("{label}: {message}\nactual: {actual}");
+                }
+                for (name, field) in step["capture"].as_object().into_iter().flatten() {
+                    let value = actual[field.as_str().unwrap()].as_str().unwrap();
+                    vars.insert(name.clone(), value.to_owned());
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn shortcuts_carry_the_dashboard_flag() {
         let dir = tempfile::tempdir().unwrap();
@@ -1802,7 +2249,7 @@ mod tests {
         let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
         let auth = ("authorization", "Bearer secret");
         let body = format!(
-            r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"isolated":true}}"##
+            r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"showAddressBar":true,"isolated":true}}"##
         );
         let created = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
         assert_eq!(created.status(), StatusCode::CREATED);
@@ -1810,6 +2257,7 @@ mod tests {
         assert_eq!(json["icon"], TINY_PNG);
         assert_eq!(json["themeColor"], "#abc");
         assert_eq!(json["standalone"], true);
+        assert_eq!(json["showAddressBar"], true);
         let again = call(&router, "POST", "/v1/shortcuts", &[auth], &body).await;
         let second = json_body(again).await;
         assert_ne!(json["profileId"], second["profileId"]);
@@ -1829,13 +2277,14 @@ mod tests {
             "PATCH",
             &path,
             &[auth],
-            r##"{"icon":null,"themeColor":"#112233","standalone":false}"##,
+            r##"{"icon":null,"themeColor":"#112233","standalone":false,"showAddressBar":false}"##,
         )
         .await;
         let cleared = json_body(cleared).await;
         assert!(cleared["icon"].is_null());
         assert_eq!(cleared["themeColor"], "#112233");
         assert_eq!(cleared["standalone"], false);
+        assert_eq!(cleared["showAddressBar"], false);
         let kept =
             json_body(call(&router, "PATCH", &path, &[auth], r#"{"name":"Mail"}"#).await).await;
         assert_eq!(kept["themeColor"], "#112233", "absent keys are left alone");
@@ -1999,14 +2448,7 @@ mod tests {
         )
         .await;
         assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
-        call(
-            &router,
-            "PUT",
-            "/v1/origins",
-            &[auth],
-            r#"{"origins":["https://wick.example.com"]}"#,
-        )
-        .await;
+        seed_grant(dir.path(), "https://wick.example.com", "grant-token");
         let paired = call(
             &router,
             "POST",
@@ -2059,6 +2501,953 @@ mod tests {
         assert_eq!(
             router.oneshot(request("second")).await.unwrap().status(),
             StatusCode::OK
+        );
+    }
+
+    /// A backend with two fake apps, one of which has two windows.
+    struct NativeOpener {
+        embedded: std::sync::Mutex<Vec<String>>,
+    }
+    impl NativeOpener {
+        fn new() -> Self {
+            Self {
+                embedded: Default::default(),
+            }
+        }
+        fn window(id: &str, title: &str) -> NativeWindow {
+            NativeWindow {
+                id: id.into(),
+                title: title.into(),
+                class_name: "Edit".into(),
+                rect: NativeRect {
+                    x: 1,
+                    y: 2,
+                    width: 300,
+                    height: 200,
+                },
+            }
+        }
+    }
+    impl WindowOpener for NativeOpener {
+        fn supports_panel_management(&self) -> bool {
+            true
+        }
+        fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
+            Ok("win-native-test".into())
+        }
+        fn native_unavailable_reason(&self) -> Option<&'static str> {
+            None
+        }
+        fn list_native_apps(&self) -> Result<Vec<NativeApp>, String> {
+            Ok(vec![NativeApp {
+                id: "app-1".into(),
+                name: "editor.exe".into(),
+                exe_path: "C:\\Tools\\editor.exe".into(),
+                window_count: 2,
+            }])
+        }
+        fn list_native_windows(&self, app_id: &str) -> Result<Vec<NativeWindow>, String> {
+            if app_id == "app-1" {
+                Ok(vec![
+                    Self::window("11", "notes"),
+                    Self::window("12", "todo"),
+                ])
+            } else {
+                Err("app_not_found".into())
+            }
+        }
+        fn open_native_panel(
+            &self,
+            window_id: &str,
+            placement: &PanelPlacement,
+        ) -> Result<PanelDescriptor, String> {
+            if !matches!(window_id, "11" | "12") {
+                return Err("native_window_not_found".into());
+            }
+            let mut embedded = self.embedded.lock().unwrap();
+            if embedded.iter().any(|id| id == window_id) {
+                return Err("native_window_already_embedded".into());
+            }
+            embedded.push(window_id.to_owned());
+            Ok(PanelDescriptor {
+                panel_id: format!("native-{window_id}"),
+                kind: PanelKind::Native,
+                native_window: Some(window_id.to_owned()),
+                url: String::new(),
+                profile_id: Uuid::nil(),
+                profile: String::new(),
+                visible: placement.visible.unwrap_or(true),
+                title: "notes".into(),
+            })
+        }
+        fn open_native_shortcut(
+            &self,
+            _: Uuid,
+            target: &NativeTarget,
+        ) -> Result<PanelDescriptor, String> {
+            assert!(target.exe_path.ends_with("editor.exe"));
+            self.open_native_panel("11", &PanelPlacement::default())
+        }
+    }
+
+    async fn native_router() -> (Router, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(NativeOpener::new()));
+        (router, dir)
+    }
+
+    async fn json_of(response: Response) -> serde_json::Value {
+        let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn native_capabilities_follow_the_backend() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let json = json_of(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(json["features"]["apps"]["available"], true);
+        assert_eq!(json["features"]["nativeWindows"]["available"], true);
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let json = json_of(call(&plain, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(json["features"]["apps"]["available"], false);
+        assert!(json["features"]["nativeWindows"]["reason"].is_string());
+        for path in ["/v1/apps", "/v1/apps/app-1/windows"] {
+            let response = call(&plain, "GET", path, &[auth], "").await;
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+
+    #[tokio::test]
+    async fn apps_and_windows_are_listed_and_need_auth() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        assert_eq!(
+            call(&router, "GET", "/v1/apps", &[], "").await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let apps = json_of(call(&router, "GET", "/v1/apps", &[auth], "").await).await;
+        assert_eq!(apps[0]["name"], "editor.exe");
+        assert_eq!(apps[0]["windowCount"], 2);
+        assert_eq!(apps[0]["exePath"], "C:\\Tools\\editor.exe");
+        let windows =
+            json_of(call(&router, "GET", "/v1/apps/app-1/windows", &[auth], "").await).await;
+        assert_eq!(windows[1]["id"], "12");
+        assert_eq!(windows[0]["class"], "Edit");
+        assert_eq!(windows[0]["rect"]["width"], 300);
+        let missing = call(&router, "GET", "/v1/apps/nope/windows", &[auth], "").await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn native_panels_open_with_placement_and_report_conflicts() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let body =
+            r#"{"nativeWindow":"11","x":10,"y":20,"width":640,"height":480,"visible":false}"#;
+        let response = call(&router, "POST", "/v1/panels", &[auth], body).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let panel = json_of(response).await;
+        assert_eq!(panel["kind"], "native");
+        assert_eq!(panel["nativeWindow"], "11");
+        assert_eq!(panel["visible"], false);
+
+        let again = call(&router, "POST", "/v1/panels", &[auth], body).await;
+        assert_eq!(again.status(), StatusCode::CONFLICT);
+        let gone = call(
+            &router,
+            "POST",
+            "/v1/panels",
+            &[auth],
+            r#"{"nativeWindow":"99"}"#,
+        )
+        .await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+        for bad in [
+            r#"{"nativeWindow":""}"#,
+            r#"{}"#,
+            r#"{"nativeWindow":"11","target":{"type":"web","url":"https://example.com"}}"#,
+            r#"{"nativeWindow":"12","x":1}"#,
+        ] {
+            let response = call(&router, "POST", "/v1/panels", &[auth], bad).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+        // The older target form still reaches the same path.
+        let target = r#"{"target":{"type":"native","nativeWindow":"12"}}"#;
+        let response = call(&router, "POST", "/v1/panels", &[auth], target).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn native_shortcuts_are_saved_and_reopen_through_the_backend() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let body = r#"{"name":"Editor","kind":"native","native":{"exePath":"C:\\Tools\\editor.exe","windowTitle":"notes"}}"#;
+        let created = call(&router, "POST", "/v1/shortcuts", &[auth], body).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let shortcut = json_of(created).await;
+        assert_eq!(shortcut["kind"], "native");
+        assert_eq!(shortcut["url"], "");
+        assert_eq!(shortcut["native"]["windowTitle"], "notes");
+        let id = shortcut["id"].as_str().unwrap().to_owned();
+
+        let listed = json_of(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        assert_eq!(listed[0]["native"]["exePath"], "C:\\Tools\\editor.exe");
+
+        let opened = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/open"),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(opened.status(), StatusCode::OK);
+        assert_eq!(json_of(opened).await["windowId"], "native-11");
+
+        let url_patch = call(
+            &router,
+            "PATCH",
+            &format!("/v1/shortcuts/{id}"),
+            &[auth],
+            r#"{"url":"https://example.com"}"#,
+        )
+        .await;
+        assert_eq!(url_patch.status(), StatusCode::BAD_REQUEST);
+
+        for bad in [
+            r#"{"name":"X","kind":"native"}"#,
+            r#"{"name":"X","kind":"native","native":{"exePath":" "}}"#,
+            r#"{"name":"X","kind":"native","url":"https://example.com","native":{"exePath":"a.exe"}}"#,
+            r#"{"name":"X","url":"https://example.com","native":{"exePath":"a.exe"}}"#,
+        ] {
+            let response = call(&router, "POST", "/v1/shortcuts", &[auth], bad).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let refused = call(&plain, "POST", "/v1/shortcuts", &[auth], body).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    const JSON_HEADER: (&str, &str) = ("content-type", "application/json");
+
+    fn connect_server(dir: &std::path::Path) -> (ApiServer, Router) {
+        let store = Store::new(dir.join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into())
+            .with_connect_poll_timeout(std::time::Duration::from_millis(200));
+        let router = server.router(store, Arc::new(TestOpener));
+        (server, router)
+    }
+
+    async fn ask(router: &Router, origin: &str, body: &str) -> Response {
+        call(
+            router,
+            "POST",
+            "/v1/connect",
+            &[("origin", origin), JSON_HEADER],
+            body,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_site_connects_with_allow_and_gets_its_own_scoped_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = connect_server(dir.path());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        server.set_connect_notifier(move |prompt| sink.lock().unwrap().push(prompt));
+        let site = "https://app.example.com";
+
+        let accepted = ask(&router, site, r#"{"name":"Acme"}"#).await;
+        assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            accepted.headers()["access-control-allow-origin"],
+            site,
+            "any page may ask"
+        );
+        let id = json_body(accepted).await["requestId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let prompt = server.pending_connect().unwrap();
+        assert_eq!(prompt.request_id, id);
+        assert_eq!(
+            (prompt.name.as_str(), prompt.origin.as_str(), prompt.local),
+            ("Acme", site, false)
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        let busy = ask(&router, "https://other.example.com", r#"{"name":"Other"}"#).await;
+        assert_eq!(
+            post_code(busy).await,
+            (StatusCode::TOO_MANY_REQUESTS, "request_pending".into())
+        );
+
+        let path = format!("/v1/connect/{id}");
+        let stranger = call(
+            &router,
+            "GET",
+            &path,
+            &[("origin", "https://other.example.com")],
+            "",
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+        let waiting = call(&router, "GET", &path, &[("origin", site)], "").await;
+        assert_eq!(json_body(waiting).await["status"], "pending");
+
+        server.resolve_connect(&id, true).unwrap();
+        let allowed = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
+        assert_eq!(allowed["status"], "allowed");
+        let token = allowed["token"].as_str().unwrap().to_owned();
+        let again = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
+        assert_eq!(again["status"], "allowed");
+        assert!(again.get("token").is_none(), "the token is handed out once");
+        let state = Store::new(dir.path().join("state.json")).load().unwrap();
+        assert!(!serde_json::to_string(&state).unwrap().contains(&token));
+
+        let bearer = format!("Bearer {token}");
+        let auth = ("authorization", bearer.as_str());
+        let ok = call(
+            &router,
+            "GET",
+            "/v1/capabilities",
+            &[auth, ("origin", site)],
+            "",
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(ok.headers()["access-control-allow-origin"], site);
+        let no_origin = call(&router, "GET", "/v1/capabilities", &[auth], "").await;
+        assert_eq!(no_origin.status(), StatusCode::UNAUTHORIZED);
+        let elsewhere = call(
+            &router,
+            "GET",
+            "/v1/capabilities",
+            &[auth, ("origin", "https://other.example.com")],
+            "",
+        )
+        .await;
+        assert_eq!(elsewhere.status(), StatusCode::FORBIDDEN);
+        // Even when the other site is connected too, this token stays with its own origin.
+        seed_grant(dir.path(), "https://other.example.com", "other-token");
+        let stolen = call(
+            &router,
+            "GET",
+            "/v1/capabilities",
+            &[auth, ("origin", "https://other.example.com")],
+            "",
+        )
+        .await;
+        assert_eq!(stolen.status(), StatusCode::UNAUTHORIZED);
+        let state = Store::new(dir.path().join("state.json")).load().unwrap();
+        assert!(state
+            .grants
+            .iter()
+            .any(|g| g.origin == site && g.last_used_at.is_some()));
+    }
+
+    #[tokio::test]
+    async fn grants_are_listed_and_revoked_with_the_master_token_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = connect_server(dir.path());
+        seed_grant(dir.path(), "https://app.example.com", "grant-token");
+        let master = ("authorization", "Bearer secret");
+        let grant = ("authorization", "Bearer grant-token");
+        let site = ("origin", "https://app.example.com");
+
+        let listed = call(&router, "GET", "/v1/grants", &[master], "").await;
+        assert_eq!(listed.status(), StatusCode::OK);
+        let json = json_body(listed).await;
+        assert_eq!(json["grants"][0]["origin"], "https://app.example.com");
+        assert_eq!(json["grants"][0]["name"], "Test app");
+        assert_eq!(json["grants"][0]["hasToken"], true);
+        assert!(!json.to_string().contains("tokenHash"));
+        assert!(!json.to_string().contains("token_hash"));
+
+        for headers in [&[grant, site][..], &[grant][..], &[master, site][..]] {
+            let denied = call(&router, "GET", "/v1/grants", headers, "").await;
+            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        }
+        let denied = call(
+            &router,
+            "DELETE",
+            "/v1/grants?origin=https://app.example.com",
+            &[grant],
+            "",
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+        let revoked = call(
+            &router,
+            "DELETE",
+            "/v1/grants?origin=https://App.Example.com/",
+            &[master],
+            "",
+        )
+        .await;
+        assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
+        let gone = call(
+            &router,
+            "DELETE",
+            "/v1/grants?origin=https://app.example.com",
+            &[master],
+            "",
+        )
+        .await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+        let after = call(&router, "GET", "/v1/capabilities", &[grant], "").await;
+        assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn deny_blocks_the_origin_for_a_day_and_reads_as_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = connect_server(dir.path());
+        let site = "https://app.example.com";
+        let id = json_body(ask(&router, site, "").await).await["requestId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let prompt = server.resolve_connect(&id, false).unwrap();
+        assert_eq!(prompt.origin, site);
+        let path = format!("/v1/connect/{id}");
+        let polled = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
+        assert_eq!(polled["status"], "denied");
+        let again = ask(&router, site, "").await;
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(again.headers().contains_key("retry-after"));
+        assert_eq!(json_body(again).await["error"]["code"], "recently_denied");
+        assert!(server.list_grants().unwrap().is_empty());
+        assert!(server.resolve_connect(&id, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn local_scripts_connect_by_name_without_an_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router) = connect_server(dir.path());
+        let anonymous = call(
+            &router,
+            "POST",
+            "/v1/connect",
+            &[JSON_HEADER],
+            r#"{"name":"Tool"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(anonymous).await,
+            (StatusCode::BAD_REQUEST, "origin_required".into())
+        );
+        let bad_name = call(
+            &router,
+            "POST",
+            "/v1/connect",
+            &[JSON_HEADER],
+            r#"{"name":"  ","kind":"local"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(bad_name).await,
+            (StatusCode::BAD_REQUEST, "invalid_name".into())
+        );
+        let opaque = ask(&router, "null", "{}").await;
+        assert_eq!(
+            post_code(opaque).await,
+            (StatusCode::BAD_REQUEST, "invalid_origin".into())
+        );
+
+        let accepted = call(
+            &router,
+            "POST",
+            "/v1/connect",
+            &[JSON_HEADER],
+            r#"{"name":"Tool","kind":"local"}"#,
+        )
+        .await;
+        assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+        let id = json_body(accepted).await["requestId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(server.pending_connect().unwrap().local);
+        server.resolve_connect(&id, true).unwrap();
+        let path = format!("/v1/connect/{id}");
+        let token = json_body(call(&router, "GET", &path, &[], "").await).await["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let bearer = format!("Bearer {token}");
+        let auth = ("authorization", bearer.as_str());
+        let ok = call(&router, "GET", "/v1/capabilities", &[auth], "").await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        let browser = call(
+            &router,
+            "GET",
+            "/v1/capabilities",
+            &[auth, ("origin", "https://app.example.com")],
+            "",
+        )
+        .await;
+        assert_eq!(browser.status(), StatusCode::UNAUTHORIZED);
+        let grants = server.list_grants().unwrap();
+        assert!(grants.iter().any(|g| g.local && g.name == "Tool"));
+        assert!(server.revoke_grant("local:tool").unwrap());
+    }
+
+    /// A desktop-like backend whose window is a plain value.
+    #[derive(Default)]
+    struct WindowStub {
+        window: Mutex<WindowState>,
+        shortcut_calls: Mutex<Vec<Uuid>>,
+    }
+    impl WindowOpener for WindowStub {
+        fn open(&self, _: &str, _: Uuid, _: &str) -> Result<String, String> {
+            Ok("win-stub".into())
+        }
+        fn supports_window_control(&self) -> bool {
+            true
+        }
+        fn window_state(&self) -> Result<WindowState, String> {
+            Ok(*self.window.lock().unwrap())
+        }
+        fn window_action(&self, action: WindowAction) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            match action {
+                WindowAction::Minimize => window.minimized = true,
+                WindowAction::Maximize => window.maximized = true,
+                WindowAction::Unmaximize => window.maximized = false,
+                WindowAction::Restore => {
+                    window.minimized = false;
+                    window.maximized = false;
+                    window.visible = true;
+                }
+                WindowAction::Hide => window.visible = false,
+                WindowAction::Show => window.visible = true,
+                WindowAction::Focus => window.focused = true,
+                WindowAction::Close | WindowAction::Quit => return Err("closing".into()),
+            }
+            Ok(*window)
+        }
+        fn set_always_on_top(&self, enabled: bool) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.always_on_top = enabled;
+            Ok(*window)
+        }
+        fn set_window_size(&self, size: WindowSize) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.size = size;
+            Ok(*window)
+        }
+        fn set_window_position(&self, position: WindowPosition) -> Result<WindowState, String> {
+            let mut window = self.window.lock().unwrap();
+            window.position = position;
+            Ok(*window)
+        }
+        fn create_desktop_shortcut(&self, id: Uuid) -> Result<String, String> {
+            self.shortcut_calls.lock().unwrap().push(id);
+            Ok(format!("/home/user/Desktop/{id}.desktop"))
+        }
+    }
+
+    fn window_router(dir: &std::path::Path) -> (ApiServer, Router, Arc<WindowStub>) {
+        let store = Store::new(dir.join("state.json"));
+        store.load().unwrap();
+        let server = ApiServer::new("secret".into());
+        let stub = Arc::new(WindowStub::default());
+        let router = server.router(store, stub.clone());
+        (server, router, stub)
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_read_and_change_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let denied = call(&router, "GET", "/v1/window", &[], "").await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let initial = json_body(call(&router, "GET", "/v1/window", &[auth], "").await).await;
+        assert_eq!(initial["fullscreen"], false);
+        assert_eq!(initial["size"]["width"], 0.0);
+        assert!(initial["alwaysOnTop"].is_boolean());
+        let after = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/window/actions",
+                &[auth],
+                r#"{"action":"maximize"}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(after["maximized"], true);
+        let top = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/always-on-top",
+                &[auth],
+                r#"{"enabled":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(top["alwaysOnTop"], true);
+        let sized = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/size",
+                &[auth],
+                r#"{"width":1024,"height":700.5}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(sized["size"]["width"], 1024.0);
+        assert_eq!(sized["size"]["height"], 700.5);
+        let moved = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/window/position",
+                &[auth],
+                r#"{"x":-20,"y":40}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(moved["position"]["x"], -20.0);
+        let read = json_body(call(&router, "GET", "/v1/window", &[auth], "").await).await;
+        assert_eq!(read["maximized"], true);
+        assert_eq!(read["size"]["width"], 1024.0);
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_reject_bad_input_and_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        for (method, path, body) in [
+            ("POST", "/v1/window/actions", r#"{"action":"explode"}"#),
+            ("POST", "/v1/window/actions", "{}"),
+            ("PUT", "/v1/window/always-on-top", r#"{"enabled":"yes"}"#),
+            ("PUT", "/v1/window/size", r#"{"width":0,"height":100}"#),
+            ("PUT", "/v1/window/size", r#"{"width":100,"height":99999}"#),
+            ("PUT", "/v1/window/size", r#"{"width":100}"#),
+            ("PUT", "/v1/window/position", r#"{"x":"a","y":1}"#),
+            ("PUT", "/v1/window/position", r#"{"x":1e9,"y":1}"#),
+        ] {
+            let response = call(&router, method, path, &[auth], body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "invalid_request".to_owned()),
+                "{path} {body}"
+            );
+        }
+        let failed = call(
+            &router,
+            "POST",
+            "/v1/window/actions",
+            &[auth],
+            r#"{"action":"quit"}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(failed).await,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "window_failed".to_owned()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn window_endpoints_are_unavailable_without_a_desktop_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let auth = ("authorization", "Bearer secret");
+        for (method, path, body) in [
+            ("GET", "/v1/window", ""),
+            ("POST", "/v1/window/actions", r#"{"action":"hide"}"#),
+            ("PUT", "/v1/settings", r#"{"closeToTray":true}"#),
+        ] {
+            let response = call(&router, method, path, &[auth], body).await;
+            assert_eq!(
+                post_code(response).await,
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "unsupported_capability".to_owned()
+                ),
+                "{path}"
+            );
+        }
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["window"]["available"], false);
+        assert_eq!(caps["features"]["settings"]["available"], false);
+    }
+
+    #[tokio::test]
+    async fn capabilities_report_window_control_on_a_desktop_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["window"]["available"], true);
+        assert_eq!(caps["features"]["settings"]["available"], true);
+    }
+
+    #[tokio::test]
+    async fn grant_tokens_may_control_the_window_but_other_origins_may_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        seed_grant(dir.path(), "https://app.example.com", "site-token");
+        let origin = ("origin", "https://app.example.com");
+        let ok = call(
+            &router,
+            "GET",
+            "/v1/window",
+            &[("authorization", "Bearer site-token"), origin],
+            "",
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let other = call(
+            &router,
+            "GET",
+            "/v1/window",
+            &[
+                ("authorization", "Bearer site-token"),
+                ("origin", "https://other.example.com"),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(other.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn settings_persist_partial_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let initial = json_body(call(&router, "GET", "/v1/settings", &[auth], "").await).await;
+        assert_eq!(initial["closeToTray"], false);
+        assert_eq!(initial["startMinimized"], false);
+        let first = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/settings",
+                &[auth],
+                r#"{"closeToTray":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(first["closeToTray"], true);
+        assert_eq!(first["startMinimized"], false);
+        let second = json_body(
+            call(
+                &router,
+                "PUT",
+                "/v1/settings",
+                &[auth],
+                r#"{"startMinimized":true}"#,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(second["closeToTray"], true);
+        assert_eq!(second["startMinimized"], true);
+        let saved = Store::new(dir.path().join("state.json")).load().unwrap();
+        assert!(saved.settings.close_to_tray && saved.settings.start_minimized);
+        for body in [
+            r#"{"closeToTray":"yes"}"#,
+            r#"{"launchAtLogin":true}"#,
+            "[]",
+        ] {
+            let response = call(&router, "PUT", "/v1/settings", &[auth], body).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn window_changes_become_window_state_events() {
+        use futures_util::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (server, router, _stub) = window_router(dir.path());
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/events")
+                    .header(AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let auth = ("authorization", "Bearer secret");
+        call(
+            &router,
+            "POST",
+            "/v1/window/actions",
+            &[auth],
+            r#"{"action":"minimize"}"#,
+        )
+        .await;
+        let changed = WindowState {
+            size: WindowSize {
+                width: 800.0,
+                height: 600.0,
+            },
+            ..WindowState::default()
+        };
+        server.emit_window_state(&changed);
+        server.emit_window_state(&changed);
+        let mut seen = String::new();
+        for _ in 0..2 {
+            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            seen.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        assert_eq!(seen.matches("event: window.state").count(), 2);
+        assert!(seen.contains(r#""minimized":true"#));
+        assert!(seen.contains(r#""width":800.0"#));
+        // The repeated identical state is dropped.
+        let more = tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
+        assert!(more.is_err());
+    }
+
+    #[tokio::test]
+    async fn shortcuts_accept_every_app_option_in_one_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, _stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let created = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        call(
+            &router,
+            "POST",
+            "/v1/profiles",
+            &[auth],
+            r#"{"name":"work"}"#,
+        )
+        .await;
+        let patched = json_body(
+            call(
+                &router,
+                "PATCH",
+                &format!("/v1/shortcuts/{id}"),
+                &[auth],
+                &format!(
+                    r#"{{"name":"Desk","showAddressBar":true,"standalone":true,"fullscreen":true,"profile":"work","icon":"{TINY_PNG}"}}"#
+                ),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(patched["name"], "Desk");
+        assert_eq!(patched["showAddressBar"], true);
+        assert_eq!(patched["standalone"], true);
+        assert_eq!(patched["fullscreen"], true);
+        assert_eq!(patched["icon"], TINY_PNG);
+    }
+
+    #[tokio::test]
+    async fn desktop_shortcut_endpoint_writes_through_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let created = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        let path = format!("/v1/shortcuts/{id}/desktop-shortcut");
+        let denied = call(&router, "POST", &path, &[], "").await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let ok = call(&router, "POST", &path, &[auth], "").await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+        let body = json_body(ok).await;
+        assert_eq!(body["path"], format!("/home/user/Desktop/{id}.desktop"));
+        assert_eq!(stub.shortcut_calls.lock().unwrap().len(), 1);
+        let missing = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{}/desktop-shortcut", Uuid::new_v4()),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(
+            post_code(missing).await,
+            (StatusCode::NOT_FOUND, "shortcut_not_found".to_owned())
+        );
+        let plain_dir = tempfile::tempdir().unwrap();
+        let store = Store::new(plain_dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let created = json_body(
+            call(
+                &plain,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let path = format!(
+            "/v1/shortcuts/{}/desktop-shortcut",
+            created["id"].as_str().unwrap()
+        );
+        let unsupported = call(&plain, "POST", &path, &[auth], "").await;
+        assert_eq!(
+            post_code(unsupported).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".to_owned()
+            )
         );
     }
 }

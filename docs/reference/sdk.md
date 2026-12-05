@@ -1,12 +1,12 @@
 # SDK
 
-`@dockpanda/sdk` is a typed ESM client for the [Local API](./api). It needs a runtime with Fetch and Web Streams: Node.js, a browser page on a [paired origin](../guide/pair-a-website), or anything that can reach the loopback endpoint.
+`@dockpanda/sdk` is a typed ESM client for the [Local API](./api). It needs a runtime with Fetch and Web Streams: Node.js, a browser page on a [connected origin](../guide/connect-a-site), or anything that can reach the loopback endpoint.
 
 Keep the bearer token in a trusted local process. Get the token and endpoint from DockPanda's **Local API** settings; rotate the token there to revoke access.
 
 ## Install
 
-The package is built in CI from `sdk/`. Install the packed tarball:
+The package is built in CI from `sdk/` and attached to every [GitHub Release](https://github.com/yogasw/DockPanda/releases) as `dockpanda-sdk-<version>.tgz` (no npm account needed: `npm install https://github.com/yogasw/DockPanda/releases/download/v0.3.0/dockpanda-sdk-0.3.0.tgz`). Or install a downloaded tarball:
 
 ```sh
 npm install ./dockpanda-sdk-0.1.0.tgz
@@ -43,9 +43,59 @@ new DockPandaClient({ baseUrl?: string; token: string; fetch?: typeof fetch })
 | `baseUrl` | `http://127.0.0.1:19340/v1` | Change when the API port differs. |
 | `fetch` | `globalThis.fetch` | Inject a custom or mock `fetch`. |
 
+### `DockPanda.connect(options)` <Badge type="tip" text="new" />
+
+The way in. Returns a ready client without any copied token:
+
+```js
+import { DockPanda } from "@dockpanda/sdk";
+
+const dockpanda = await DockPanda.connect({ name: "My dashboard" });
+```
+
+It tries, in order:
+
+1. **`window.__DOCKPANDA__`**, when DockPanda opened your page as a [dashboard](../guide/build-a-browser#the-dashboard-bridge). No request, no card.
+2. **A saved grant token** under `localStorage` key `dockpanda.grant`. It is checked with `GET /capabilities`; a revoked token (`401`/`403`) is forgotten and the next step runs.
+3. **Asking:** `POST /connect`, then polling until the user clicks Allow or Deny in DockPanda. On Allow the token is saved and a client returned.
+
+| Option | Default | |
+|---|---|---|
+| `name` | none | **Required.** Shown on the Allow / Deny card. 1 to 64 characters. |
+| `baseUrl` | `http://127.0.0.1:19340/v1` | Change when the API port differs. |
+| `fetch` | `globalThis.fetch` | Inject a custom or mock `fetch`. |
+| `storage` | `localStorage` | Anything with `getItem`, `setItem`, `removeItem`. In Node there is no `localStorage`, so pass your own to keep the key between runs; otherwise the script asks every time. |
+| `timeoutMs` | `180000` | How long to wait for the user. |
+| `pollDelayMs` | `250` | Pause between polls when the server answers `pending`. |
+| `signal` | none | An `AbortSignal` that cancels the wait. |
+| `scope` | `globalThis` | Where to look for `__DOCKPANDA__` and `localStorage`. For tests. |
+
+It rejects with an error whose `code` is one of:
+
+| `code` | Meaning |
+|---|---|
+| `denied` | The user clicked Deny, or denied this site in the last 24 hours. Do not retry in a loop. |
+| `timeout` | Nobody answered in time, or DockPanda expired the request. |
+| `busy` | Another app is waiting for an answer. Try again in a moment. |
+| `unavailable` | DockPanda is not running (or not reachable on `baseUrl`). A saved key is kept. |
+| `aborted` | Your `signal` was aborted. |
+
+Calling it from a browser tab needs no setup: the browser adds the `Origin` header and DockPanda shows that origin on the card. From a script, the SDK says `kind: "local"` and the card shows *A program on this computer*.
+
+### One file from a CDN
+
+The SDK is a single dependency-free ES module, so a page can import it straight from jsDelivr. Pin a release tag:
+
+```html
+<script type="module">
+  import { DockPanda } from "https://cdn.jsdelivr.net/gh/yogasw/DockPanda@v0.3.0/sdk/src/index.js";
+  const dockpanda = await DockPanda.connect({ name: "My dashboard" });
+</script>
+```
+
 ### `DockPandaClient.fromWindow(scope?, options?)` <Badge type="tip" text="new" />
 
-Builds a client from the bridge DockPanda injects into a dashboard page (`window.__DOCKPANDA__`), so no token is copied or pasted. It throws when the bridge is missing: the page must be opened by a shortcut with `dashboard: true` and its origin must be [paired](../guide/pair-a-website). See [the dashboard bridge](../guide/build-a-browser#the-dashboard-bridge).
+Builds a client from the bridge DockPanda injects into a dashboard page (`window.__DOCKPANDA__`), so no token is copied or pasted. It throws when the bridge is missing: the page must be opened by a shortcut with `dashboard: true` and its origin must be [connected](../guide/connect-a-site). See [the dashboard bridge](../guide/build-a-browser#the-dashboard-bridge).
 
 ```js
 const dockpanda = DockPandaClient.fromWindow();
@@ -72,8 +122,8 @@ const dockpanda = DockPandaClient.fromWindow();
 | `panels.getLayout()` / `panels.setLayout(layout)` | `GET` / `PATCH /panels/layout` | `Layout` |
 | `panels.focus(id)` `hide` `show` `maximize` `close` | `POST /panels/{id}/actions` | `Panel` |
 | `window.setFullscreen(enabled)` | `PUT /window/fullscreen` | `{ enabled }` |
-| `origins.list()` <Badge type="tip" text="new" /> | `GET /origins` | `{ origins: string[] }` |
-| `origins.set(origins)` <Badge type="tip" text="new" /> | `PUT /origins` | `{ origins: string[] }` |
+| `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |
+| `grants.revoke(origin)` <Badge type="tip" text="new" /> | `DELETE /grants?origin=` | `void` (master token only) |
 | `apps.inspect(url)` <Badge type="tip" text="new" /> | `POST /apps/inspect` | `AppInspection` |
 | `events.subscribe({ signal?, lastEventId? })` | `GET /events` | `AsyncIterable<DockPandaEvent>` |
 | `apps.list()`, `windows.listNative(appId)` | `GET /apps`, `GET /apps/{id}/windows` | Unsupported today (`422`) |
