@@ -662,10 +662,17 @@ const railWidth = (page) => page.evaluate(() => Math.round(document.querySelecto
 const toolbarHeight = (page) => page.evaluate(() => Math.round(document.querySelector("#toolbar").getBoundingClientRect().height));
 const calls = (page, name) => page.evaluate((command) => window.__calls.filter((item) => item === command).length, name);
 
+/** Types the address and waits for the site check to finish, so the dialog stops moving under the pointer. */
+async function typeAddress(page, url) {
+  await page.fill("#server-url", url);
+  await page.press("#server-url", "Tab");
+  await page.waitForFunction(() => !document.querySelector("#app-preview").hidden && !/Checking/.test(document.querySelector("#app-preview-name").textContent));
+}
+
 /** Adds a server from the Kiosk template through the dialog and opens it. */
 async function addKiosk(page) {
   await page.click("#rail-add");
-  await page.fill("#server-url", "https://wall.example.com");
+  await typeAddress(page, "https://wall.example.com");
   await page.click("#manifest-advanced > summary");
   await page.selectOption("#manifest-template", "kiosk");
   await page.click("#server-save-open");
@@ -676,7 +683,7 @@ test("Advanced: manifest stays in sync with the simple fields and validates live
   const { page, close, problems } = await open({ scheme: "dark" });
   try {
     await page.click("#rail-add");
-    await page.fill("#server-url", "https://board.example.com");
+    await typeAddress(page, "https://board.example.com");
     await page.fill("#server-name", "Board");
     await page.click("#manifest-advanced > summary");
     const draft = async () => JSON.parse(await page.inputValue("#manifest-json"));
@@ -756,7 +763,7 @@ test("the kiosk strip works on a phone-sized window too", async () => {
   const { page, close } = await open({ viewport: "mobile", scheme: "dark" });
   try {
     await page.click("#start-add");
-    await page.fill("#server-url", "https://wall.example.com");
+    await typeAddress(page, "https://wall.example.com");
     await page.click("#manifest-advanced > summary");
     await page.selectOption("#manifest-template", "kiosk");
     await page.click("#server-save-open");

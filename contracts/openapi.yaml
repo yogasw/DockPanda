@@ -346,6 +346,47 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Theme' }
         '401': { description: Missing or invalid bearer token }
+  /shortcuts/{id}/manifest:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      summary: Read the app manifest of a shortcut (dockpanda.manifest/v1)
+      responses:
+        '200': { description: The manifest with every default filled in, content: { application/json: { schema: { $ref: '#/components/schemas/Manifest' } } } }
+        '404': { description: shortcut_not_found }
+    put:
+      summary: Replace the whole manifest; emits shortcut.manifest.changed
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Manifest' } } } }
+      responses:
+        '200': { description: The stored manifest }
+        '400': { description: 'invalid_manifest with details [{ pointer, message }]; nothing is changed' }
+        '404': { description: shortcut_not_found or profile_not_found }
+    patch:
+      summary: JSON merge patch (RFC 7396) on the manifest; emits shortcut.manifest.changed
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        '200': { description: The stored manifest }
+        '400': { description: invalid_manifest }
+        '404': { description: shortcut_not_found or profile_not_found }
+  /manifests/validate:
+    post:
+      summary: Dry run. Always 200 for a JSON body; nothing is stored
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        '200': { description: '{ valid, errors: [{ pointer, message }], warnings, manifest? }' }
+  /templates:
+    get:
+      summary: Built-in manifest templates (web-app, wick-workspace, kiosk, chat-app)
+      responses:
+        '200': { description: '{ templates: [{ id, name, description, manifest }] }' }
+  /shortcuts/from-template:
+    post:
+      summary: Create a shortcut from a template; overrides is a merge patch and must supply a url
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [templateId], properties: { templateId: { type: string }, overrides: { type: object } } } } } }
+      responses:
+        '201': { description: The created shortcut }
+        '400': { description: invalid_manifest }
+        '404': { description: template_not_found }
 components:
   parameters:
     Id:
@@ -368,6 +409,14 @@ components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
   schemas:
+    Manifest:
+      type: object
+      description: 'dockpanda.manifest/v1; the full JSON Schema is contracts/manifest.schema.json'
+      required: [name]
+      additionalProperties: true
+      properties:
+        name: { type: string }
+        url: { type: string }
     ThemeInput:
       type: object
       additionalProperties: false

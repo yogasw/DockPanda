@@ -1146,6 +1146,9 @@ async function runAppAction(action) {
   if (action === "toggleHeader") return toggleChrome("header");
   if (action === "focusAddress") {
     if (!app.showAddressBar) await setAddressBar(true);
+    // A hidden header cannot take focus: bring it back first. It hides again when focus leaves it.
+    setReveal("header", true);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     address.focus(); address.select();
     return;
   }
