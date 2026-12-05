@@ -58,7 +58,7 @@ export interface ManifestDisplay {
   autoHideSidebar: boolean;
   /** Hides the header until the pointer touches the top edge. */
   autoHideHeader: boolean;
-  /** Brings a hidden part back when the pointer touches its edge. Stored; the shell applies it in a later release. */
+  /** Brings an auto-hidden rail or header back when the pointer rests on its edge. Off: only the keyboard does. */
   revealOnEdge: boolean;
   /** Hides the window buttons until they are needed. Stored; the shell applies it in a later release. */
   hideWindowControls: boolean;

@@ -7,6 +7,7 @@
 
 import { actionFor, chromeSizes } from "./manifest.js";
 import { createManifestEditor } from "./schema-editor.js";
+import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
@@ -1151,10 +1152,11 @@ document.addEventListener("keydown", (event) => {
  * shows up in the generated form and the editor, because those come from the schema.
  * `render` runs whenever the chrome is drawn, `open` once when the app is opened.
  */
-const declared = { sidebar: false, header: false, shortcuts: [], theme: null };
+const declared = { sidebar: false, header: false, revealOnEdge: true, shortcuts: [], theme: null };
 const BEHAVIORS = {
   "display.autoHideSidebar": { render: (value) => { declared.sidebar = value === true; } },
   "display.autoHideHeader": { render: (value) => { declared.header = value === true; } },
+  "display.revealOnEdge": { render: (value) => { declared.revealOnEdge = value !== false; edge.setEnabled(declared.revealOnEdge); } },
   "display.fullscreen": { open: (value) => (value === true ? setFullscreen(true) : undefined) },
   "shortcuts": { render: (value) => { declared.shortcuts = Array.isArray(value) ? value : []; } },
   "theme": { render: (value) => { declared.theme = value && typeof value === "object" ? value : null; } },
@@ -1166,14 +1168,21 @@ function applyBehaviors(phase, app = state.app) {
 }
 
 // An app can hide the rail and the header (manifest display.autoHideSidebar / autoHideHeader).
-// A thin strip stays; touching it, or focusing inside it, brings the part back until the pointer leaves.
-const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "", last: null, syncTimer: 0, timers: {} };
+// A thin strip (--edge-peek) stays. edge-reveal.js decides when a hidden part comes back (the pointer
+// rests on the strip or in the hot zone beside it) and when it goes away (the pointer and focus have
+// left it for a while, and no menu or dialog is open); this file feeds it events and draws the result.
+const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "", last: null, syncTimer: 0 };
+const edge = createEdgeReveal({
+  isBlocked: () => Boolean(openPop) || dialogOpen(),
+  onChange: (part, shown) => { chrome.reveal[part] = shown; applyAppChrome(); },
+});
 function applyAppChrome() {
   const id = state.app ? state.app.id : null;
   if (id !== chrome.appId) {
     chrome.appId = id;
     chrome.override = { sidebar: null, header: null };
     chrome.reveal = { sidebar: false, header: false };
+    edge.reset();
   }
   const sizes = chromeSizes({ autoHideSidebar: declared.sidebar, autoHideHeader: declared.header }, chrome.override, chrome.reveal);
   const body = document.body.classList;
@@ -1216,27 +1225,36 @@ function reportChrome() {
   else send();
 }
 window.addEventListener("resize", reportChrome);
-function setReveal(part, on) {
-  clearTimeout(chrome.timers[part]);
-  if (on) { if (!chrome.reveal[part]) { chrome.reveal[part] = true; applyAppChrome(); } return; }
-  chrome.timers[part] = setTimeout(() => {
-    const zone = part === "sidebar" ? $("#rail") : $("#toolbar");
-    if (zone.matches(":hover") || zone.matches(":focus-within")) return;
-    chrome.reveal[part] = false;
-    applyAppChrome();
-  }, 350);
+const chromeNodes = { sidebar: $("#rail"), header: $("#toolbar") };
+for (const [part, node] of Object.entries(chromeNodes)) {
+  node.addEventListener("pointerenter", () => edge.pointer(part, "bar", true));
+  node.addEventListener("pointerleave", () => edge.pointer(part, "bar", false));
+  // Keyboard focus keeps a bar open; a button the pointer clicked (no focus ring) does not.
+  node.addEventListener("focusin", (event) => edge.focus(part, event.target.matches(":focus-visible")));
+  node.addEventListener("focusout", (event) => { if (!node.contains(event.relatedTarget)) edge.focus(part, false); });
 }
-for (const [part, node] of [["sidebar", $("#rail")], ["header", $("#toolbar")]]) {
-  node.addEventListener("pointerenter", () => setReveal(part, true));
-  node.addEventListener("pointerleave", () => setReveal(part, false));
-  node.addEventListener("focusout", () => setReveal(part, false));
+// Hot zones: the pointer near the left edge (the bottom edge on narrow windows) or the top edge counts as
+// being on the bar, so reaching for it does not take pixel precision. Only the shell page sees this: a panel
+// drawn above the page keeps the pointer, which is why the strip itself always stays visible.
+const narrowQuery = window.matchMedia("(max-width: 640px)");
+const inZone = { sidebar: false, header: false };
+function trackZones(event) {
+  const next = {
+    sidebar: narrowQuery.matches ? event.clientY >= window.innerHeight - ZONE_LEFT : event.clientX < ZONE_LEFT,
+    header: event.clientY < ZONE_TOP,
+  };
+  for (const part of Object.keys(next)) if (next[part] !== inZone[part]) { inZone[part] = next[part]; edge.pointer(part, "zone", next[part]); }
 }
+document.addEventListener("pointermove", trackZones, { passive: true });
 // The pointer leaving the window onto a page panel does not always reach the rail or the header.
-document.documentElement.addEventListener("pointerleave", () => { setReveal("sidebar", false); setReveal("header", false); });
+document.documentElement.addEventListener("pointerleave", () => {
+  for (const part of Object.keys(inZone)) { inZone[part] = false; edge.pointer(part, "zone", false); edge.pointer(part, "bar", false); }
+});
 function toggleChrome(part) {
   const current = chrome.override[part] ?? (part === "sidebar" ? declared.sidebar : declared.header);
   chrome.override[part] = !current;
   chrome.reveal[part] = false;
+  edge.hide(part);
   applyAppChrome();
 }
 
@@ -1251,7 +1269,7 @@ async function runAppAction(action) {
   if (action === "focusAddress") {
     if (!app.showAddressBar) await setAddressBar(true);
     // A hidden header cannot take focus: bring it back first. It hides again when focus leaves it.
-    setReveal("header", true);
+    edge.reveal("header");
     await new Promise((resolve) => requestAnimationFrame(resolve));
     address.focus(); address.select();
     return;

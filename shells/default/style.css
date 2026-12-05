@@ -111,6 +111,8 @@
   --toolbar-h: 58px; /* host places page panels this far from the top */
   --rail-w: 64px; /* ...and this far from the left (desktop) */
   --bar-h: 56px; /* ...and leaves this much room at the bottom (narrow windows) */
+  --edge-peek: 6px; /* strip of an auto-hidden rail or header that stays visible */
+  --edge-reveal-duration: 160ms; /* slide and fade of an auto-hidden bar, in ms; 0ms turns it off */
   --control: 38px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -654,14 +656,19 @@ textarea.code:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .manifest-status { white-space: pre-line; overflow-wrap: anywhere; }
 .manifest-status.is-ok { color: var(--muted); }
-/* An app can hide the rail and the header. A thin strip stays so the pointer can reach it;
-   --rail-w, --bar-h and --toolbar-h follow, and the host keeps its panel offsets equal (EDGE_PEEK). */
-body.autohide-sidebar:not(.reveal-sidebar) { --rail-w: 6px; --bar-h: 6px; }
-body.autohide-header:not(.reveal-header) { --toolbar-h: 6px; }
-body.autohide-sidebar:not(.reveal-sidebar) .rail { overflow: hidden; padding: 0; background: color-mix(in srgb, var(--app-accent, var(--accent)) 40%, var(--surface)); }
-body.autohide-sidebar:not(.reveal-sidebar) .rail > * { visibility: hidden; }
-body.autohide-header:not(.reveal-header) .toolbar { overflow: hidden; padding: 0; background: color-mix(in srgb, var(--app-accent, var(--accent)) 40%, var(--surface)); }
-body.autohide-header:not(.reveal-header) .toolbar > * { visibility: hidden; }
+/* An app can hide the rail and the header. A thin strip (--edge-peek) stays so the pointer can reach it;
+   --rail-w, --bar-h and --toolbar-h follow, and the shell reports the measured values to the host,
+   which keeps its panels clear of the strip. The bar slides and its content fades, over --edge-reveal-duration;
+   edge-reveal.js decides when (hover intent, hide delay). */
+body.autohide-sidebar:not(.reveal-sidebar) { --rail-w: var(--edge-peek); --bar-h: var(--edge-peek); }
+body.autohide-header:not(.reveal-header) { --toolbar-h: var(--edge-peek); }
+body.autohide-sidebar .rail { overflow: hidden; transition: width var(--edge-reveal-duration) ease, height var(--edge-reveal-duration) ease, padding var(--edge-reveal-duration) ease, background-color var(--edge-reveal-duration) ease; }
+body.autohide-header .toolbar { overflow: hidden; transition: height var(--edge-reveal-duration) ease, padding var(--edge-reveal-duration) ease, background-color var(--edge-reveal-duration) ease; }
+body.autohide-sidebar .rail > *, body.autohide-header .toolbar > * { transition: opacity var(--edge-reveal-duration) ease, visibility 0s; }
+body.autohide-sidebar:not(.reveal-sidebar) .rail { padding: 0; background: color-mix(in srgb, var(--app-accent, var(--accent)) 40%, var(--surface)); }
+body.autohide-header:not(.reveal-header) .toolbar { padding: 0; background: color-mix(in srgb, var(--app-accent, var(--accent)) 40%, var(--surface)); }
+body.autohide-sidebar:not(.reveal-sidebar) .rail > *, body.autohide-header:not(.reveal-header) .toolbar > * { opacity: 0; visibility: hidden; transition: opacity var(--edge-reveal-duration) ease, visibility 0s linear var(--edge-reveal-duration); }
+@media (prefers-reduced-motion: reduce) { :root { --edge-reveal-duration: 0ms; } }
 
 /* Generated manifest form (schema-form.js) and editor (schema-editor.js) */
 .me { display: flex; flex-direction: column; gap: var(--space-2); }
