@@ -1304,4 +1304,52 @@ mod tests {
         known.sort_unstable();
         assert_eq!(documented, known);
     }
+
+    /// Every field the UI and the autocomplete show must describe itself, so a new field
+    /// needs no shell code: a title, a description, a group, and a default for every toggle.
+    #[test]
+    fn every_schema_field_carries_what_the_generated_ui_needs() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/manifest.schema.json");
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let groups: Vec<&str> = schema["x-groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["id"].as_str().unwrap())
+            .collect();
+        fn walk(node: &Value, path: &str, groups: &[&str], top: bool, problems: &mut Vec<String>) {
+            for (key, field) in node["properties"].as_object().into_iter().flatten() {
+                let at = format!("{path}/{key}");
+                for needed in ["title", "description"] {
+                    if field
+                        .get(needed)
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                    {
+                        problems.push(format!("{at}: missing {needed}"));
+                    }
+                }
+                if field["type"] == "boolean"
+                    && (field.get("default").is_none() || field["x-widget"] != "toggle")
+                {
+                    problems.push(format!(
+                        "{at}: a boolean needs a default and x-widget toggle"
+                    ));
+                }
+                if top && field["x-widget"] != "hidden" {
+                    match field.get("x-group").and_then(Value::as_str) {
+                        Some(group) if groups.contains(&group) => {}
+                        other => problems.push(format!("{at}: x-group {other:?} is not declared")),
+                    }
+                }
+                if field["type"] == "object" {
+                    walk(field, &at, groups, false, problems);
+                }
+            }
+        }
+        let mut problems = Vec::new();
+        walk(&schema, "", &groups, true, &mut problems);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 }

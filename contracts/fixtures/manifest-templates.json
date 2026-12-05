@@ -3,6 +3,20 @@
   "steps": [
     {
       "sdk": {
+        "call": "manifest.schema",
+        "args": []
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/manifest/schema"
+      },
+      "response": {
+        "status": 200,
+        "body": "$any"
+      }
+    },
+    {
+      "sdk": {
         "call": "templates.list",
         "args": []
       },

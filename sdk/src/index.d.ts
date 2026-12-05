@@ -121,6 +121,8 @@ export interface ManifestValidation {
   /** The manifest as it would be stored, when valid. */
   manifest?: Manifest;
 }
+/** The manifest JSON Schema, as served by `GET /v1/manifest/schema`. */
+export type ManifestSchema = { [keyword: string]: unknown };
 export interface ManifestTemplate { id: string; name: string; description: string; manifest: ManifestPatch }
 /** An app manifest changed, from the API or the shell's manifest editor. */
 export type ManifestChangedEvent = GlobalEventBase<"shortcut.manifest.changed", { shortcutId: string; manifest: Manifest }>;
@@ -324,6 +326,8 @@ export declare class DockPandaClient {
     set(id: string, manifest: ManifestInput): Promise<Manifest>;
     patch(id: string, partial: ManifestPatch): Promise<Manifest>;
     validate(manifest: ManifestInput): Promise<ManifestValidation>;
+    /** The manifest's JSON Schema (draft 2020-12) with `title`, `description`, `default`, `enum`, `x-group` and `x-widget` on every field. A field that is not in it is still stored and returned. */
+    schema(): Promise<ManifestSchema>;
   };
   templates: { list(): Promise<{ templates: ManifestTemplate[] }> };
   /** Desktop only: `unsupported_capability` on mobile. Keys you leave out keep their value. */

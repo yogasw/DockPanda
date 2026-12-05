@@ -129,6 +129,7 @@ const dockpanda = DockPandaClient.fromWindow();
 | `manifest.set(id, manifest)` <Badge type="tip" text="new" /> | `PUT /shortcuts/{id}/manifest` | `Manifest` (replaces it; rejects with `invalid_manifest` and `error.details`) |
 | `manifest.patch(id, partial)` <Badge type="tip" text="new" /> | `PATCH /shortcuts/{id}/manifest` | `Manifest` (JSON merge patch) |
 | `manifest.validate(manifest)` <Badge type="tip" text="new" /> | `POST /manifests/validate` | `{ valid, errors, warnings, manifest? }` (dry run) |
+| `manifest.schema()` <Badge type="tip" text="new" /> | `GET /manifest/schema` | The manifest JSON Schema with `title`, `description`, `default`, `enum`, `x-group` and `x-widget` on every field |
 | `templates.list()` <Badge type="tip" text="new" /> | `GET /templates` | `{ templates }` |
 | `shortcuts.createFromTemplate(templateId, overrides?)` <Badge type="tip" text="new" /> | `POST /shortcuts/from-template` | `Shortcut` (`overrides` must supply a `url`) |
 | `grants.list()` <Badge type="tip" text="new" /> | `GET /grants` | `{ grants: Grant[] }` (master token only) |

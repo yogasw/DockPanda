@@ -180,6 +180,7 @@ export async function previewInvoke(command, args = {}) {
     case "set_theme_mode": data.theme = { ...previewTheme(), mode: args.mode }; previewSave(); return data.theme;
     case "reset_theme": data.theme = undefined; previewSave(); return previewTheme();
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
+    case "get_manifest_schema": return (await fetch("../../contracts/manifest.schema.json")).json();
     case "list_templates": return { templates: PREVIEW_TEMPLATES };
     case "validate_manifest": return previewValidateManifest(args.manifest);
     case "get_manifest": { const found = data.shortcuts.find((item) => item.id === args.id); if (!found) throw new Error("shortcut was not found"); return previewManifestOf(found, data); }

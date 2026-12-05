@@ -368,6 +368,7 @@ impl ApiServer {
                     .put(manifest::put_manifest)
                     .patch(manifest::patch_manifest),
             )
+            .route("/v1/manifest/schema", get(manifest::get_schema))
             .route("/v1/manifests/validate", post(manifest::validate))
             .route("/v1/templates", get(manifest::list_templates))
             .route("/v1/shortcuts/from-template", post(manifest::from_template))
@@ -3921,5 +3922,25 @@ mod tests {
         assert_eq!(made["manifest"]["extensions"]["unreadBadge"], true);
         let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(caps["features"]["manifest"]["available"], true);
+    }
+
+    #[tokio::test]
+    async fn the_manifest_schema_is_served_and_describes_every_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router) = theme_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        assert_eq!(
+            call(&router, "GET", "/v1/manifest/schema", &[], "")
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let schema =
+            json_body(call(&router, "GET", "/v1/manifest/schema", &[auth], "").await).await;
+        assert_eq!(schema["title"], "DockPanda app manifest");
+        assert_eq!(
+            schema["properties"]["display"]["properties"]["autoHideSidebar"]["x-widget"],
+            "toggle"
+        );
     }
 }

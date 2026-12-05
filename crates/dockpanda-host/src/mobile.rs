@@ -409,6 +409,16 @@ fn validate_manifest(
     Ok(api.validate_manifest(&manifest))
 }
 
+/// The manifest JSON Schema the shell renders its form and autocomplete from.
+#[tauri::command]
+fn get_manifest_schema(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.manifest_schema())
+}
+
 /// The built-in templates of the manifest editor.
 #[tauri::command]
 fn list_templates(
@@ -533,6 +543,7 @@ pub fn run() {
             create_from_manifest,
             validate_manifest,
             list_templates,
+            get_manifest_schema,
             set_chrome_collapsed
         ])
         .run(tauri::generate_context!())

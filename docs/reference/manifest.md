@@ -1,6 +1,6 @@
 # App manifest
 
-Every per-server setting lives in one declarative document, the **app manifest** (`dockpanda.manifest/v1`), modelled on Slack's app manifest. You can write it by hand, have an AI generate it, edit it from a web app through the [SDK](./sdk), or start from a [template](#templates). The JSON Schema is [`contracts/manifest.schema.json`](https://github.com/yogasw/DockPanda/blob/develop/contracts/manifest.schema.json).
+Every per-server setting lives in one declarative document, the **app manifest** (`dockpanda.manifest/v1`), modelled on Slack's app manifest. You can write it by hand, have an AI generate it, edit it from a web app through the [SDK](./sdk), or start from a [template](#templates). The JSON Schema, [`contracts/manifest.schema.json`](https://github.com/yogasw/DockPanda/blob/develop/contracts/manifest.schema.json), is the **single source**: see [The schema is the source](#the-schema-is-the-source).
 
 The manifest is stored on the shortcut and is the source of truth. The classic shortcut fields (`name`, `url`, `icon`, `themeColor`, `standalone`, `showAddressBar`, `fullscreen`, `dashboard`, `iconId` and the profile) mirror it one to one, so existing clients and the `/v1/shortcuts` calls keep working: change a classic field and the manifest follows, change the manifest and the classic fields follow. Saved servers get their manifest the first time DockPanda reads its state. Nothing is lost.
 
@@ -130,6 +130,7 @@ Same bearer token or grant as the other shortcut writes. See [Local API](./api#a
 | `PATCH /v1/shortcuts/{id}/manifest` | [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7396): objects merge, `null` removes a key, arrays replace. |
 | `POST /v1/manifests/validate` | Dry run. `200` with `{ valid, errors, warnings, manifest? }`; `manifest` is the normalized form. Unknown top-level keys come back as warnings. |
 | `POST /v1/shortcuts` with `{ "manifest": { … } }` | Creates a shortcut from a manifest. Send the manifest alone, not together with the classic fields. |
+| `GET /v1/manifest/schema` | The JSON Schema itself, for web apps, the SDK (`manifest.schema()`) and AI tools. |
 | `GET /v1/templates` | The built-in templates. |
 | `POST /v1/shortcuts/from-template` | `{ templateId, overrides? }`: merges `overrides` into the template and creates the shortcut. |
 
@@ -148,6 +149,29 @@ A template is a partial manifest without a `url`. Pass the `url` (and anything e
 | `kiosk` | Fullscreen with the rail and header hidden until the pointer touches the edge; `F11`, `Ctrl+Shift+H` and `Ctrl+Shift+B` toggle them. |
 | `chat-app` | Own profile, closes to the tray, asks for `notifications`, `extensions.unreadBadge: true`. The rail shows an unread dot when the page reports new activity. |
 
+## The schema is the source
+
+New per-app settings go in the manifest schema, not in hand-built UI. Every field in [`contracts/manifest.schema.json`](https://github.com/yogasw/DockPanda/blob/develop/contracts/manifest.schema.json) carries what a generated UI needs:
+
+| Keyword | Used for |
+|---|---|
+| `title`, `description` | The label and help text of the form field; the hint in the editor's key list and on hover. |
+| `default` | The value a toggle shows when the key is absent. Every boolean has one. |
+| `enum` | The options of a select, and the values the editor suggests. |
+| `examples` | Values the editor suggests for free strings, such as shortcut actions. |
+| `x-group` | The form section (`general`, `display`, `keys`, `window`, `look`, `advanced`; declared in `x-groups`). |
+| `x-widget` | The control: `toggle`, `text`, `number`, `select`, `color`, `icon`, `list` (comma separated strings), `key-binding` (rows of key and action), `json` (a JSON editor) or `hidden`. Without a hint the widget follows the type. |
+
+The shell serves this file through `GET /v1/manifest/schema` and renders from it at runtime, so adding a field to the schema adds it to the **Add server → Advanced: manifest** form and the **Edit manifest** dialog with no shell code. Keys the schema does not know are kept and shown in an **Other fields** JSON editor. The Rust parser still decides what is valid (`POST /v1/manifests/validate`); a test checks that the schema and the parser list the same top-level keys and that every field has a title, a description, a group and (for toggles) a default.
+
+### Behaviour registry
+
+What a setting *does* is wired separately, in a small registry in the shell keyed by field path (`shells/default/main.js`, `BEHAVIORS`). Today it wires `display.autoHideSidebar`, `display.autoHideHeader`, `display.fullscreen`, `shortcuts` and `theme`. A field with no entry is just stored, shown in the form, and exposed to the app through the SDK (`manifest.get(id)`), so a new setting can ship before any behaviour exists for it.
+
+### The editor
+
+The JSON view of the editor completes from the same schema: typing a quote at a key position (or pressing Ctrl+Space) lists the keys that are valid there and not yet used, with their title and description; after a key, and in arrays, it lists `enum` values, `true` and `false` for toggles and `examples`. Use the arrow keys to move, Tab or Enter to accept and Escape to close the list. Hovering a key shows its description. After each edit the manifest is checked with `POST /v1/manifests/validate` and every JSON pointer in the result is marked on its line in the gutter.
+
 ## In the shell
 
-**Add server → Advanced: manifest** shows the manifest as JSON with live validation and a template picker. The simple fields above it stay in sync: change the name or a switch and the JSON updates; edit the JSON and the fields follow. A shortcut's **⋯ → Edit manifest** opens the same editor. When the app opens, the shell applies `display` (fullscreen, address bar, auto-hide sidebar and header with hover reveal), the app's `theme`, and its shortcut keys.
+**Add server → Advanced: manifest** shows the manifest as a form generated from the schema, or as JSON with live validation, and a template picker. The simple fields above it stay in sync: change the name or a switch and the manifest updates; edit the manifest and the fields follow. A shortcut's **⋯ → Edit manifest** opens the same editor. When the app opens, the shell applies `display` (fullscreen, address bar, auto-hide sidebar and header with hover reveal), the app's `theme`, and its shortcut keys.

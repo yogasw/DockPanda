@@ -210,8 +210,7 @@
         <summary>Advanced: manifest</summary>
         <p class="hint">Every setting of the app in one JSON document. The fields above stay in sync with it.</p>
         <div class="field"><label for="manifest-template">Start from a template</label><div class="select-wrap block"><select id="manifest-template"><option value="">No template</option></select></div></div>
-        <div class="field"><label for="manifest-json">Manifest</label><textarea id="manifest-json" class="code" rows="12" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="manifest-status"></textarea></div>
-        <p class="form-status manifest-status" id="manifest-status" role="status" aria-live="polite"></p>
+        <div id="manifest-editor" class="me"></div>
       </details>
       <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>
@@ -223,8 +222,7 @@
     <form id="manifest-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="manifest-title">Edit manifest</h2><button class="icon-btn" id="manifest-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <p class="muted" id="manifest-edit-note">All settings of this app. Save to apply them.</p>
-      <div class="field"><label for="manifest-edit-json">Manifest</label><textarea id="manifest-edit-json" class="code" rows="16" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="manifest-edit-status"></textarea></div>
-      <p class="form-status manifest-status" id="manifest-edit-status" role="status" aria-live="polite"></p>
+      <div id="manifest-edit-editor" class="me"></div>
       <div class="dlg-actions"><button class="btn" id="manifest-edit-cancel" type="button">Cancel</button><button class="btn btn-primary" id="manifest-save" type="submit">Save</button></div>
     </form>
   </dialog>

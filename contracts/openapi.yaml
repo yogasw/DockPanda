@@ -374,6 +374,12 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
       responses:
         '200': { description: '{ valid, errors: [{ pointer, message }], warnings, manifest? }' }
+  /manifest/schema:
+    get:
+      summary: The manifest JSON Schema (title, description, default, enum, x-group and x-widget per field)
+      responses:
+        '200': { description: The schema document }
+        '401': { description: Missing or invalid bearer token }
   /templates:
     get:
       summary: Built-in manifest templates (web-app, wick-workspace, kiosk, chat-app)

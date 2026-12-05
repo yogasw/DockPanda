@@ -255,6 +255,20 @@ pub fn validation_report(value: &Value) -> Value {
     }
 }
 
+/// The JSON Schema every other part reads: docs, the shell's forms and the editor's autocomplete.
+pub const MANIFEST_SCHEMA_JSON: &str = include_str!("../../../contracts/manifest.schema.json");
+
+fn schema_value() -> Value {
+    serde_json::from_str(MANIFEST_SCHEMA_JSON).unwrap_or_default()
+}
+
+pub async fn get_schema(State(state): State<ApiState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, &state) {
+        return unauthorized();
+    }
+    Json(schema_value()).into_response()
+}
+
 pub async fn list_templates(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if !authorized(&headers, &state) {
         return unauthorized();
@@ -338,6 +352,11 @@ impl ApiServer {
     /// The validation report for the shell's live editor.
     pub fn validate_manifest(&self, value: &Value) -> Value {
         validation_report(value)
+    }
+
+    /// The manifest JSON Schema, for the shell's generated form and editor.
+    pub fn manifest_schema(&self) -> Value {
+        schema_value()
     }
 
     pub fn manifest_templates(&self) -> Value {

@@ -42,6 +42,8 @@ export class DockPandaClient {
       set: (id, manifest) => this.#request(`/shortcuts/${encodeURIComponent(id)}/manifest`, { method: "PUT", body: manifest }),
       patch: (id, partial) => this.#request(`/shortcuts/${encodeURIComponent(id)}/manifest`, { method: "PATCH", body: partial }),
       validate: (manifest) => this.#request("/manifests/validate", { method: "POST", body: manifest }),
+      // The JSON Schema of a manifest: titles, descriptions, defaults, enums and x-widget hints for every field.
+      schema: () => this.#request("/manifest/schema"),
     };
     this.templates = { list: () => this.#request("/templates") };
     // The look of the DockPanda shell. `set` replaces the whole theme; `reset` restores the built-in look.

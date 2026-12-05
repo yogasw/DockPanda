@@ -5,7 +5,8 @@
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
 
-import { actionFor, chromeSizes, describeProblems } from "./manifest.js";
+import { actionFor, chromeSizes } from "./manifest.js";
+import { createManifestEditor } from "./schema-editor.js";
 
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
@@ -170,6 +171,7 @@ function renderChrome() {
   }
   renderBackdrop();
   renderRail();
+  applyBehaviors("render");
   applyAppChrome();
   applyEffectiveTheme();
 }
@@ -300,7 +302,7 @@ function applyTheme(value) {
 let globalTheme = null;
 let appliedThemeKey = "";
 function applyEffectiveTheme() {
-  const own = state.app && state.app.manifest && state.app.manifest.theme;
+  const own = declared.theme;
   const next = own || globalTheme || {};
   const key = JSON.stringify([own ? state.app.id : "", next]);
   if (key === appliedThemeKey) return;
@@ -529,7 +531,7 @@ async function focusApp(item, trigger) {
   renderChrome();
   await run(item.url || item.name, async () => {
     await invoke("open_shortcut", { id: item.id });
-    if (item.fullscreen) await setFullscreen(true);
+    await applyBehaviors("open", item);
   });
   if (state.view !== "panel" && state.view !== "error") { state.app = before; renderChrome(); trigger?.focus?.(); }
 }
@@ -761,7 +763,7 @@ $("#server-form").addEventListener("submit", async (event) => {
     const found = state.inspection && state.inspection.requested === url ? state.inspection.found : null;
     let created;
     if (state.manifestTouched) {
-      const checked = await checkManifestText(manifestJson.value, manifestStatus);
+      const checked = await addEditor.check();
       if (!checked) { $("#manifest-advanced").open = true; setStatus(status, "Fix the manifest first.", true); return; }
       const manifest = { ...checked.value };
       if (found && found.icon && !manifest.icon) manifest.icon = found.icon;
@@ -1078,7 +1080,7 @@ document.addEventListener("keydown", (event) => {
   // Keys the focused app's manifest binds. Bare keys are left alone inside text fields.
   if (state.app && state.app.manifest && !dialogOpen() && !event.defaultPrevented) {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
-    const action = typing && !(event.ctrlKey || event.altKey || event.metaKey) ? null : actionFor(event, state.app.manifest.shortcuts, /Mac|iPhone|iPad/.test(navigator.platform));
+    const action = typing && !(event.ctrlKey || event.altKey || event.metaKey) ? null : actionFor(event, declared.shortcuts, /Mac|iPhone|iPad/.test(navigator.platform));
     if (action) { event.preventDefault(); void runAppAction(action); return; }
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
@@ -1092,6 +1094,26 @@ document.addEventListener("keydown", (event) => {
 
 /* ---------- app manifest: auto-hide, shortcut keys, editors ---------- */
 
+/**
+ * Behaviour registry, keyed by manifest field path. A field is wired to a behaviour here;
+ * a field with no entry is only stored and exposed through the SDK (manifest.get), and still
+ * shows up in the generated form and the editor, because those come from the schema.
+ * `render` runs whenever the chrome is drawn, `open` once when the app is opened.
+ */
+const declared = { sidebar: false, header: false, shortcuts: [], theme: null };
+const BEHAVIORS = {
+  "display.autoHideSidebar": { render: (value) => { declared.sidebar = value === true; } },
+  "display.autoHideHeader": { render: (value) => { declared.header = value === true; } },
+  "display.fullscreen": { open: (value) => (value === true ? setFullscreen(true) : undefined) },
+  "shortcuts": { render: (value) => { declared.shortcuts = Array.isArray(value) ? value : []; } },
+  "theme": { render: (value) => { declared.theme = value && typeof value === "object" ? value : null; } },
+};
+const pathValue = (root, path) => path.split(".").reduce((node, key) => (node && typeof node === "object" ? node[key] : undefined), root);
+function applyBehaviors(phase, app = state.app) {
+  const manifest = app && app.manifest;
+  return Promise.all(Object.entries(BEHAVIORS).map(([path, behavior]) => (behavior[phase] ? behavior[phase](manifest ? pathValue(manifest, path) : undefined, app) : undefined)));
+}
+
 // An app can hide the rail and the header (manifest display.autoHideSidebar / autoHideHeader).
 // A thin strip stays; touching it, or focusing inside it, brings the part back until the pointer leaves.
 const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "false|false", timers: {} };
@@ -1102,7 +1124,7 @@ function applyAppChrome() {
     chrome.override = { sidebar: null, header: null };
     chrome.reveal = { sidebar: false, header: false };
   }
-  const sizes = chromeSizes(state.app && state.app.manifest && state.app.manifest.display, chrome.override, chrome.reveal);
+  const sizes = chromeSizes({ autoHideSidebar: declared.sidebar, autoHideHeader: declared.header }, chrome.override, chrome.reveal);
   const body = document.body.classList;
   body.toggle("autohide-sidebar", sizes.wantSidebar);
   body.toggle("autohide-header", sizes.wantHeader);
@@ -1129,8 +1151,7 @@ for (const [part, node] of [["sidebar", $("#rail")], ["header", $("#toolbar")]])
 // The pointer leaving the window onto a page panel does not always reach the rail or the header.
 document.documentElement.addEventListener("pointerleave", () => { setReveal("sidebar", false); setReveal("header", false); });
 function toggleChrome(part) {
-  const display = (state.app && state.app.manifest && state.app.manifest.display) || {};
-  const current = chrome.override[part] ?? Boolean(part === "sidebar" ? display.autoHideSidebar : display.autoHideHeader);
+  const current = chrome.override[part] ?? (part === "sidebar" ? declared.sidebar : declared.header);
   chrome.override[part] = !current;
   chrome.reveal[part] = false;
   applyAppChrome();
@@ -1166,34 +1187,20 @@ async function runAppAction(action) {
 }
 listen("manifest-changed", () => { void loadShortcuts(); });
 
-/** Parses the text, asks the host to validate it and shows the result. Resolves with the parsed manifest, or null. */
-let manifestSeq = 0;
-async function checkManifestText(text, node) {
-  let value;
-  try { value = JSON.parse(text); } catch (error) { node.classList.remove("is-ok"); setStatus(node, `Not valid JSON: ${error.message}`, true); return null; }
-  const seq = ++manifestSeq;
-  let report;
-  try { report = await invoke("validate_manifest", { manifest: value }); } catch (error) { setStatus(node, messageOf(error), true); return null; }
-  if (seq !== manifestSeq) return null; // a newer edit is being checked
-  node.classList.toggle("is-ok", report.valid);
-  if (report.valid) setStatus(node, report.warnings.length ? `Valid.\n${describeProblems(report.warnings)}` : "Valid.");
-  else setStatus(node, describeProblems(report.errors), true);
-  return report.valid ? { value, report } : null;
-}
 const debounced = (task, wait = 250) => { let timer = 0; return (...args) => { clearTimeout(timer); timer = setTimeout(() => task(...args), wait); }; };
+const validateRemote = (manifest) => invoke("validate_manifest", { manifest });
 
-/* Add server: Advanced -> manifest, kept in sync with the simple fields */
-const manifestJson = $("#manifest-json");
-const manifestStatus = $("#manifest-status");
+/* Add server: Advanced -> manifest. The form and the JSON are generated from the schema
+   (schema-form.js / schema-editor.js) and kept in sync with the simple fields above. */
 let manifestTemplates = [];
+let addEditor = null;
+let editEditor = null;
 function resetManifestDraft() {
   state.draft = null;
   state.manifestTouched = false;
   $("#manifest-advanced").open = false;
-  manifestJson.value = "";
-  manifestStatus.classList.remove("is-ok");
-  setStatus(manifestStatus, "");
   $("#manifest-template").value = "";
+  if (addEditor) addEditor.clear();
   void loadTemplates();
 }
 async function loadTemplates() {
@@ -1223,25 +1230,13 @@ function formFromDraft(draft) {
   $("#server-address").checked = display.addressBar === true;
   $("#server-fullscreen").checked = display.fullscreen === true;
 }
-const checkDraftSoon = debounced(() => void checkManifestText(manifestJson.value, manifestStatus));
-function showDraft(draft) {
-  state.draft = draft;
-  manifestJson.value = JSON.stringify(draft, null, 2);
-  checkDraftSoon();
-}
-/** A simple field changed: the JSON follows, but only once the section is open. */
+function showDraft(draft) { state.draft = draft; if (addEditor) addEditor.setValue(draft); }
+/** A simple field changed: the editor follows, but only once the section is open. */
 function syncManifestFromForm() { if ($("#manifest-advanced").open) showDraft(draftFromForm()); }
 $("#manifest-advanced").addEventListener("toggle", () => { if ($("#manifest-advanced").open && !state.draft) showDraft(draftFromForm()); });
 for (const field of [serverUrl, serverName, serverIsolated, $("#server-profile"), $("#server-address"), $("#server-fullscreen")]) {
   field.addEventListener(field.type === "checkbox" || field.tagName === "SELECT" ? "change" : "input", syncManifestFromForm);
 }
-manifestJson.addEventListener("input", () => {
-  state.manifestTouched = true;
-  let parsed;
-  try { parsed = JSON.parse(manifestJson.value); } catch { checkDraftSoon(); return; }
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) { state.draft = parsed; formFromDraft(parsed); }
-  checkDraftSoon();
-});
 $("#manifest-template").addEventListener("change", (event) => {
   const picked = manifestTemplates.find((item) => item.id === event.target.value);
   if (!picked) return;
@@ -1256,32 +1251,24 @@ $("#manifest-template").addEventListener("change", (event) => {
 
 /* Edit manifest (three-dot menu): the whole manifest of one app */
 const manifestDialog = $("#manifest-dialog");
-const editJson = $("#manifest-edit-json");
-const editStatus = $("#manifest-edit-status");
 const editSave = $("#manifest-save");
 let editing = null;
 async function openManifestDialog(item, trigger) {
   editing = item;
-  editJson.value = "";
   editSave.disabled = true;
-  editStatus.classList.remove("is-ok");
-  setStatus(editStatus, "Loading…");
+  editEditor.clear();
   $("#manifest-title").textContent = `Edit manifest: ${item.name}`;
-  void openDialog(manifestDialog, trigger, editJson);
+  void openDialog(manifestDialog, trigger, editSave);
   try {
-    editJson.value = JSON.stringify(await invoke("get_manifest", { id: item.id }), null, 2);
-    editStatus.classList.add("is-ok");
-    setStatus(editStatus, "Valid.");
+    editEditor.setValue(await invoke("get_manifest", { id: item.id }));
     editSave.disabled = false;
-  } catch (error) { setStatus(editStatus, messageOf(error), true); }
+  } catch (error) { editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
 }
-const checkEditSoon = debounced(async () => { editSave.disabled = !(await checkManifestText(editJson.value, editStatus)); });
-editJson.addEventListener("input", () => { editSave.disabled = true; checkEditSoon(); });
 $("#manifest-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!editing) return;
-  const checked = await checkManifestText(editJson.value, editStatus);
-  if (!checked) { editSave.disabled = true; return; }
+  const checked = await editEditor.check();
+  if (!checked) return;
   editSave.disabled = true;
   try {
     await invoke("set_manifest", { id: editing.id, manifest: checked.value });
@@ -1289,14 +1276,27 @@ $("#manifest-form").addEventListener("submit", async (event) => {
     await loadShortcuts();
     manifestDialog.close();
     toast("Manifest saved.", "ok");
-  } catch (error) { editSave.disabled = false; setStatus(editStatus, messageOf(error), true); }
+  } catch (error) { editSave.disabled = false; editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
 });
 $("#manifest-cancel").addEventListener("click", () => manifestDialog.close());
 $("#manifest-edit-cancel").addEventListener("click", () => manifestDialog.close());
 
+/** The editors are generated from the manifest schema the host serves (the same file the docs describe). */
+async function startManifestEditors() {
+  let schema;
+  try { schema = await invoke("get_manifest_schema"); } catch { schema = null; }
+  if (!schema || typeof schema !== "object") { $("#manifest-advanced").hidden = true; $("#menu-manifest").hidden = true; return; }
+  addEditor = createManifestEditor($("#manifest-editor"), {
+    schema, validate: validateRemote, jsonId: "manifest-json", statusId: "manifest-status", prefix: "add",
+    onChange: (value) => { state.draft = value; state.manifestTouched = true; formFromDraft(value); },
+  });
+  editEditor = createManifestEditor($("#manifest-edit-editor"), { schema, validate: validateRemote, jsonId: "manifest-edit-json", statusId: "manifest-edit-status", prefix: "edit" });
+}
+
 /* ---------- start ---------- */
 
 if (preview) $("#preview-note").hidden = false;
+await startManifestEditors();
 try { state.profiles = await invoke("list_profiles"); } catch { state.profiles = []; }
 if (!state.profiles.length) state.profiles = [{ id: "default", name: "default" }];
 await loadShortcuts();

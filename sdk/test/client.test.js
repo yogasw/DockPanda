@@ -444,6 +444,7 @@ test("manifest calls hit the manifest endpoints and invalid_manifest keeps its p
   await client.manifest.patch("id1", { display: { autoHideSidebar: true } });
   await client.manifest.validate({ name: "x" });
   await client.templates.list();
+  await client.manifest.schema();
   await client.shortcuts.createFromTemplate("kiosk");
   await client.shortcuts.createFromTemplate("kiosk", { url: "https://x.example.com" });
   assert.deepEqual(seen, [
@@ -451,6 +452,7 @@ test("manifest calls hit the manifest endpoints and invalid_manifest keeps its p
     ["PATCH", "/v1/shortcuts/id1/manifest", { display: { autoHideSidebar: true } }],
     ["POST", "/v1/manifests/validate", { name: "x" }],
     ["GET", "/v1/templates", undefined],
+    ["GET", "/v1/manifest/schema", undefined],
     ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk" }],
     ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk", overrides: { url: "https://x.example.com" } }],
   ]);

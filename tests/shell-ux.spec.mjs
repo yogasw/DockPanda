@@ -25,7 +25,10 @@ const VIEWPORTS = {
   mobile: { width: 390, height: 844 },
 };
 const SCHEMES = ["light", "dark"];
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+// The preview host serves the manifest schema from contracts/, the one file the whole feature is generated from.
+const repoRoot = path.resolve(root, "..", "..");
+const SCHEMA_URL = "/contracts/manifest.schema.json";
 
 let server, base, chromium, browser;
 
@@ -33,9 +36,9 @@ before(async () => {
   server = http.createServer((request, response) => {
     const name = new URL(request.url, "http://x").pathname.replace(/^\/$/, "/index.html");
     let content;
-    const file = path.join(root, path.normalize(name));
+    const file = name === SCHEMA_URL ? path.join(repoRoot, "contracts", "manifest.schema.json") : path.join(root, path.normalize(name));
     try {
-      if (!file.startsWith(root + path.sep)) throw new Error("outside the shell folder");
+      if (name !== SCHEMA_URL && !file.startsWith(root + path.sep)) throw new Error("outside the shell folder");
       content = readFileSync(file);
     } catch {
       response.writeHead(404).end();
@@ -686,6 +689,7 @@ test("Advanced: manifest stays in sync with the simple fields and validates live
     await typeAddress(page, "https://board.example.com");
     await page.fill("#server-name", "Board");
     await page.click("#manifest-advanced > summary");
+    await page.click('#manifest-advanced .me-tab[data-tab="json"]');
     const draft = async () => JSON.parse(await page.inputValue("#manifest-json"));
     assert.equal((await draft()).name, "Board");
     assert.equal((await draft()).display.addressBar, false);
@@ -784,6 +788,7 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
     await page.click("#menu-manifest");
     await page.waitForSelector("#manifest-dialog[open]");
     await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
     const manifest = JSON.parse(await page.inputValue("#manifest-edit-json"));
     assert.equal(manifest.name, "Docs");
     assert.equal(manifest.display.addressBar, true, "the old showAddressBar field is in the manifest");
@@ -792,13 +797,13 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
     manifest.shortcuts = [{ key: "Ctrl+R", action: "explode" }];
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
     await page.waitForFunction(() => /\/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
-    assert.equal(await page.isDisabled("#manifest-save"), true);
+    await page.click("#manifest-save");
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "an invalid manifest is not saved");
 
     manifest.shortcuts = [{ key: "Alt+K", action: "focusAddress" }];
     manifest.display.autoHideHeader = true;
     manifest.theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
-    await page.waitForFunction(() => !document.querySelector("#manifest-save").disabled);
     await page.click("#manifest-save");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
@@ -824,5 +829,150 @@ test("a manifest page works in a narrow dark window without horizontal scrolling
     await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await shot(page, "manifest-edit-dark-mobile");
+  } finally { await close(); }
+});
+
+/* ---------- generated form and schema autocomplete ---------- */
+
+async function openEdit(page, label = "Docs") {
+  await page.click(`.rail-btn[data-label="${label}"]`);
+  await page.waitForFunction(() => document.body.dataset.mode === "app");
+  await page.click("#menu-button");
+  await page.click("#menu-manifest");
+  await page.waitForSelector("#manifest-dialog[open]");
+  await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+}
+
+test("the Edit manifest form is generated from the schema, and a new schema field needs no shell code", async () => {
+  const { page, context, close, problems } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    // A brand new field, added to the schema only: a toggle, a select and a color.
+    await context.route("**/contracts/manifest.schema.json", async (route) => {
+      const response = await route.fetch();
+      const schema = await response.json();
+      schema.properties.dimWhenIdle = { type: "boolean", title: "Dim when idle", description: "Brand new setting.", default: false, "x-widget": "toggle", "x-group": "display" };
+      schema.properties.density = { type: "string", title: "Density", description: "Spacing of the app.", enum: ["cozy", "compact"], "x-group": "look" };
+      schema.properties.badgeColor = { type: "string", title: "Badge color", description: "Color of the unread badge.", "x-widget": "color", "x-group": "look" };
+      await route.fulfill({ response, json: schema });
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__calls?.includes("list_shortcuts"));
+    await openEdit(page);
+
+    for (const group of ["general", "display", "keys", "window", "look", "advanced", "other"]) assert.equal(await page.locator(`#manifest-edit-editor .sf-group[data-group="${group}"]`).count(), 1, `group ${group}`);
+    assert.match(await page.textContent('#manifest-edit-editor [data-path="display.autoHideSidebar"]'), /Auto-hide sidebar/);
+    assert.match(await page.textContent('#manifest-edit-editor [data-path="display.autoHideSidebar"]'), /Touch the left edge/, "the description comes from the schema");
+    for (const path of ["dimWhenIdle", "density", "badgeColor"]) assert.equal(await page.locator(`#manifest-edit-editor [data-path="${path}"]`).count(), 1, `${path} is rendered with no shell code`);
+    assert.deepEqual(await page.locator("#sf-edit-density option").allTextContents(), ["Not set", "cozy", "compact"]);
+    await shot(page, "manifest-form-dark-desktop");
+
+    await page.check("#sf-edit-display-autoHideSidebar");
+    await page.check("#sf-edit-dimWhenIdle");
+    await page.selectOption("#sf-edit-density", "compact");
+    await page.fill("#sf-edit-badgeColor", "#ff6600");
+    await page.click('#manifest-edit-editor .sf-add');
+    await page.fill("#manifest-edit-editor .sf-binding:last-child .sf-key", "Ctrl+Shift+K");
+    await page.fill("#manifest-edit-editor .sf-binding:last-child .sf-action", "toggleSidebar");
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const manifest = JSON.parse(await page.inputValue("#manifest-edit-json"));
+    assert.equal(manifest.display.autoHideSidebar, true);
+    assert.equal(manifest.dimWhenIdle, true);
+    assert.equal(manifest.density, "compact");
+    assert.equal(manifest.badgeColor, "#ff6600");
+    assert.deepEqual(manifest.shortcuts.at(-1), { key: "Ctrl+Shift+K", action: "toggleSidebar" });
+
+    // A field the host knows nothing about is still stored and shown (unknown fields use a JSON editor).
+    await page.click('#manifest-dialog .me-tab[data-tab="form"]');
+    await page.fill('#manifest-edit-editor .sf-group[data-group="other"] textarea', '{ "x-note": { "a": 1 } }');
+    await page.click("#manifest-save");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    await page.waitForFunction(() => document.body.classList.contains("autohide-sidebar"));
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
+    assert.deepEqual(stored["x-note"], { a: 1 }, "unknown fields are kept");
+    assert.equal(stored.dimWhenIdle, true, "a field with no registered behaviour is stored as it is");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+/** Types into the JSON view of the Edit manifest dialog from an empty document. */
+async function typeJson(page, text) {
+  await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+  await page.click("#manifest-edit-json");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type(text);
+}
+const options = (page) => page.locator("#manifest-edit-json-pop .me-opt strong").allTextContents();
+
+test("the manifest editor completes keys and enum values from the schema, and shows descriptions", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    // Typing a quote at a key position opens the key list, filtered as you type, with descriptions.
+    await typeJson(page, '{"dis');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.deepEqual(await options(page), ["display"]);
+    assert.match(await page.textContent("#manifest-edit-json-pop .me-opt small"), /How the app is presented/);
+    await shot(page, "manifest-complete-light-desktop");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": ');
+
+    // Keys already used are not offered again.
+    await page.keyboard.type('{"fullscreen": true, "');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    const keys = await options(page);
+    assert.ok(keys.includes("addressBar") && keys.includes("autoHideHeader") && !keys.includes("fullscreen"), keys.join());
+
+    // true / false for a toggle, with Ctrl+Space.
+    await typeJson(page, '{"display": {"addressBar": ');
+    await page.keyboard.press("Control+Space");
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.deepEqual(await options(page), ["true", "false"]);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": {"addressBar": false');
+
+    // Enum values.
+    await typeJson(page, '{"theme": {"mode": "');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.deepEqual(await options(page), ["light", "dark", "system"]);
+    await page.keyboard.type("da");
+    assert.deepEqual(await options(page), ["dark"]);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"theme": {"mode": "dark"');
+
+    // Action examples inside a shortcut entry.
+    await typeJson(page, '{"shortcuts": [{"key": "Ctrl+R", "action": "');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.ok((await options(page)).includes("toggleSidebar"));
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#manifest-edit-json-pop").isHidden(), true);
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "Escape closes the list, not the dialog");
+
+    // Hovering a key shows its description.
+    await page.fill("#manifest-edit-json", '{\n  "display": {\n    "addressBar": true\n  }\n}');
+    const where = await page.evaluate(() => { const area = document.querySelector("#manifest-edit-json"); const style = getComputedStyle(area); const rect = area.getBoundingClientRect(); return { x: rect.left + parseFloat(style.paddingLeft) + 6 * 7.83, y: rect.top + parseFloat(style.paddingTop) + 1.5 * parseFloat(style.lineHeight) }; });
+    await page.mouse.move(where.x, where.y);
+    await page.waitForFunction(() => /How the app is presented/.test(document.querySelector("#manifest-edit-json").title));
+    assert.match(await page.textContent("#manifest-edit-json-hint"), /display: Display/);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("invalid fields are marked on their line from the validator's JSON pointer", async () => {
+  const { page, close } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const text = ["{", '  "name": "Docs",', '  "url": "https://docs.example.com",', '  "shortcuts": [', '    { "key": "Ctrl+R", "action": "explode" }', "  ],", '  "display": { "sidebar": true }', "}"].join("\n");
+    await page.fill("#manifest-edit-json", text);
+    await page.waitForFunction(() => document.querySelectorAll(".me-mark").length >= 2);
+    const marks = await page.evaluate(() => [...document.querySelectorAll("#manifest-dialog .me-mark")].map((mark) => [Number(mark.dataset.line), mark.title]));
+    const byLine = new Map(marks);
+    assert.match(byLine.get(4), /\/shortcuts\/0\/action/, "the action error is on its own line");
+    assert.match(byLine.get(6), /\/display\/sidebar: unknown field/);
+    await shot(page, "manifest-errors-dark-desktop");
+    await page.fill("#manifest-edit-json", text.replace("explode", "reload").replace('"sidebar"', '"autoHideSidebar"'));
+    await page.waitForFunction(() => document.querySelectorAll("#manifest-dialog .me-mark").length === 0);
   } finally { await close(); }
 });
