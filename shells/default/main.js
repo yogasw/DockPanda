@@ -20,6 +20,7 @@ const menu = $("#menu");
 const menuButton = $("#menu-button");
 const profileChip = $("#profile-chip");
 const profilePop = $("#profile-pop");
+const appProfilePop = $("#app-profile-pop");
 
 const tauri = window.__TAURI__;
 const preview = !(tauri && tauri.core && typeof tauri.core.invoke === "function");
@@ -46,7 +47,7 @@ function el(tag, props = {}, ...children) {
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else node.setAttribute(key, value);
   }
-  node.append(...children);
+  node.append(...children.filter((child) => child != null && child !== false));
   return node;
 }
 function icon(name, extra = "") {
@@ -85,7 +86,14 @@ function tileFor(item) {
   return el("span", { class: "tile has-icon", "aria-hidden": "true", style: accent ? `--app-accent:${accent}` : "" }, el("img", { src, alt: "", decoding: "async" }));
 }
 function profileName(id) { const found = state.profiles.find((item) => item.id === id); return found ? found.name : "default"; }
-const currentProfileName = () => (state.app ? profileName(state.app.profileId) : state.browseProfile);
+// The header and menu profile is the main window's: it is used for websites opened by address. An app
+// has its own profiles (see "app profiles" below) and the focused app never changes this one.
+const currentProfileName = () => state.browseProfile;
+/** The profiles an app holds, its default first. Saved apps from before per-app profiles hold just their default. */
+function appProfiles(item) {
+  const ids = [item.profileId, ...(item.profileIds ?? []).filter((id) => id !== item.profileId)];
+  return ids.map((id) => state.profiles.find((profile) => profile.id === id)).filter(Boolean);
+}
 const dialogOpen = () => Boolean(document.querySelector("dialog[open]"));
 
 /* ---------- view state and header ---------- */
@@ -154,7 +162,7 @@ function renderChrome() {
   const avatar = $("#profile-avatar");
   avatar.textContent = initialOf(name);
   avatar.style.setProperty("--tile-h", hueOf(name));
-  profileChip.title = app ? `${app.name} uses the profile “${name}”` : `Profile for websites you open: ${name}`;
+  profileChip.title = `Profile for websites you open: ${name}`;
   profileChip.setAttribute("aria-label", `Profile: ${name}`);
   $("#menu-profile-name").textContent = name;
 
@@ -414,7 +422,7 @@ $("#menu-profile-switch").addEventListener("click", () => {
   renderProfileList();
   openPopover(profilePop, menuButton, "end");
 });
-for (const pop of [menu, profilePop]) {
+for (const pop of [menu, profilePop, appProfilePop]) {
   pop.addEventListener("keydown", (event) => {
     const items = popItems(pop);
     const index = items.indexOf(document.activeElement);
@@ -460,29 +468,82 @@ $("#about-close").addEventListener("click", () => $("#about-dialog").close());
 
 function renderProfileList() {
   const chosen = currentProfileName();
-  $("#profile-pop-label").textContent = state.app ? `Profile for ${state.app.name}` : "Profile for websites";
+  $("#profile-pop-label").textContent = "Profile for websites";
   $("#profile-list").replaceChildren(...state.profiles.map((profile) => {
-    const uses = state.shortcuts.filter((item) => item.profileId === profile.id).length;
+    const uses = state.shortcuts.filter((item) => appProfiles(item).some((held) => held.id === profile.id)).length;
     return el("button", { class: "menu-item", role: "menuitemradio", type: "button", "aria-checked": String(profile.name === chosen), onclick: () => void chooseProfile(profile.name) },
       el("span", { class: "avatar", style: `--tile-h:${hueOf(profile.name)}`, text: initialOf(profile.name) }),
       el("span", { text: profile.name }),
       profile.name === chosen ? icon("check", "check") : el("span", { class: "menu-meta", text: uses ? `${uses} app${uses === 1 ? "" : "s"}` : "" }));
   }));
 }
-/** The profile of the focused app (saved on the app), or of the websites you open by address. */
-async function chooseProfile(name) {
+/** The main window's profile, for websites opened by address. It never moves a window that is already open. */
+function chooseProfile(name) {
   closePopovers(true);
-  if (!state.app) { state.browseProfile = name; renderChrome(); restorePanel(); return; }
-  if (profileName(state.app.profileId) === name) { renderChrome(); restorePanel(); return; }
-  try {
-    const updated = await invoke("update_shortcut", { id: state.app.id, profile: name });
-    state.shortcuts = state.shortcuts.map((item) => (item.id === updated.id ? updated : item));
-    state.app = updated;
-  } catch (error) { toast(messageOf(error)); restorePanel(); return; }
-  renderShortcuts();
-  announce(`${state.app.name} now uses the profile ${name}.`);
-  await focusApp(state.app, null);
+  state.browseProfile = name;
+  renderChrome();
+  restorePanel();
+  announce(`Websites now open in the profile ${name}.`);
 }
+
+/* ---------- app profiles: each app holds its own, like a browser ---------- */
+
+let appProfileApp = null;
+function replaceShortcut(updated) {
+  state.shortcuts = state.shortcuts.map((item) => (item.id === updated.id ? updated : item));
+  if (state.app?.id === updated.id) state.app = updated;
+  if (appProfileApp?.id === updated.id) appProfileApp = updated;
+}
+/** The picker next to an app: choosing a profile opens the app in it, in a window of its own. */
+function openAppProfileMenu(item, anchor) {
+  appProfileApp = item;
+  $("#app-profile-pop-label").textContent = `Open ${item.name} with`;
+  $("#app-profile-list").replaceChildren(...appProfiles(item).map((profile) => el("button", { class: "menu-item", role: "menuitem", type: "button", onclick: () => { closePopovers(true); void focusApp(item, anchor, profile.name); } },
+    el("span", { class: "avatar", style: `--tile-h:${hueOf(profile.name)}`, text: initialOf(profile.name) }),
+    el("span", { text: profile.name }),
+    profile.id === item.profileId ? el("span", { class: "menu-meta", text: "default" }) : null)));
+  openPopover(appProfilePop, anchor, "start");
+}
+const appProfileDialog = $("#app-profile-dialog");
+function renderAppProfileRows() {
+  const item = appProfileApp;
+  $("#app-profile-title").textContent = `Profiles of ${item.name}`;
+  const held = appProfiles(item);
+  $("#app-profile-rows").replaceChildren(...held.map((profile) => {
+    const isDefault = profile.id === item.profileId;
+    return el("li", {},
+      el("span", { class: "avatar", style: `--tile-h:${hueOf(profile.name)}`, text: initialOf(profile.name) }),
+      el("strong", { text: profile.name }),
+      isDefault ? el("small", { text: "default" }) : el("button", { class: "btn btn-quiet", type: "button", "aria-label": `Make ${profile.name} the default of ${item.name}`, onclick: () => void changeAppProfiles("update_shortcut", { id: item.id, profile: profile.name }) }, "Make default"),
+      el("button", { class: "btn btn-quiet-danger", type: "button", ...(held.length < 2 ? { disabled: "" } : {}), "aria-label": `Remove ${profile.name} from ${item.name}`, onclick: () => void changeAppProfiles("remove_app_profile", { id: item.id, profileId: profile.id }) }, "Remove"));
+  }));
+}
+function openAppProfileDialog(item, trigger) {
+  appProfileApp = item;
+  $("#app-profile-name").value = "";
+  setStatus($("#app-profile-status"), "");
+  renderAppProfileRows();
+  void openDialog(appProfileDialog, trigger, $("#app-profile-name"));
+}
+/** Runs one change of an app's profile list, then redraws. The windows that are open keep their profile. */
+async function changeAppProfiles(command, args) {
+  try {
+    replaceShortcut(await invoke(command, args));
+    state.profiles = await invoke("list_profiles");
+  } catch (error) { setStatus($("#app-profile-status"), messageOf(error), true); return; }
+  setStatus($("#app-profile-status"), "");
+  renderAppProfileRows();
+  renderShortcuts();
+}
+$("#app-profile-cancel").addEventListener("click", () => appProfileDialog.close());
+$("#app-profile-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("#app-profile-name").value.trim();
+  if (!name) { setStatus($("#app-profile-status"), "Enter a profile name.", true); return; }
+  await changeAppProfiles("add_app_profile", { id: appProfileApp.id, name });
+  $("#app-profile-name").value = "";
+});
+$("#menu-app-profiles").addEventListener("click", () => { closeMenu(); if (state.app) openAppProfileDialog(state.app, menuButton); });
 async function setAddressBar(on) {
   if (!state.app) return;
   try {
@@ -571,14 +632,16 @@ function renderShortcuts() {
       tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
-    return el("li", { class: "card", "data-part": "card" }, open, remove);
+    // Native desktop apps have no profile; a web app opens with any of its own.
+    const profiles = item.kind === "native" ? null : el("button", { class: "icon-btn card-profiles", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": `Open ${item.name} with a profile`, title: "Open with a profile", onclick: (event) => openAppProfileMenu(item, event.currentTarget) }, icon("user"));
+    return el("li", { class: "card", "data-part": "card" }, open, profiles, remove);
   });
   const add = el("button", { class: "card-open", type: "button", onclick: (event) => openServerDialog(event.currentTarget) }, icon("plus"), el("span", { text: "Add server" }));
   grid.replaceChildren(...cards, el("li", { class: "card card-add" }, add));
   renderChrome();
 }
 /** Focuses an app: its existing panel when it has one, never a duplicate. */
-async function focusApp(item, trigger) {
+async function focusApp(item, trigger, profile) {
   closePopovers(true);
   const before = state.app;
   state.app = item;
@@ -587,7 +650,8 @@ async function focusApp(item, trigger) {
   setLoading(true);
   renderChrome();
   await run(item.url || item.name, async () => {
-    await invoke("open_shortcut", { id: item.id });
+    // `profile` is one of the app's own; without it the app's default opens. Opening never edits the app.
+    await invoke("open_shortcut", profile ? { id: item.id, profile } : { id: item.id });
     await applyBehaviors("open", item);
   });
   if (state.view !== "panel" && state.view !== "error") { state.app = before; renderChrome(); trigger?.focus?.(); }

@@ -49,6 +49,12 @@
   --rail-ring: var(--surface); /* ring around the unread dot; match a solid rail */
   --rail-item-radius: 14px;
   --tile-radius: 12px;
+  /* App profiles: the per-app picker button on a card and the rows of the app's profile dialog */
+  --app-profile-button-fg: var(--muted);
+  --app-profile-button-hover-fg: var(--accent);
+  --app-profile-button-hover-bg: var(--accent-soft);
+  --app-profile-row-bg: var(--surface-2);
+  --app-profile-row-border: var(--border);
   --menu-bg: var(--surface);
   --menu-fg: var(--text);
   --menu-muted: var(--muted);
@@ -402,6 +408,11 @@ body.is-loading .progress { opacity: 1; }
 .card-fs .icon, .card-app .icon { width: 14px; height: 14px; }
 .card-remove { position: absolute; top: var(--space-2); right: var(--space-2); width: 44px; height: 44px; margin: -6px -6px 0 0; opacity: 0; color: var(--muted); }
 .card:hover .card-remove, .card:focus-within .card-remove { opacity: 1; }
+.card-profiles { position: absolute; top: var(--space-2); right: calc(var(--space-2) + 38px); width: 44px; height: 44px; margin: -6px -6px 0 0; opacity: 0; color: var(--app-profile-button-fg); }
+.card:hover .card-profiles, .card:focus-within .card-profiles { opacity: 1; }
+.card-profiles:hover, .card-profiles[aria-expanded="true"] { color: var(--app-profile-button-hover-fg); background: var(--app-profile-button-hover-bg); }
+@media (hover: none) { .card-profiles { opacity: 1; } }
+.app-profile-rows li { background: var(--app-profile-row-bg); border-color: var(--app-profile-row-border); }
 .card-remove:hover { color: var(--danger); background: var(--danger-soft); }
 @media (hover: none) { .card-remove { opacity: 1; } }
 .card-add .card-open { align-items: center; justify-content: center; border-style: dashed; box-shadow: none; background: transparent; color: var(--muted); gap: var(--space-2); font-weight: 600; text-align: center; }
