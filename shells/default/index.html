@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>DockPanda</title>
   <link rel="stylesheet" href="style.css">
+  <script src="theme-boot.js"></script>
 </head>
 <body>
   <!-- Icon sprite: one stroke weight (1.75) so every icon matches. -->
@@ -41,8 +42,8 @@
     </defs>
   </svg>
 
-  <div class="shell" aria-label="DockPanda" role="application">
-    <nav class="rail" id="rail" aria-label="Apps">
+  <div data-part="shell" class="shell" aria-label="DockPanda" role="application">
+    <nav data-part="rail" class="rail" id="rail" aria-label="Apps">
       <button class="rail-btn rail-home" id="rail-home" type="button" aria-label="Home" data-label="Home" aria-current="page"><span class="rail-mark" aria-hidden="true">D</span></button>
       <hr class="rail-sep" aria-hidden="true">
       <ul class="rail-apps" id="rail-apps" aria-label="Your apps"></ul>
@@ -50,7 +51,7 @@
     </nav>
 
     <div class="main">
-    <header class="toolbar" id="toolbar">
+    <header data-part="toolbar" class="toolbar" id="toolbar">
       <div class="identity" id="identity">
         <span class="identity-icon" id="identity-icon" aria-hidden="true"></span>
         <span class="identity-name" id="identity-name">Home</span>
@@ -75,7 +76,7 @@
       <div class="progress" id="progress" aria-hidden="true"></div>
     </header>
 
-    <div class="popover menu" id="menu" role="menu" aria-label="DockPanda menu" hidden>
+    <div data-part="menu" class="popover menu" id="menu" role="menu" aria-label="DockPanda menu" hidden>
       <button class="menu-item" role="menuitem" type="button" id="menu-home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles</span></button>
@@ -115,14 +116,14 @@
       <button class="menu-item" role="menuitem" type="button" id="menu-about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
     </div>
 
-    <div class="popover profile-pop" id="profile-pop" role="menu" aria-label="Profile" hidden>
+    <div data-part="profile-menu" class="popover profile-pop" id="profile-pop" role="menu" aria-label="Profile" hidden>
       <p class="menu-label" id="profile-pop-label">Profile</p>
       <div id="profile-list" role="group" aria-labelledby="profile-pop-label"></div>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="profile-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New profile…</span></button>
     </div>
 
-    <main class="stage" id="stage" data-view="start">
+    <main data-part="stage" class="stage" id="stage" data-view="start">
       <section class="start" id="start" aria-labelledby="start-title">
         <div class="hero">
           <div class="mark" aria-hidden="true">D</div>
@@ -141,7 +142,7 @@
           <h2>Apps <span class="count" id="shortcut-count" hidden></span></h2>
           <button class="btn btn-quiet" type="button" id="start-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
         </div>
-        <ul class="grid" id="shortcuts" aria-label="Saved apps"></ul>
+        <ul data-part="app-grid" class="grid" id="shortcuts" aria-label="Saved apps"></ul>
         <p class="muted empty" id="shortcuts-empty" hidden>No apps yet. Add a server to get a one-tap app in the rail.</p>
       </section>
 
@@ -173,7 +174,7 @@
   </div>
 
   <!-- Add server -->
-  <dialog id="server-dialog" aria-labelledby="server-title">
+  <dialog data-part="dialog" id="server-dialog" aria-labelledby="server-title">
     <form id="server-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="server-title">Add server</h2><button class="icon-btn" id="server-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div class="seg" id="server-tabs" hidden role="tablist" aria-label="What to add">
@@ -229,7 +230,7 @@
   </dialog>
 
   <!-- Profiles -->
-  <dialog id="profile-dialog" aria-labelledby="profile-title">
+  <dialog data-part="dialog" id="profile-dialog" aria-labelledby="profile-title">
     <form id="profile-form" class="dlg" novalidate>
       <div class="dlg-head"><h2 id="profile-title">Profiles</h2><button class="icon-btn" id="profile-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <p class="muted">A profile keeps its own cookies, sign-ins and history, so you can use two accounts side by side. Each app has one; switch it from the header.</p>
@@ -240,7 +241,7 @@
   </dialog>
 
   <!-- About and updates -->
-  <dialog id="about-dialog" aria-labelledby="about-title">
+  <dialog data-part="dialog" id="about-dialog" aria-labelledby="about-title">
     <div class="dlg about">
       <div class="dlg-head"><span></span><button class="icon-btn" id="about-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div class="mark big" aria-hidden="true">D</div>
@@ -271,7 +272,7 @@
   </dialog>
 
   <!-- Connected apps -->
-  <dialog id="api-dialog" aria-labelledby="api-title">
+  <dialog data-part="dialog" id="api-dialog" aria-labelledby="api-title">
     <div class="dlg">
       <div class="dlg-head"><h2 id="api-title">Connected apps</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <p class="muted">Sites and apps you allowed to open pages and manage panels and shortcuts. Disconnect one to take its access back.</p>
@@ -292,7 +293,7 @@
   </dialog>
 
   <!-- Connect request: an app asks, the user answers -->
-  <dialog id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-origin">
+  <dialog data-part="dialog" id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-origin">
     <div class="dlg connect-card">
       <div class="connect-head">
         <span class="connect-icon" id="connect-icon" aria-hidden="true"></span>
