@@ -94,6 +94,27 @@ pub(crate) fn update_shortcut_view(
     Ok(shortcut)
 }
 
+/// Loads the state, applies one change to an app's profile list and saves it. Shared by the
+/// shell's add and remove commands, which use the same rules as the loopback API.
+#[cfg(desktop)]
+pub(crate) fn change_app_profiles(
+    app: &tauri::AppHandle,
+    id: &str,
+    change: impl FnOnce(
+        &mut dockpanda_core::PersistedState,
+        uuid::Uuid,
+    ) -> Result<dockpanda_core::Shortcut, dockpanda_core::DomainError>,
+) -> Result<dockpanda_core::Shortcut, String> {
+    use tauri::Manager;
+    let id = uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let store = dockpanda_core::Store::new(root.join("state.json"));
+    let mut state = store.load().map_err(|e| e.to_string())?;
+    let shortcut = change(&mut state, id).map_err(|e| e.to_string())?;
+    store.save(&state).map_err(|e| e.to_string())?;
+    Ok(shortcut)
+}
+
 fn open_link(app: &tauri::AppHandle, link: &dockpanda_core::OpenLink) -> Result<String, String> {
     #[cfg(desktop)]
     return desktop::open_link(app, link);
