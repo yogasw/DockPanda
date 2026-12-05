@@ -1,0 +1,155 @@
+name: Merge develop to master
+
+# Manual release entry point. Uses the same batch, CI, squash and publication
+# pipeline as a VERSION change on develop. Never rebases protected branches.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable release version (e.g. 0.6.0). Empty = pending version or next patch.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpanda-manual-promotion
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      develop_sha: ${{ steps.plan.outputs.develop_sha }}
+      master_sha: ${{ steps.plan.outputs.master_sha }}
+      version: ${{ steps.plan.outputs.version }}
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Summarize unreleased changes
+        id: plan
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/master|refs/heads/develop) ;;
+            *) echo "::error::Run from main, master or develop."; exit 1 ;;
+          esac
+          git fetch origin master develop release --tags
+          develop_sha=$(git rev-parse origin/develop)
+          master_sha=$(git rev-parse origin/master)
+          previous=$(git log -1 --format='%(trailers:key=Develop-Head,valueonly)' origin/master)
+          [[ -n "$previous" ]] || previous=$(git merge-base origin/master origin/develop)
+          git merge-base --is-ancestor "$previous" "$develop_sha" || {
+            echo "::error::The last promoted develop commit is not an ancestor of develop."
+            exit 1
+          }
+          {
+            echo "develop_sha=$develop_sha"
+            echo "master_sha=$master_sha"
+          } >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$previous" "$develop_sha"; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No unreleased changes on develop." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          current=$(git show "$develop_sha:VERSION")
+          published=$(git show "$master_sha:VERSION")
+          release_version=$(git show origin/release:VERSION)
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          [[ "$current" =~ $semver && "$published" =~ $semver ]] || {
+            echo "::error::Invalid VERSION on develop or master."; exit 1;
+          }
+          [[ "$published" == "$release_version" ]] || {
+            echo "::error::Finish publishing the previous release before starting another."; exit 1;
+          }
+          version="$VERSION_INPUT"
+          if [[ -z "$version" ]]; then
+            if [[ "$current" != "$published" ]]; then
+              version="$current"
+            else
+              IFS=. read -r major minor patch <<< "$current"
+              version="$major.$minor.$((patch + 1))"
+            fi
+          fi
+          [[ "$version" =~ $semver ]] || { echo "::error::Use stable SemVer (X.Y.Z)."; exit 1; }
+          [[ "$version" != "$published" &&
+            $(printf '%s\n%s\n%s\n' "$published" "$current" "$version" | sort -V | tail -1) == "$version" ]] || {
+            echo "::error::Version must exceed master and not decrease develop."; exit 1;
+          }
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            echo "::error::Tag v$version already exists."; exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "has_changes=true"
+          } >> "$GITHUB_OUTPUT"
+          {
+            printf '## Release v%s\n\n' "$version"
+            printf 'develop: %s\n\nmaster: %s\n\n' "$develop_sha" "$master_sha"
+            git log --format='- %s (%h)' "$previous..$develop_sha"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    name: Approve and prepare VERSION
+    needs: prepare
+    if: needs.prepare.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    environment: release-approval
+    outputs:
+      candidate_sha: ${{ steps.bump.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.prepare.outputs.develop_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck approved snapshot and bump version
+        id: bump
+        env:
+          GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+          DEVELOP_SHA: ${{ needs.prepare.outputs.develop_sha }}
+          MASTER_SHA: ${{ needs.prepare.outputs.master_sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::DOCKPANDA_RELEASE_TOKEN is required."; exit 1; }
+          git fetch origin develop master release --tags
+          [[ $(git rev-parse origin/develop) == "$DEVELOP_SHA" &&
+            $(git rev-parse origin/master) == "$MASTER_SHA" ]] || {
+            echo "::error::develop or master moved after preparation. Start a new run."; exit 1;
+          }
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo "::error::Tag v$VERSION already exists."; exit 1
+          fi
+          master_version=$(git show origin/master:VERSION)
+          [[ "$master_version" == "$(git show origin/release:VERSION)" &&
+            $(gh release view "v$master_version" --json isDraft --jq .isDraft) == false ]] || {
+            echo "::error::Complete publication of the previous release first."; exit 1;
+          }
+          if [[ $(cat VERSION) != "$VERSION" ]]; then
+            git config user.name 'DockPanda release'
+            git config user.email 'dockpanda-release@users.noreply.github.com'
+            printf '%s\n' "$VERSION" > VERSION
+            git add VERSION
+            git commit -m "chore: bump VERSION to $VERSION"
+            gh auth setup-git
+            # Non-forced: reject concurrent updates to develop.
+            git push origin HEAD:refs/heads/develop
+          fi
+          echo "candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  promote:
+    name: Open release PR to master
+    needs: [prepare, approve]
+    if: needs.prepare.outputs.has_changes == 'true'
+    uses: ./.github/workflows/release-batch.yml
+    with:
+      candidate_sha: ${{ needs.approve.outputs.candidate_sha }}
+    secrets: inherit
