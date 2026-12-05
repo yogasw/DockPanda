@@ -10,10 +10,8 @@ What it records:
 * first launch: the very first launch after install, reported on its own;
 * warm launches: N more launches (default 10) with the same data directory,
   reported as median and max;
-* for every launch, the time from process spawn to the local API answering
-  ``GET /health`` with 204 and to a visible main window;
-* total RAM of the app and its WebView helper processes when idle, and with
-  two profiles that each show one local fixture page.
+* for every launch, the time from process spawn to a visible main window;
+* total RAM of the app and its WebView helper processes when idle.
 
 The 2 second target applies to the warm median. The script never fails a
 job over a missed target: the verdict is written to the JSON and the summary.
@@ -35,8 +33,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-API = "http://127.0.0.1:19340"
-FIXTURE = "http://127.0.0.1:19341"
 TARGET_MS = 2000
 APP_ID = "com.dockpanda.desktop"
 # Helper processes that belong to the webviews but are not always children of
@@ -218,27 +214,10 @@ def stop_tree(psutil, root, baseline: set[int]) -> None:
         except psutil.Error:
             pass
     psutil.wait_procs(procs, timeout=15)
-    # The next launch needs the loopback port back.
-    for _ in range(40):
-        try:
-            urllib.request.urlopen(API + "/health", timeout=0.5)
-        except (urllib.error.URLError, OSError):
-            break
-        time.sleep(0.25)
     time.sleep(1)
 
 
 # ---- one launch ---------------------------------------------------------------
-
-def health_ok() -> bool:
-    try:
-        with urllib.request.urlopen(API + "/health", timeout=1) as response:
-            return response.status == 204
-    except urllib.error.HTTPError as error:
-        return error.code == 204
-    except (urllib.error.URLError, OSError):
-        return False
-
 
 def launch(psutil, exe: str, probe, log_dir: Path, label: str, timeout: float):
     baseline = {p.pid for p in helper_pids(psutil, set())}
@@ -249,13 +228,6 @@ def launch(psutil, exe: str, probe, log_dir: Path, label: str, timeout: float):
     marks: dict[str, float] = {}
     stop = threading.Event()
 
-    def watch_health():
-        while not stop.is_set() and "health_ms" not in marks:
-            if health_ok():
-                marks["health_ms"] = (time.perf_counter() - started) * 1000
-                return
-            time.sleep(0.02)
-
     def watch_window():
         if probe is None:
             return
@@ -265,17 +237,18 @@ def launch(psutil, exe: str, probe, log_dir: Path, label: str, timeout: float):
                 return
             time.sleep(0.02)
 
-    threads = [threading.Thread(target=watch_health, daemon=True), threading.Thread(target=watch_window, daemon=True)]
+    threads = [threading.Thread(target=watch_window, daemon=True)]
     for thread in threads:
         thread.start()
     deadline = started + timeout
     while time.perf_counter() < deadline:
         if child.poll() is not None:
             break
-        if "health_ms" in marks and (probe is None or "window_ms" in marks):
+        if "window_ms" in marks:
             break
-        # A probe that never sees a window must not stretch every launch.
-        if "health_ms" in marks and time.perf_counter() - started > marks["health_ms"] / 1000 + 10:
+        # Without a window probe, or when it never sees a window, a process that stays up
+        # counts as started: one launch must not stretch to the full timeout.
+        if time.perf_counter() - started > (5 if probe is None else 20):
             break
         time.sleep(0.05)
     stop.set()
@@ -283,7 +256,6 @@ def launch(psutil, exe: str, probe, log_dir: Path, label: str, timeout: float):
         thread.join(timeout=15)
     exited = child.poll() is not None
     result = {
-        "health_ms": round(marks["health_ms"]) if "health_ms" in marks else None,
         "window_ms": round(marks["window_ms"]) if "window_ms" in marks else None,
         "exited_early": exited,
     }
@@ -302,64 +274,21 @@ def summarize(values: list[int]) -> dict:
     }
 
 
-# ---- two profile memory scenario ----------------------------------------------
-
-def api_call(token: str, method: str, path: str, body: dict | None = None):
-    request = urllib.request.Request(
-        API + path,
-        data=json.dumps(body).encode() if body is not None else None,
-        method=method,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=20) as response:
-        raw = response.read()
-        return json.loads(raw) if raw else {}
+# ---- memory scenario ----------------------------------------------------------
 
 
 def memory_scenarios(psutil, args, probe, workdir: Path, log_dir: Path) -> dict:
     out: dict = {}
     result, root, baseline, log = launch(psutil, args.exe, probe, log_dir, "memory", args.timeout)
-    fixture = None
     try:
-        if result["health_ms"] is None:
-            out["error"] = "the app did not answer /health for the memory run"
+        if result["window_ms"] is None and probe is not None:
+            out["error"] = "the app showed no main window for the memory run"
             return out
         time.sleep(args.settle)
         out["idle"] = sample_memory(psutil, root, baseline)
-
-        token_file = Path(args.data_dir) / "api-token"
-        token = token_file.read_text().strip()
-        proofs = workdir / "proofs"
-        fixture_script = Path(__file__).with_name("profile-smoke-fixture.py")
-        fixture = subprocess.Popen(
-            [sys.executable, str(fixture_script), str(proofs)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        for _ in range(60):
-            try:
-                urllib.request.urlopen(FIXTURE + "/health", timeout=1)
-                break
-            except (urllib.error.URLError, OSError):
-                time.sleep(0.5)
-        for name in ("personal", "work"):
-            profile = f"perf-{name}"
-            api_call(token, "POST", "/v1/profiles", {"name": profile})
-            api_call(token, "POST", "/v1/windows", {"url": f"{FIXTURE}/seed/{name}", "profile": profile})
-        for name in ("personal", "work"):
-            proof = proofs / f"seed-{name}.txt"
-            for _ in range(60):
-                if proof.exists():
-                    break
-                time.sleep(0.5)
-            else:
-                out["error"] = f"the webview for {name} never loaded the fixture page"
-        time.sleep(args.settle)
-        out["two_profiles"] = sample_memory(psutil, root, baseline)
     except Exception as error:  # keep what was measured so far
         out["error"] = f"{type(error).__name__}: {error}"
     finally:
-        if fixture is not None:
-            fixture.kill()
         stop_tree(psutil, root, baseline)
         log.close()
     return out
@@ -378,18 +307,18 @@ def markdown(report: dict) -> str:
         f"`{runner['image_version'] or ''}`, {runner['cpu_count']} vCPU "
         f"({runner['cpu_model'] or 'unknown CPU'}), {runner['ram_total_mb']} MB RAM. App version `{report['version']}`.",
         "",
-        "| Launch | To /health 204 | To main window |",
-        "|---|---|---|",
+        "| Launch | To main window |",
+        "|---|---|",
     ]
     fmt = lambda v: "n/a" if v is None else f"{v} ms"
     first = report["first_launch"]
-    lines.append(f"| First after install | {fmt(first['health_ms'])} | {fmt(first['window_ms'])} |")
-    lines.append(f"| Warm median ({warm['health']['n']} runs) | {fmt(warm['health']['median'])} | {fmt(warm['window']['median'])} |")
-    lines.append(f"| Warm max | {fmt(warm['health']['max'])} | {fmt(warm['window']['max'])} |")
-    lines.append(f"| Warm min | {fmt(warm['health']['min'])} | {fmt(warm['window']['min'])} |")
+    lines.append(f"| First after install | {fmt(first['window_ms'])} |")
+    lines.append(f"| Warm median ({warm['window']['n']} runs) | {fmt(warm['window']['median'])} |")
+    lines.append(f"| Warm max | {fmt(warm['window']['max'])} |")
+    lines.append(f"| Warm min | {fmt(warm['window']['min'])} |")
     lines += ["", "| RAM (app + WebView processes) | Processes | RSS | Private |", "|---|---|---|---|"]
     memory = report["memory"]
-    for key, title in (("idle", "Idle"), ("two_profiles", "Two profiles, one local page each")):
+    for key, title in (("idle", "Idle"),):
         sample = memory.get(key)
         if sample:
             private = "n/a" if sample["private_mb"] is None else f"{sample['private_mb']} MB ({sample['private_kind']})"
@@ -460,21 +389,19 @@ def main() -> int:
                 runs.append(result)
         report["warm"] = {
             "runs": runs,
-            "health": summarize([r["health_ms"] for r in runs]),
             "window": summarize([r["window_ms"] for r in runs]),
         }
         report["memory"] = memory_scenarios(psutil, args, probe, workdir, log_dir)
     except Exception as error:
         print(f"::warning::startup measurement stopped early: {type(error).__name__}: {error}")
         report["error"] = f"{type(error).__name__}: {error}"
-        report["first_launch"] = report["first_launch"] or {"health_ms": None, "window_ms": None, "exited_early": True}
+        report["first_launch"] = report["first_launch"] or {"window_ms": None, "exited_early": True}
         report["warm"] = report["warm"] or {
-            "runs": [], "health": summarize([]), "window": summarize([]),
+            "runs": [], "window": summarize([]),
         }
 
-    window_median = report["warm"]["window"]["median"]
-    health_median = report["warm"]["health"]["median"]
-    metric, median = ("main window", window_median) if window_median is not None else ("/health", health_median)
+    median = report["warm"]["window"]["median"]
+    metric = "main window"
     report["result"] = {
         "metric": metric,
         "median_ms": median,
