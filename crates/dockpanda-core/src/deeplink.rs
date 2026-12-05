@@ -1,5 +1,5 @@
 //! `dockpanda://open?url=…&profile=…` links. A web page (wick, a docs site,
-//! any app) can hand a URL to the launcher without the API token: the OS
+//! any app) can hand a URL to the launcher without asking for a permission: the OS
 //! starts or focuses DockPanda, which validates the link here before opening.
 //! Only absolute HTTP(S) targets are accepted, exactly like the API.
 

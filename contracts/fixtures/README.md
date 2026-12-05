@@ -6,7 +6,6 @@ Each `*.json` file is a scenario made of `steps`. Every client test replays the 
 {
   "steps": [
     {
-      "auth": "none",
       "sdk": { "call": "shortcuts.open", "args": ["${shortcutId}"] },
       "request": { "method": "POST", "path": "/v1/shortcuts/${shortcutId}/open", "body": {} },
       "response": { "status": 200, "body": { "windowId": "win-test", "profile": "default" } },
@@ -16,7 +15,7 @@ Each `*.json` file is a scenario made of `steps`. Every client test replays the 
 }
 ```
 
-- `request` is what goes over HTTP under the loopback server. `auth: "none"` omits the bearer token.
+- `request` is the HTTP-shaped request that the bridge operation maps to (see `contracts/bridge-operations.json`).
 - `sdk` names the client call (`call` is a dotted path on `DockPandaClient`) that must produce exactly that request.
 - `response` is the expected status and JSON body. Bodies must match exactly (no extra or missing fields) except for matchers: `"$uuid"` (any UUID), `"$string"` (any non-empty string), `"$any"` (any value).
 - `capture` stores `body.<path>` of the response under a name; later steps substitute `${name}` in `request`, `sdk.args`.

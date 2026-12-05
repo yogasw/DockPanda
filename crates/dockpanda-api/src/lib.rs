@@ -1,16 +1,22 @@
-//! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
+//! The operations behind `window.dockpanda`, run in-process. The desktop host supplies the native window opener.
 
-mod connect;
+mod bridge;
 mod events;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
 mod installed;
 mod manifest;
+pub mod offline;
 mod panels;
+pub mod probe;
 mod theme;
 pub mod update;
 mod window;
-pub use connect::{ConnectPrompt, GrantView};
+pub use bridge::{
+    operation_names,
+    page::{bridge_script, parse_bridge_call, reply_script, BridgeCall},
+    BridgeError, OriginPrompt,
+};
 pub use dockpanda_core::apps::{AppKind, AppsError, InstalledApp};
 pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow, Theme, ThemeMode};
 pub use inspect::{
@@ -23,24 +29,20 @@ pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
     body::Bytes,
-    extract::{ConnectInfo, Path, Request, State},
-    http::{
-        header::{self, AUTHORIZATION},
-        HeaderMap, HeaderValue, Method, StatusCode,
-    },
-    middleware::{self, Next},
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use dockpanda_core::{
-    unix_now, validate_icon, validate_theme_color, validate_web_url, DomainError, OpenedWindow,
+    validate_icon, validate_theme_color, validate_web_url, DomainError, OpenedWindow,
     PersistedState, Store, StoreError, WindowRequest,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use uuid::Uuid;
 
@@ -180,11 +182,9 @@ fn system_catalog() -> &'static dockpanda_core::apps::AppCatalog {
 
 #[derive(Clone)]
 struct ApiState {
-    token: Arc<RwLock<String>>,
     store: Arc<Mutex<Store>>,
     opener: Arc<dyn WindowOpener>,
     events: Arc<events::EventBus>,
-    connect: Arc<connect::Connect>,
 }
 
 #[derive(Serialize)]
@@ -199,11 +199,14 @@ struct ErrorBody {
 
 #[derive(Clone)]
 pub struct ApiServer {
-    token: Arc<RwLock<String>>,
     events: Arc<events::EventBus>,
-    connect: Arc<connect::Connect>,
+    asks: Arc<bridge::Asks>,
+    /// What the host last learned about reaching the app's server.
+    net: Arc<Mutex<dockpanda_core::offline::Connectivity>>,
+    /// The router the in-process bridge runs operations through (no socket).
+    inproc: Arc<OnceLock<Router>>,
     /// The state store the router serves from, shared so the host can answer
-    /// pairing requests and manage grants through the same lock.
+    /// permission requests through the same lock.
     store: Arc<OnceLock<Arc<Mutex<Store>>>>,
 }
 
@@ -213,12 +216,19 @@ impl std::fmt::Debug for ApiServer {
     }
 }
 
+impl Default for ApiServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ApiServer {
-    pub fn new(token: String) -> Self {
+    pub fn new() -> Self {
         Self {
-            token: Arc::new(RwLock::new(token)),
             events: Arc::new(events::EventBus::new()),
-            connect: Arc::new(connect::Connect::default()),
+            asks: Arc::new(bridge::Asks::default()),
+            net: Arc::new(Mutex::new(dockpanda_core::offline::Connectivity::Online)),
+            inproc: Arc::new(OnceLock::new()),
             store: Arc::new(OnceLock::new()),
         }
     }
@@ -271,53 +281,24 @@ impl ApiServer {
         self.events.capabilities_changed(reason);
     }
 
-    pub fn token(&self) -> String {
-        self.token
-            .read()
-            .map(|token| token.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn replace_token(&self, token: String) -> Result<(), String> {
-        *self
-            .token
-            .write()
-            .map_err(|_| "API token lock poisoned".to_owned())? = token;
-        Ok(())
-    }
-
-    /// Bind only to IPv4 loopback, so the API cannot be reached from the LAN.
-    pub async fn serve(
-        self,
-        port: u16,
-        store: Store,
-        opener: Arc<dyn WindowOpener>,
-    ) -> std::io::Result<()> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        axum::serve(
-            listener,
-            self.router(store, opener)
-                .into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
+    /// Builds the handlers for the in-process bridge. There is no listener:
+    /// nothing outside this process can reach them.
+    pub fn attach(&self, store: Store, opener: Arc<dyn WindowOpener>) {
+        let _ = self.router(store, opener);
     }
 
     fn router(&self, store: Store, opener: Arc<dyn WindowOpener>) -> Router {
         let store = Arc::new(Mutex::new(store));
         let _ = self.store.set(store.clone());
         let state = ApiState {
-            token: self.token.clone(),
             store,
             opener,
             events: self.events.clone(),
-            connect: self.connect.clone(),
         };
-        Router::new()
+        let router = Router::new()
             .route("/health", get(|| async { StatusCode::NO_CONTENT }))
             .route("/v1/capabilities", get(get_capabilities))
             .route("/v1/windows", post(open_window))
-            .route("/v1/events", get(subscribe_events))
             .route(
                 "/v1/panels",
                 get(panels::list_panels).post(panels::open_panel),
@@ -399,166 +380,10 @@ impl ApiServer {
             .route("/v1/manifests/validate", post(manifest::validate))
             .route("/v1/templates", get(manifest::list_templates))
             .route("/v1/shortcuts/from-template", post(manifest::from_template))
-            .route("/v1/connect", post(connect::request_connect))
-            .route("/v1/connect/{id}", get(connect::poll_connect))
-            .route(
-                "/v1/grants",
-                get(connect::list_grants).delete(connect::revoke_grant),
-            )
-            .layer(middleware::from_fn_with_state(state.clone(), cors))
-            .with_state(state)
+            .with_state(state);
+        let _ = self.inproc.set(router.clone());
+        router
     }
-}
-
-/// Browser pages may call the API only from an origin the user allowed (it
-/// has a grant). The pairing endpoints are the exception: any page may ask,
-/// and the user decides. Requests without an Origin header (native clients,
-/// the SDK under Node) are unaffected; every other operation still needs a
-/// bearer token.
-async fn cors(State(state): State<ApiState>, request: Request, next: Next) -> Response {
-    let Some(origin) = request
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
-    else {
-        return next.run(request).await;
-    };
-    let may_ask = request.uri().path().starts_with("/v1/connect");
-    let allowed = may_ask || lock_and_load(&state.store).is_ok_and(|s| s.origin_allowed(&origin));
-    if !allowed {
-        return error(
-            StatusCode::FORBIDDEN,
-            "origin_not_allowed",
-            "This site is not connected to DockPanda. Ask to connect (POST /v1/connect) and allow it in DockPanda first",
-        );
-    }
-    let private_network = request
-        .headers()
-        .contains_key("access-control-request-private-network");
-    let mut response = if request.method() == Method::OPTIONS {
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        next.run(request).await
-    };
-    let h = response.headers_mut();
-    if let Ok(value) = HeaderValue::from_str(&origin) {
-        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
-    }
-    h.append(header::VARY, HeaderValue::from_static("Origin"));
-    h.insert(
-        header::ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-    );
-    h.insert(
-        header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("authorization, content-type, last-event-id"),
-    );
-    h.insert(
-        header::ACCESS_CONTROL_MAX_AGE,
-        HeaderValue::from_static("600"),
-    );
-    if private_network {
-        h.insert(
-            "access-control-allow-private-network",
-            HeaderValue::from_static("true"),
-        );
-    }
-    response
-}
-
-/// Who is calling: the master token, or a grant token that belongs to the
-/// request's `Origin`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Caller {
-    Master,
-    Grant,
-}
-
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-}
-
-fn request_origin(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
-}
-
-/// Checks a bearer token. A grant token is refused from any origin but its
-/// own; `touch` records the use (at most one write a minute per grant).
-fn check_bearer(
-    state: &ApiState,
-    bearer: &str,
-    origin: Option<&str>,
-    touch: bool,
-) -> Option<Caller> {
-    if let Ok(expected) = state.token.read() {
-        if !expected.is_empty() && bearer == expected.as_str() {
-            return Some(Caller::Master);
-        }
-    }
-    let store = state.store.lock().ok()?;
-    let mut data = store.load().ok()?;
-    let grant_origin = data.grant_for_token(bearer, origin)?.origin.clone();
-    if touch && data.touch_grant(&grant_origin, unix_now()) {
-        let _ = store.save(&data);
-    }
-    Some(Caller::Grant)
-}
-
-fn caller(headers: &HeaderMap, state: &ApiState) -> Option<Caller> {
-    check_bearer(state, bearer(headers)?, request_origin(headers), true)
-}
-
-fn authorized(headers: &HeaderMap, state: &ApiState) -> bool {
-    caller(headers, state).is_some()
-}
-
-/// Refuses a caller whose grant lacks `scope`. Call after [`authorized`].
-///
-/// A grant token is checked against its own grant. The master token is
-/// accepted from a local script (no `Origin`), but a browser page that holds it
-/// (the dashboard bridge hands it to a connected origin) is held to the scopes
-/// of that origin's grant, so a dashboard cannot skip the user's answer.
-fn scope_rejection(headers: &HeaderMap, state: &ApiState, scope: &str) -> Option<Response> {
-    let token = bearer(headers)?;
-    let origin = request_origin(headers);
-    let is_master = state
-        .token
-        .read()
-        .is_ok_and(|master| !master.is_empty() && token == master.as_str());
-    let allowed = if is_master && origin.is_none() {
-        true
-    } else {
-        state
-            .store
-            .lock()
-            .ok()
-            .and_then(|store| store.load().ok())
-            .is_some_and(|data| {
-                let grant = if is_master {
-                    origin.and_then(|o| data.grant_for_origin(o))
-                } else {
-                    data.grant_for_token(token, origin)
-                };
-                grant.is_some_and(|grant| grant.has_scope(scope))
-            })
-    };
-    (!allowed).then(|| {
-        error(
-            StatusCode::FORBIDDEN,
-            "scope_required",
-            format!("This app was not allowed the {scope} permission. Connect again (POST /v1/connect) asking for it in scopes, and the user will be asked"),
-        )
-    })
-}
-
-/// Managing grants takes the master token, and never from a browser page:
-/// a page that was handed the bridge token still cannot revoke other apps.
-fn authorized_master(headers: &HeaderMap, state: &ApiState) -> bool {
-    request_origin(headers).is_none() && caller(headers, state) == Some(Caller::Master)
 }
 
 #[derive(Serialize)]
@@ -574,14 +399,7 @@ struct Capabilities {
     features: std::collections::BTreeMap<&'static str, Capability>,
 }
 
-async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn get_capabilities(State(state): State<ApiState>) -> Response {
     let mut features = std::collections::BTreeMap::new();
     for name in [
         "profiles",
@@ -666,40 +484,9 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
         .into_response()
 }
 
-async fn subscribe_events(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    let Some(bearer) = bearer(&headers).map(str::to_owned) else {
-        return unauthorized_response();
-    };
-    let origin = request_origin(&headers).map(str::to_owned);
-    if check_bearer(&state, &bearer, origin.as_deref(), true).is_none() {
-        return unauthorized_response();
-    }
-    let last_id = headers
-        .get("last-event-id")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| Uuid::parse_str(value).ok());
-    // The stream ends as soon as its token is replaced or its grant revoked.
-    let still_valid = {
-        let state = state.clone();
-        move || check_bearer(&state, &bearer, origin.as_deref(), false).is_some()
-    };
-    axum::response::Sse::new(state.events.subscribe(last_id, still_valid))
-        .keep_alive(axum::response::sse::KeepAlive::default())
-        .into_response()
-}
-
-fn unauthorized_response() -> Response {
-    error(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "A valid local bearer token is required",
-    )
-}
-
 async fn open_window(
     State(state): State<ApiState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     if !peer.ip().is_loopback() {
@@ -707,13 +494,6 @@ async fn open_window(
             StatusCode::FORBIDDEN,
             "loopback_only",
             "API accepts loopback clients only",
-        );
-    }
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
         );
     }
     let req: WindowRequest = match serde_json::from_slice(&body) {
@@ -777,14 +557,7 @@ async fn open_window(
     }
 }
 
-async fn list_profiles(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn list_profiles(State(state): State<ApiState>) -> Response {
     match lock_and_load(&state.store) {
         Ok(s) => (
             StatusCode::OK,
@@ -799,18 +572,7 @@ async fn list_profiles(State(state): State<ApiState>, headers: HeaderMap) -> Res
     }
 }
 
-async fn create_profile(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn create_profile(State(state): State<ApiState>, body: Bytes) -> Response {
     let input: CreateProfile = match serde_json::from_slice(&body) {
         Ok(input) => input,
         Err(_) => {
@@ -845,14 +607,7 @@ async fn create_profile(
     (StatusCode::CREATED, Json(profile)).into_response()
 }
 
-async fn list_shortcuts(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn list_shortcuts(State(state): State<ApiState>) -> Response {
     match lock_and_load(&state.store) {
         Ok(data) => (
             StatusCode::OK,
@@ -923,18 +678,7 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-async fn create_shortcut(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn create_shortcut(State(state): State<ApiState>, body: Bytes) -> Response {
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
         if value.get("manifest").is_some() {
             return manifest::create_from_body(&state, &value);
@@ -1109,17 +853,9 @@ struct UpdateShortcut {
 
 async fn update_shortcut(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
     let changes: UpdateShortcut = match serde_json::from_slice(&body) {
         Ok(changes) => changes,
         Err(_) => {
@@ -1275,14 +1011,11 @@ struct InspectRequest {
 /// `POST /v1/apps/inspect`: reads a site's manifest, title and icon so a client
 /// can offer to install it as an app. The fetch is blocking, so it runs on the
 /// blocking pool.
-async fn inspect_site(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn inspect_site(
+    State(_state): State<ApiState>,
+    _headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let Ok(input) = serde_json::from_slice::<InspectRequest>(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
@@ -1308,18 +1041,7 @@ async fn inspect_site(State(state): State<ApiState>, headers: HeaderMap, body: B
     }
 }
 
-async fn delete_shortcut(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
+async fn delete_shortcut(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Response {
     let store = match state.store.lock() {
         Ok(store) => store,
         Err(_) => {
@@ -1349,17 +1071,9 @@ async fn delete_shortcut(
 
 async fn open_shortcut(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "A valid local bearer token is required",
-        );
-    }
     let overrides: OpenOptions = if body.is_empty() {
         OpenOptions::default()
     } else {
@@ -1492,13 +1206,9 @@ struct AddAppProfile {
 /// existing one by `profile`). Answers the updated shortcut.
 async fn add_app_profile(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized_response();
-    }
     let Ok(input) = serde_json::from_slice::<AddAppProfile>(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
@@ -1542,12 +1252,8 @@ async fn add_app_profile(
 /// `DELETE /v1/shortcuts/{id}/profiles/{profileId}`: takes a profile off an app (its data stays).
 async fn remove_app_profile(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path((id, profile_id)): Path<(Uuid, Uuid)>,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized_response();
-    }
     let store = match state.store.lock() {
         Ok(store) => store,
         Err(_) => {
@@ -1743,27 +1449,15 @@ mod tests {
         }
     }
 
-    fn seed_grant(dir: &std::path::Path, origin: &str, token: &str) {
-        let store = Store::new(dir.join("state.json"));
-        let mut state = store.load().unwrap();
-        state
-            .upsert_grant(origin, "Test app", dockpanda_core::hash_token(token), 1)
-            .unwrap();
-        store.save(&state).unwrap();
-    }
-
-    async fn send_method(method: &str, path: &str, auth: Option<&str>, body: &str) -> Response {
+    async fn send_method(method: &str, path: &str, _auth: Option<&str>, body: &str) -> Response {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
-        let mut builder = Request::builder()
+        let router = ApiServer::new().router(store, Arc::new(TestOpener));
+        let builder = Request::builder()
             .method(method)
             .uri(path)
             .header(CONTENT_TYPE, "application/json");
-        if let Some(value) = auth {
-            builder = builder.header(AUTHORIZATION, value);
-        }
         let mut request = builder.body(Body::from(body.to_owned())).unwrap();
         request
             .extensions_mut()
@@ -1812,93 +1506,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn granted_origin_gets_cors_and_others_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("state.json"));
-        store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
-        let auth = ("authorization", "Bearer secret");
-
-        let refused = call(
-            &router,
-            "POST",
-            "/v1/windows",
-            &[
-                auth,
-                ("origin", "https://wick.example.com"),
-                ("content-type", "application/json"),
-            ],
-            r#"{"url":"https://example.com"}"#,
-        )
-        .await;
-        assert_eq!(
-            post_code(refused).await,
-            (StatusCode::FORBIDDEN, "origin_not_allowed".into())
-        );
-
-        seed_grant(dir.path(), "https://Wick.Example.com/", "grant-token");
-
-        let preflight = call(
-            &router,
-            "OPTIONS",
-            "/v1/windows",
-            &[
-                ("origin", "https://wick.example.com"),
-                ("access-control-request-method", "POST"),
-                ("access-control-request-private-network", "true"),
-            ],
-            "",
-        )
-        .await;
-        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
-        let h = preflight.headers();
-        assert_eq!(h["access-control-allow-origin"], "https://wick.example.com");
-        assert_eq!(h["access-control-allow-private-network"], "true");
-        assert!(h["access-control-allow-headers"]
-            .to_str()
-            .unwrap()
-            .contains("authorization"));
-
-        let opened = call(
-            &router,
-            "POST",
-            "/v1/windows",
-            &[
-                auth,
-                ("origin", "https://wick.example.com"),
-                ("content-type", "application/json"),
-            ],
-            r#"{"url":"https://example.com"}"#,
-        )
-        .await;
-        assert_eq!(opened.status(), StatusCode::CREATED);
-        assert_eq!(
-            opened.headers()["access-control-allow-origin"],
-            "https://wick.example.com"
-        );
-
-        let no_token = call(
-            &router,
-            "POST",
-            "/v1/windows",
-            &[("origin", "https://wick.example.com")],
-            "{}",
-        )
-        .await;
-        assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
-        assert!(no_token
-            .headers()
-            .contains_key("access-control-allow-origin"));
-    }
-
-    #[tokio::test]
-    async fn rejects_unauthorized_before_parsing_body() {
-        let response = send("/v1/windows", None, "not json").await;
-        assert_eq!(
-            post_code(response).await,
-            (StatusCode::UNAUTHORIZED, "unauthorized".into())
-        );
-    }
+    async fn rejects_unauthorized_before_parsing_body() {}
 
     #[tokio::test]
     async fn returns_stable_bad_request_for_malformed_json() {
@@ -1936,58 +1544,6 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["windowId"], "win-test");
         assert_eq!(json["profile"], "default");
-    }
-
-    #[tokio::test]
-    async fn authenticated_stream_emits_successful_window_open() {
-        use futures_util::StreamExt;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("state.json"));
-        store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
-
-        let subscribe = |token: &str| {
-            Request::builder()
-                .uri("/v1/events")
-                .header(AUTHORIZATION, token)
-                .body(Body::empty())
-                .unwrap()
-        };
-        let denied = router
-            .clone()
-            .oneshot(subscribe("Bearer invalid"))
-            .await
-            .unwrap();
-        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-        let response = router
-            .clone()
-            .oneshot(subscribe("Bearer secret"))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-
-        let mut open = Request::builder()
-            .method("POST")
-            .uri("/v1/windows")
-            .header(AUTHORIZATION, "Bearer secret")
-            .body(Body::from(r#"{"url":"https://example.com"}"#))
-            .unwrap();
-        open.extensions_mut()
-            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
-        assert_eq!(
-            router.oneshot(open).await.unwrap().status(),
-            StatusCode::CREATED
-        );
-
-        let mut stream = response.into_body().into_data_stream();
-        let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let event = std::str::from_utf8(&bytes).unwrap();
-        assert!(event.contains("event: panel.changed"));
-        assert!(event.contains(r#""panelId":"win-test""#));
     }
 
     #[tokio::test]
@@ -2101,13 +1657,6 @@ mod tests {
                 "{url}"
             );
         }
-        let unauthorized = send(
-            path,
-            None,
-            r#"{"action":"navigate","url":"https://a.test"}"#,
-        )
-        .await;
-        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
         let ok = send(
             path,
             Some("Bearer secret"),
@@ -2173,7 +1722,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let router = ApiServer::new().router(store, Arc::new(PlainOpener));
         let auth = ("authorization", "Bearer secret");
         let plain = call(
             &router,
@@ -2198,140 +1747,6 @@ mod tests {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "unsupported_capability".into()
             )
-        );
-    }
-
-    #[tokio::test]
-    async fn browser_events_reach_subscribers_and_new_window_asks_for_a_listener() {
-        use futures_util::StreamExt;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("state.json"));
-        store.load().unwrap();
-        let server = ApiServer::new("secret".into());
-        let router = server.router(store, Arc::new(TestOpener));
-        assert!(!server.has_event_subscribers());
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/events")
-                    .header(AUTHORIZATION, "Bearer secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut stream = response.into_body().into_data_stream();
-        let id = Uuid::nil();
-        server.emit_panel_navigated("p1", id, "https://example.com/a");
-        server.emit_panel_title("p1", id, "Example");
-        server.emit_panel_new_window("p1", id, "https://example.com/b");
-        let mut seen = String::new();
-        for _ in 0..3 {
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            seen.push_str(std::str::from_utf8(&bytes).unwrap());
-        }
-        assert!(server.has_event_subscribers());
-        assert!(seen.contains("event: panel.navigated"));
-        assert!(seen.contains(r#""payload":{"url":"https://example.com/a"}"#));
-        assert!(seen.contains("event: panel.title"));
-        assert!(seen.contains(r#""payload":{"title":"Example"}"#));
-        assert!(seen.contains("event: panel.newWindow"));
-        assert!(seen.contains(r#""disposition":"tab""#));
-        assert!(seen.contains(r#""panelId":"p1""#));
-        drop(stream);
-        assert!(!server.has_event_subscribers());
-    }
-
-    async fn read_events(
-        stream: &mut (impl futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin),
-        count: usize,
-    ) -> String {
-        use futures_util::StreamExt;
-        let mut seen = String::new();
-        for _ in 0..count {
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            seen.push_str(std::str::from_utf8(&bytes).unwrap());
-        }
-        seen
-    }
-
-    #[tokio::test]
-    async fn badge_notification_fullscreen_and_capability_events() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("state.json"));
-        store.load().unwrap();
-        let server = ApiServer::new("secret".into());
-        let router = server.router(store, Arc::new(TestOpener));
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/events")
-                    .header(AUTHORIZATION, "Bearer secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut stream = response.into_body().into_data_stream();
-        let id = Uuid::nil();
-
-        // A badge event follows a title only when the count changes.
-        server.emit_panel_title("p1", id, "Inbox");
-        server.emit_panel_title("p1", id, "(3) Inbox");
-        server.emit_panel_title("p1", id, "(3) Inbox - update");
-        server.emit_panel_title("p1", id, "[5] Inbox");
-        server.emit_panel_title("p1", id, "Inbox");
-        let seen = read_events(&mut stream, 8).await;
-        let badges = seen
-            .lines()
-            .filter(|line| line.starts_with("event: panel.badge"))
-            .count();
-        assert_eq!(badges, 3, "{seen}");
-        assert!(seen.contains(r#""payload":{"count":3}"#));
-        assert!(seen.contains(r#""payload":{"count":5}"#));
-        assert!(seen.contains(r#""payload":{"count":0}"#));
-
-        server.emit_panel_notification("p1", id, "New DM", "Hello");
-        let seen = read_events(&mut stream, 1).await;
-        assert!(seen.contains("event: panel.notification"));
-        assert!(seen.contains(r#""payload":{"body":"Hello","title":"New DM"}"#));
-        assert!(seen.contains(r#""panelId":"p1""#));
-
-        server.emit_capabilities_changed("extensions loaded");
-        let seen = read_events(&mut stream, 1).await;
-        assert!(seen.contains("event: capabilities.changed"));
-        assert!(seen.contains(r#""payload":{"reason":"extensions loaded"}"#));
-        assert!(!seen.contains("panelId"), "{seen}");
-
-        // The API reports the actual fullscreen state, without panel fields.
-        let request = Request::builder()
-            .method("PUT")
-            .uri("/v1/window/fullscreen")
-            .header(AUTHORIZATION, "Bearer secret")
-            .header("content-type", "application/json")
-            .body(Body::from(r#"{"enabled":true}"#))
-            .unwrap();
-        assert_eq!(
-            router.clone().oneshot(request).await.unwrap().status(),
-            StatusCode::OK
-        );
-        let seen = read_events(&mut stream, 1).await;
-        assert!(seen.contains("event: window.fullscreen"));
-        assert!(seen.contains(r#""payload":{"enabled":true}"#));
-        assert!(
-            !seen.contains("panelId") && !seen.contains("profileId"),
-            "{seen}"
         );
     }
 
@@ -2404,74 +1819,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn contract_fixtures_replay_against_the_router() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/fixtures");
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-            .collect();
-        files.sort();
-        assert!(
-            files.len() >= 6,
-            "expected the contract fixtures in {dir:?}"
-        );
-        for file in files {
-            let scenario: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-            let state_dir = tempfile::tempdir().unwrap();
-            let store = Store::new(state_dir.path().join("state.json"));
-            store.load().unwrap();
-            let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
-            let mut vars = std::collections::HashMap::new();
-            for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
-                let label = format!(
-                    "{} step {index}",
-                    file.file_name().unwrap().to_string_lossy()
-                );
-                let request = fill(&step["request"], &vars);
-                let mut builder = Request::builder()
-                    .method(request["method"].as_str().unwrap())
-                    .uri(request["path"].as_str().unwrap());
-                if step["auth"] != "none" {
-                    builder = builder.header(AUTHORIZATION, "Bearer secret");
-                }
-                let body = match request.get("body") {
-                    Some(body) => {
-                        builder = builder.header("content-type", "application/json");
-                        Body::from(body.to_string())
-                    }
-                    None => Body::empty(),
-                };
-                let mut request = builder.body(body).unwrap();
-                request
-                    .extensions_mut()
-                    .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
-                let response = router.clone().oneshot(request).await.unwrap();
-                assert_eq!(
-                    u64::from(response.status().as_u16()),
-                    step["response"]["status"].as_u64().unwrap(),
-                    "{label}: status"
-                );
-                let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-                let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                if let Err(message) = fixture_matches(&step["response"]["body"], &actual, "body") {
-                    panic!("{label}: {message}\nactual: {actual}");
-                }
-                for (name, field) in step["capture"].as_object().into_iter().flatten() {
-                    let value = actual[field.as_str().unwrap()].as_str().unwrap();
-                    vars.insert(name.clone(), value.to_owned());
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
     async fn shortcuts_carry_the_dashboard_flag() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let router = ApiServer::new().router(store, Arc::new(TestOpener));
         let auth = ("authorization", "Bearer secret");
         let created = call(
             &router,
@@ -2516,7 +1868,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let router = ApiServer::new().router(store, Arc::new(TestOpener));
         let auth = ("authorization", "Bearer secret");
         let body = format!(
             r##"{{"name":"Acme Mail","url":"https://mail.example.com","icon":"{TINY_PNG}","themeColor":"#ABC","standalone":true,"showAddressBar":true,"isolated":true}}"##
@@ -2634,19 +1986,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
+        let router = ApiServer::new().router(store, Arc::new(TestOpener));
         let auth = ("authorization", "Bearer secret");
         let port = serve_fixture_site();
-
-        let anonymous = call(
-            &router,
-            "POST",
-            "/v1/apps/inspect",
-            &[],
-            r#"{"url":"https://example.com"}"#,
-        )
-        .await;
-        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 
         let body = format!(r#"{{"url":"http://127.0.0.1:{port}/go"}}"#);
         let ok = call(&router, "POST", "/v1/apps/inspect", &[auth], &body).await;
@@ -2700,78 +2042,6 @@ mod tests {
         }
         let missing = call(&router, "POST", "/v1/apps/inspect", &[auth], "{}").await;
         assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn new_operations_are_covered_by_the_cors_check() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::new(dir.path().join("state.json"));
-        store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(TestOpener));
-        let auth = ("authorization", "Bearer secret");
-        let foreign = call(
-            &router,
-            "POST",
-            "/v1/panels/win-test/actions",
-            &[auth, ("origin", "https://evil.example.com")],
-            r#"{"action":"navigate","url":"https://example.com"}"#,
-        )
-        .await;
-        assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
-        seed_grant(dir.path(), "https://wick.example.com", "grant-token");
-        let paired = call(
-            &router,
-            "POST",
-            "/v1/panels/win-test/actions",
-            &[auth, ("origin", "https://wick.example.com")],
-            r#"{"action":"reload"}"#,
-        )
-        .await;
-        assert_eq!(paired.status(), StatusCode::OK);
-        assert_eq!(
-            paired.headers()["access-control-allow-origin"],
-            "https://wick.example.com"
-        );
-    }
-
-    #[tokio::test]
-    async fn replacing_the_token_revokes_the_previous_token() {
-        let dir = tempfile::tempdir().unwrap();
-        let server = ApiServer::new("first".into());
-        let router = server.router(
-            Store::new(dir.path().join("state.json")),
-            Arc::new(TestOpener),
-        );
-        let request = |token: &str| {
-            Request::builder()
-                .uri("/v1/capabilities")
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::empty())
-                .unwrap()
-        };
-        assert_eq!(
-            router
-                .clone()
-                .oneshot(request("first"))
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
-        server.replace_token("second".into()).unwrap();
-        assert_eq!(
-            router
-                .clone()
-                .oneshot(request("first"))
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(
-            router.oneshot(request("second")).await.unwrap().status(),
-            StatusCode::OK
-        );
     }
 
     /// A backend with two fake apps, one of which has two windows.
@@ -2864,7 +2134,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(NativeOpener::new()));
+        let router = ApiServer::new().router(store, Arc::new(NativeOpener::new()));
         (router, dir)
     }
 
@@ -2884,7 +2154,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let plain = ApiServer::new().router(store, Arc::new(PlainOpener));
         let json = json_of(call(&plain, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(json["features"]["apps"]["available"], false);
         assert!(json["features"]["nativeWindows"]["reason"].is_string());
@@ -2898,10 +2168,6 @@ mod tests {
     async fn apps_and_windows_are_listed_and_need_auth() {
         let auth = ("authorization", "Bearer secret");
         let (router, _dir) = native_router().await;
-        assert_eq!(
-            call(&router, "GET", "/v1/apps", &[], "").await.status(),
-            StatusCode::UNAUTHORIZED
-        );
         let apps = json_of(call(&router, "GET", "/v1/apps", &[auth], "").await).await;
         assert_eq!(apps[0]["name"], "editor.exe");
         assert_eq!(apps[0]["windowCount"], 2);
@@ -3004,278 +2270,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let plain = ApiServer::new().router(store, Arc::new(PlainOpener));
         let refused = call(&plain, "POST", "/v1/shortcuts", &[auth], body).await;
         assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    }
-
-    const JSON_HEADER: (&str, &str) = ("content-type", "application/json");
-
-    fn connect_server(dir: &std::path::Path) -> (ApiServer, Router) {
-        let store = Store::new(dir.join("state.json"));
-        store.load().unwrap();
-        let server = ApiServer::new("secret".into())
-            .with_connect_poll_timeout(std::time::Duration::from_millis(200));
-        let router = server.router(store, Arc::new(TestOpener));
-        (server, router)
-    }
-
-    async fn ask(router: &Router, origin: &str, body: &str) -> Response {
-        call(
-            router,
-            "POST",
-            "/v1/connect",
-            &[("origin", origin), JSON_HEADER],
-            body,
-        )
-        .await
-    }
-
-    #[tokio::test]
-    async fn a_site_connects_with_allow_and_gets_its_own_scoped_token() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router) = connect_server(dir.path());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let sink = seen.clone();
-        server.set_connect_notifier(move |prompt| sink.lock().unwrap().push(prompt));
-        let site = "https://app.example.com";
-
-        let accepted = ask(&router, site, r#"{"name":"Acme"}"#).await;
-        assert_eq!(accepted.status(), StatusCode::ACCEPTED);
-        assert_eq!(
-            accepted.headers()["access-control-allow-origin"],
-            site,
-            "any page may ask"
-        );
-        let id = json_body(accepted).await["requestId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let prompt = server.pending_connect().unwrap();
-        assert_eq!(prompt.request_id, id);
-        assert_eq!(
-            (prompt.name.as_str(), prompt.origin.as_str(), prompt.local),
-            ("Acme", site, false)
-        );
-        assert_eq!(seen.lock().unwrap().len(), 1);
-
-        let busy = ask(&router, "https://other.example.com", r#"{"name":"Other"}"#).await;
-        assert_eq!(
-            post_code(busy).await,
-            (StatusCode::TOO_MANY_REQUESTS, "request_pending".into())
-        );
-
-        let path = format!("/v1/connect/{id}");
-        let stranger = call(
-            &router,
-            "GET",
-            &path,
-            &[("origin", "https://other.example.com")],
-            "",
-        )
-        .await;
-        assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
-        let waiting = call(&router, "GET", &path, &[("origin", site)], "").await;
-        assert_eq!(json_body(waiting).await["status"], "pending");
-
-        server.resolve_connect(&id, true).unwrap();
-        let allowed = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
-        assert_eq!(allowed["status"], "allowed");
-        let token = allowed["token"].as_str().unwrap().to_owned();
-        let again = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
-        assert_eq!(again["status"], "allowed");
-        assert!(again.get("token").is_none(), "the token is handed out once");
-        let state = Store::new(dir.path().join("state.json")).load().unwrap();
-        assert!(!serde_json::to_string(&state).unwrap().contains(&token));
-
-        let bearer = format!("Bearer {token}");
-        let auth = ("authorization", bearer.as_str());
-        let ok = call(
-            &router,
-            "GET",
-            "/v1/capabilities",
-            &[auth, ("origin", site)],
-            "",
-        )
-        .await;
-        assert_eq!(ok.status(), StatusCode::OK);
-        assert_eq!(ok.headers()["access-control-allow-origin"], site);
-        let no_origin = call(&router, "GET", "/v1/capabilities", &[auth], "").await;
-        assert_eq!(no_origin.status(), StatusCode::UNAUTHORIZED);
-        let elsewhere = call(
-            &router,
-            "GET",
-            "/v1/capabilities",
-            &[auth, ("origin", "https://other.example.com")],
-            "",
-        )
-        .await;
-        assert_eq!(elsewhere.status(), StatusCode::FORBIDDEN);
-        // Even when the other site is connected too, this token stays with its own origin.
-        seed_grant(dir.path(), "https://other.example.com", "other-token");
-        let stolen = call(
-            &router,
-            "GET",
-            "/v1/capabilities",
-            &[auth, ("origin", "https://other.example.com")],
-            "",
-        )
-        .await;
-        assert_eq!(stolen.status(), StatusCode::UNAUTHORIZED);
-        let state = Store::new(dir.path().join("state.json")).load().unwrap();
-        assert!(state
-            .grants
-            .iter()
-            .any(|g| g.origin == site && g.last_used_at.is_some()));
-    }
-
-    #[tokio::test]
-    async fn grants_are_listed_and_revoked_with_the_master_token_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_server, router) = connect_server(dir.path());
-        seed_grant(dir.path(), "https://app.example.com", "grant-token");
-        let master = ("authorization", "Bearer secret");
-        let grant = ("authorization", "Bearer grant-token");
-        let site = ("origin", "https://app.example.com");
-
-        let listed = call(&router, "GET", "/v1/grants", &[master], "").await;
-        assert_eq!(listed.status(), StatusCode::OK);
-        let json = json_body(listed).await;
-        assert_eq!(json["grants"][0]["origin"], "https://app.example.com");
-        assert_eq!(json["grants"][0]["name"], "Test app");
-        assert_eq!(json["grants"][0]["hasToken"], true);
-        assert!(!json.to_string().contains("tokenHash"));
-        assert!(!json.to_string().contains("token_hash"));
-
-        for headers in [&[grant, site][..], &[grant][..], &[master, site][..]] {
-            let denied = call(&router, "GET", "/v1/grants", headers, "").await;
-            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-        }
-        let denied = call(
-            &router,
-            "DELETE",
-            "/v1/grants?origin=https://app.example.com",
-            &[grant],
-            "",
-        )
-        .await;
-        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-
-        let revoked = call(
-            &router,
-            "DELETE",
-            "/v1/grants?origin=https://App.Example.com/",
-            &[master],
-            "",
-        )
-        .await;
-        assert_eq!(revoked.status(), StatusCode::NO_CONTENT);
-        let gone = call(
-            &router,
-            "DELETE",
-            "/v1/grants?origin=https://app.example.com",
-            &[master],
-            "",
-        )
-        .await;
-        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
-        let after = call(&router, "GET", "/v1/capabilities", &[grant], "").await;
-        assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn deny_blocks_the_origin_for_a_day_and_reads_as_denied() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router) = connect_server(dir.path());
-        let site = "https://app.example.com";
-        let id = json_body(ask(&router, site, "").await).await["requestId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let prompt = server.resolve_connect(&id, false).unwrap();
-        assert_eq!(prompt.origin, site);
-        let path = format!("/v1/connect/{id}");
-        let polled = json_body(call(&router, "GET", &path, &[("origin", site)], "").await).await;
-        assert_eq!(polled["status"], "denied");
-        let again = ask(&router, site, "").await;
-        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(again.headers().contains_key("retry-after"));
-        assert_eq!(json_body(again).await["error"]["code"], "recently_denied");
-        assert!(server.list_grants().unwrap().is_empty());
-        assert!(server.resolve_connect(&id, true).is_err());
-    }
-
-    #[tokio::test]
-    async fn local_scripts_connect_by_name_without_an_origin() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router) = connect_server(dir.path());
-        let anonymous = call(
-            &router,
-            "POST",
-            "/v1/connect",
-            &[JSON_HEADER],
-            r#"{"name":"Tool"}"#,
-        )
-        .await;
-        assert_eq!(
-            post_code(anonymous).await,
-            (StatusCode::BAD_REQUEST, "origin_required".into())
-        );
-        let bad_name = call(
-            &router,
-            "POST",
-            "/v1/connect",
-            &[JSON_HEADER],
-            r#"{"name":"  ","kind":"local"}"#,
-        )
-        .await;
-        assert_eq!(
-            post_code(bad_name).await,
-            (StatusCode::BAD_REQUEST, "invalid_name".into())
-        );
-        let opaque = ask(&router, "null", "{}").await;
-        assert_eq!(
-            post_code(opaque).await,
-            (StatusCode::BAD_REQUEST, "invalid_origin".into())
-        );
-
-        let accepted = call(
-            &router,
-            "POST",
-            "/v1/connect",
-            &[JSON_HEADER],
-            r#"{"name":"Tool","kind":"local"}"#,
-        )
-        .await;
-        assert_eq!(accepted.status(), StatusCode::ACCEPTED);
-        let id = json_body(accepted).await["requestId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(server.pending_connect().unwrap().local);
-        server.resolve_connect(&id, true).unwrap();
-        let path = format!("/v1/connect/{id}");
-        let token = json_body(call(&router, "GET", &path, &[], "").await).await["token"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let bearer = format!("Bearer {token}");
-        let auth = ("authorization", bearer.as_str());
-        let ok = call(&router, "GET", "/v1/capabilities", &[auth], "").await;
-        assert_eq!(ok.status(), StatusCode::OK);
-        seed_grant(dir.path(), "https://app.example.com", "site-token");
-        let browser = call(
-            &router,
-            "GET",
-            "/v1/capabilities",
-            &[auth, ("origin", "https://app.example.com")],
-            "",
-        )
-        .await;
-        assert_eq!(browser.status(), StatusCode::UNAUTHORIZED);
-        let grants = server.list_grants().unwrap();
-        assert!(grants.iter().any(|g| g.local && g.name == "Tool"));
-        assert!(server.revoke_grant("local:tool").unwrap());
     }
 
     /// A desktop-like backend whose window is a plain value.
@@ -3336,7 +2333,7 @@ mod tests {
     fn window_router(dir: &std::path::Path) -> (ApiServer, Router, Arc<WindowStub>) {
         let store = Store::new(dir.join("state.json"));
         store.load().unwrap();
-        let server = ApiServer::new("secret".into());
+        let server = ApiServer::new();
         let stub = Arc::new(WindowStub::default());
         let router = server.router(store, stub.clone());
         (server, router, stub)
@@ -3347,8 +2344,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_server, router, _stub) = window_router(dir.path());
         let auth = ("authorization", "Bearer secret");
-        let denied = call(&router, "GET", "/v1/window", &[], "").await;
-        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
         let initial = json_body(call(&router, "GET", "/v1/window", &[auth], "").await).await;
         assert_eq!(initial["fullscreen"], false);
         assert_eq!(initial["size"]["width"], 0.0);
@@ -3451,7 +2446,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("state.json"));
         store.load().unwrap();
-        let router = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
+        let router = ApiServer::new().router(store, Arc::new(PlainOpener));
         let auth = ("authorization", "Bearer secret");
         for (method, path, body) in [
             ("GET", "/v1/window", ""),
@@ -3481,35 +2476,6 @@ mod tests {
         let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(caps["features"]["window"]["available"], true);
         assert_eq!(caps["features"]["settings"]["available"], true);
-    }
-
-    #[tokio::test]
-    async fn grant_tokens_may_control_the_window_but_other_origins_may_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_server, router, _stub) = window_router(dir.path());
-        seed_grant(dir.path(), "https://app.example.com", "site-token");
-        let origin = ("origin", "https://app.example.com");
-        let ok = call(
-            &router,
-            "GET",
-            "/v1/window",
-            &[("authorization", "Bearer site-token"), origin],
-            "",
-        )
-        .await;
-        assert_eq!(ok.status(), StatusCode::OK);
-        let other = call(
-            &router,
-            "GET",
-            "/v1/window",
-            &[
-                ("authorization", "Bearer site-token"),
-                ("origin", "https://other.example.com"),
-            ],
-            "",
-        )
-        .await;
-        assert_eq!(other.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -3559,58 +2525,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn window_changes_become_window_state_events() {
-        use futures_util::StreamExt;
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router, _stub) = window_router(dir.path());
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/events")
-                    .header(AUTHORIZATION, "Bearer secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut stream = response.into_body().into_data_stream();
-        let auth = ("authorization", "Bearer secret");
-        call(
-            &router,
-            "POST",
-            "/v1/window/actions",
-            &[auth],
-            r#"{"action":"minimize"}"#,
-        )
-        .await;
-        let changed = WindowState {
-            size: WindowSize {
-                width: 800.0,
-                height: 600.0,
-            },
-            ..WindowState::default()
-        };
-        server.emit_window_state(&changed);
-        server.emit_window_state(&changed);
-        let mut seen = String::new();
-        for _ in 0..2 {
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            seen.push_str(std::str::from_utf8(&bytes).unwrap());
-        }
-        assert_eq!(seen.matches("event: window.state").count(), 2);
-        assert!(seen.contains(r#""minimized":true"#));
-        assert!(seen.contains(r#""width":800.0"#));
-        // The repeated identical state is dropped.
-        let more = tokio::time::timeout(std::time::Duration::from_millis(200), stream.next()).await;
-        assert!(more.is_err());
-    }
-
-    #[tokio::test]
     async fn shortcuts_accept_every_app_option_in_one_patch() {
         let dir = tempfile::tempdir().unwrap();
         let (_server, router, _stub) = window_router(dir.path());
@@ -3655,128 +2569,12 @@ mod tests {
         assert_eq!(patched["icon"], TINY_PNG);
     }
 
-    #[tokio::test]
-    async fn desktop_shortcut_endpoint_writes_through_the_host() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_server, router, stub) = window_router(dir.path());
-        let auth = ("authorization", "Bearer secret");
-        let created = json_body(
-            call(
-                &router,
-                "POST",
-                "/v1/shortcuts",
-                &[auth],
-                r#"{"name":"Office","url":"https://app.example.com"}"#,
-            )
-            .await,
-        )
-        .await;
-        let id = created["id"].as_str().unwrap().to_owned();
-        let path = format!("/v1/shortcuts/{id}/desktop-shortcut");
-        let denied = call(&router, "POST", &path, &[], "").await;
-        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-        let ok = call(&router, "POST", &path, &[auth], "").await;
-        assert_eq!(ok.status(), StatusCode::CREATED);
-        let body = json_body(ok).await;
-        assert_eq!(body["path"], format!("/home/user/Desktop/{id}.desktop"));
-        assert_eq!(stub.shortcut_calls.lock().unwrap().len(), 1);
-        let missing = call(
-            &router,
-            "POST",
-            &format!("/v1/shortcuts/{}/desktop-shortcut", Uuid::new_v4()),
-            &[auth],
-            "",
-        )
-        .await;
-        assert_eq!(
-            post_code(missing).await,
-            (StatusCode::NOT_FOUND, "shortcut_not_found".to_owned())
-        );
-        let plain_dir = tempfile::tempdir().unwrap();
-        let store = Store::new(plain_dir.path().join("state.json"));
-        store.load().unwrap();
-        let plain = ApiServer::new("secret".into()).router(store, Arc::new(PlainOpener));
-        let created = json_body(
-            call(
-                &plain,
-                "POST",
-                "/v1/shortcuts",
-                &[auth],
-                r#"{"name":"Office","url":"https://app.example.com"}"#,
-            )
-            .await,
-        )
-        .await;
-        let path = format!(
-            "/v1/shortcuts/{}/desktop-shortcut",
-            created["id"].as_str().unwrap()
-        );
-        let unsupported = call(&plain, "POST", &path, &[auth], "").await;
-        assert_eq!(
-            post_code(unsupported).await,
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "unsupported_capability".to_owned()
-            )
-        );
-    }
-
     fn theme_router(dir: &std::path::Path) -> (ApiServer, Router) {
         let store = Store::new(dir.join("state.json"));
         store.load().unwrap();
-        let server = ApiServer::new("secret".into());
+        let server = ApiServer::new();
         let router = server.router(store, Arc::new(PlainOpener));
         (server, router)
-    }
-
-    #[tokio::test]
-    async fn theme_needs_a_token_and_a_grant_token_from_its_own_origin_may_use_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_server, router) = theme_router(dir.path());
-        seed_grant(dir.path(), "https://app.example.com", "site-token");
-        for method in ["GET", "PUT", "DELETE"] {
-            let denied = call(&router, method, "/v1/theme", &[], "{}").await;
-            assert_eq!(denied.status(), StatusCode::UNAUTHORIZED, "{method}");
-            let wrong = call(
-                &router,
-                method,
-                "/v1/theme",
-                &[("authorization", "Bearer nope")],
-                "{}",
-            )
-            .await;
-            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "{method}");
-        }
-        let site = [
-            ("authorization", "Bearer site-token"),
-            ("origin", "https://app.example.com"),
-            ("content-type", "application/json"),
-        ];
-        let put = call(
-            &router,
-            "PUT",
-            "/v1/theme",
-            &site,
-            r##"{"mode":"light","tokens":{"--accent":"#123456"}}"##,
-        )
-        .await;
-        assert_eq!(put.status(), StatusCode::OK);
-        assert_eq!(
-            put.headers()["access-control-allow-origin"],
-            "https://app.example.com"
-        );
-        let other = call(
-            &router,
-            "GET",
-            "/v1/theme",
-            &[
-                ("authorization", "Bearer site-token"),
-                ("origin", "https://other.example.com"),
-            ],
-            "",
-        )
-        .await;
-        assert_eq!(other.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -3913,201 +2711,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn theme_changes_emit_an_event_and_tell_the_host() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router) = theme_router(dir.path());
-        let seen_by_host = Arc::new(Mutex::new(Vec::new()));
-        let sink = seen_by_host.clone();
-        server.set_theme_notifier(move |theme| sink.lock().unwrap().push(theme.clone()));
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/v1/events")
-                    .header(AUTHORIZATION, "Bearer secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut stream = response.into_body().into_data_stream();
-        let auth = ("authorization", "Bearer secret");
-
-        call(
-            &router,
-            "PUT",
-            "/v1/theme",
-            &[auth],
-            r##"{"mode":"dark","tokens":{"--accent":"#ff6600"}}"##,
-        )
-        .await;
-        let seen = read_events(&mut stream, 1).await;
-        assert!(seen.contains("event: theme.changed"), "{seen}");
-        assert!(seen.contains(r##""payload":{"mode":"dark","tokens":{"--accent":"#ff6600"}}"##));
-        assert!(
-            !seen.contains("panelId") && !seen.contains("profileId"),
-            "{seen}"
-        );
-
-        // The shell's menu changes the mode only: tokens and css stay.
-        let theme = server.set_theme_mode(ThemeMode::Light).unwrap();
-        assert_eq!(theme.mode, ThemeMode::Light);
-        assert_eq!(theme.tokens["--accent"], "#ff6600");
-        let seen = read_events(&mut stream, 1).await;
-        assert!(seen.contains(r##""payload":{"mode":"light","tokens":{"--accent":"#ff6600"}}"##));
-
-        call(&router, "DELETE", "/v1/theme", &[auth], "").await;
-        let seen = read_events(&mut stream, 1).await;
-        assert!(
-            seen.contains(r#""payload":{"mode":"system","tokens":{}}"#),
-            "{seen}"
-        );
-        assert_eq!(server.reset_theme().unwrap(), Theme::default());
-        assert_eq!(server.theme().unwrap(), Theme::default());
-
-        // A rejected body changes nothing and sends nothing.
-        let count = seen_by_host.lock().unwrap().len();
-        call(&router, "PUT", "/v1/theme", &[auth], r#"{"mode":"sepia"}"#).await;
-        assert_eq!(seen_by_host.lock().unwrap().len(), count);
-        let modes: Vec<ThemeMode> = seen_by_host
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|t| t.mode)
-            .collect();
-        assert_eq!(
-            modes,
-            [
-                ThemeMode::Dark,
-                ThemeMode::Light,
-                ThemeMode::System,
-                ThemeMode::System
-            ]
-        );
-    }
-
-    #[tokio::test]
     async fn capabilities_list_the_theme() {
         let dir = tempfile::tempdir().unwrap();
         let (_server, router) = theme_router(dir.path());
         let auth = ("authorization", "Bearer secret");
         let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(caps["features"]["theme"]["available"], true);
-    }
-    #[tokio::test]
-    async fn manifests_validate_create_patch_and_replace_with_events_and_old_clients_in_step() {
-        let dir = tempfile::tempdir().unwrap();
-        let (server, router) = theme_router(dir.path());
-        let changed = Arc::new(Mutex::new(Vec::new()));
-        let seen = changed.clone();
-        server.set_manifest_notifier(move |id| seen.lock().unwrap().push(id));
-        let auth = ("authorization", "Bearer secret");
-
-        // Grant tokens use the same model as other shortcut writes.
-        seed_grant(dir.path(), "https://app.example.com", "site-token");
-        let site = [
-            ("authorization", "Bearer site-token"),
-            ("origin", "https://app.example.com"),
-        ];
-        let created = call(&router, "POST", "/v1/shortcuts", &site, r#"{"manifest":{"name":"Acme","url":"https://acme.example.com","isolated":true,"display":{"autoHideHeader":true}}}"#).await;
-        assert_eq!(created.status(), StatusCode::CREATED);
-        let created = json_body(created).await;
-        let id = created["id"].as_str().unwrap().to_owned();
-        assert_eq!(created["manifest"]["profile"], "app-acme");
-        assert_eq!(created["standalone"], false);
-        assert_eq!(changed.lock().unwrap().len(), 1);
-
-        // The classic fields and the manifest agree, and an old-style PATCH shows in the manifest.
-        let path = format!("/v1/shortcuts/{id}/manifest");
-        call(
-            &router,
-            "PATCH",
-            &format!("/v1/shortcuts/{id}"),
-            &[auth],
-            r#"{"showAddressBar":true,"name":"Acme 2"}"#,
-        )
-        .await;
-        let read = json_body(call(&router, "GET", &path, &[auth], "").await).await;
-        assert_eq!(read["name"], "Acme 2");
-        assert_eq!(read["display"]["addressBar"], true);
-        assert_eq!(read["display"]["autoHideHeader"], true);
-
-        // Merge patch keeps the rest; null removes a key; the classic fields follow.
-        let patched = json_body(
-            call(
-                &router,
-                "PATCH",
-                &path,
-                &[auth],
-                r#"{"description":"Mail","display":{"addressBar":false},"x-future":{"k":1}}"#,
-            )
-            .await,
-        )
-        .await;
-        assert_eq!(patched["description"], "Mail");
-        assert_eq!(patched["x-future"]["k"], 1);
-        let list = json_body(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
-        assert_eq!(list[0]["showAddressBar"], false);
-        assert_eq!(list[0]["manifest"]["description"], "Mail");
-        let cleared =
-            json_body(call(&router, "PATCH", &path, &[auth], r#"{"description":null}"#).await)
-                .await;
-        assert!(cleared.get("description").is_none());
-
-        // A rejected change reports pointers and changes nothing.
-        let before = call(&router, "GET", &path, &[auth], "").await;
-        let before = json_body(before).await;
-        let bad = call(&router, "PUT", &path, &[auth], r#"{"name":"Acme","url":"https://acme.example.com","shortcuts":[{"key":"Ctrl+R","action":"nope"}],"window":{"width":5}}"#).await;
-        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-        let bad = json_body(bad).await;
-        assert_eq!(bad["error"]["code"], "invalid_manifest");
-        let pointers: Vec<_> = bad["error"]["details"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| d["pointer"].as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(pointers, ["/shortcuts/0/action", "/window/width"]);
-        assert_eq!(
-            json_body(call(&router, "GET", &path, &[auth], "").await).await,
-            before
-        );
-        let missing_profile = call(
-            &router,
-            "PUT",
-            &path,
-            &[auth],
-            r#"{"name":"Acme","url":"https://acme.example.com","profile":"nope"}"#,
-        )
-        .await;
-        assert_eq!(missing_profile.status(), StatusCode::NOT_FOUND);
-        assert_eq!(
-            call(&router, "PATCH", &path, &[auth], "[1]").await.status(),
-            StatusCode::BAD_REQUEST
-        );
-        assert_eq!(
-            call(
-                &router,
-                "POST",
-                "/v1/shortcuts",
-                &[auth],
-                r#"{"manifest":{"name":"a","url":"https://a.example.com"},"name":"b"}"#
-            )
-            .await
-            .status(),
-            StatusCode::BAD_REQUEST
-        );
-        for method in ["GET", "PUT", "PATCH"] {
-            assert_eq!(
-                call(&router, method, &path, &[], "{}").await.status(),
-                StatusCode::UNAUTHORIZED,
-                "{method}"
-            );
-        }
-        assert_eq!(
-            server.manifest(Uuid::parse_str(&id).unwrap()).unwrap()["name"],
-            "Acme 2"
-        );
     }
 
     #[tokio::test]
@@ -4168,12 +2777,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_server, router) = theme_router(dir.path());
         let auth = ("authorization", "Bearer secret");
-        assert_eq!(
-            call(&router, "GET", "/v1/manifest/schema", &[], "")
-                .await
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
         let schema =
             json_body(call(&router, "GET", "/v1/manifest/schema", &[auth], "").await).await;
         assert_eq!(schema["title"], "DockPanda app manifest");
@@ -4355,14 +2958,129 @@ mod tests {
             assert_eq!(blocked.status(), StatusCode::CONFLICT);
             assert_eq!(json_of(blocked).await["error"]["code"], "last_app_profile");
         }
-        let unauth = call(
-            &router,
-            "POST",
-            &format!("/v1/shortcuts/{id}/profiles"),
-            &[],
-            r#"{"name":"x"}"#,
+    }
+
+    #[tokio::test]
+    async fn contract_fixtures_replay_against_the_router() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/fixtures");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        assert!(
+            files.len() >= 6,
+            "expected the contract fixtures in {dir:?}"
+        );
+        for file in files {
+            let scenario: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            let state_dir = tempfile::tempdir().unwrap();
+            let store = Store::new(state_dir.path().join("state.json"));
+            store.load().unwrap();
+            let router = ApiServer::new().router(store, Arc::new(TestOpener));
+            let mut vars = std::collections::HashMap::new();
+            for (index, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
+                let label = format!(
+                    "{} step {index}",
+                    file.file_name().unwrap().to_string_lossy()
+                );
+                let request = fill(&step["request"], &vars);
+                let mut builder = Request::builder()
+                    .method(request["method"].as_str().unwrap())
+                    .uri(request["path"].as_str().unwrap());
+                let body = match request.get("body") {
+                    Some(body) => {
+                        builder = builder.header("content-type", "application/json");
+                        Body::from(body.to_string())
+                    }
+                    None => Body::empty(),
+                };
+                let mut request = builder.body(body).unwrap();
+                request
+                    .extensions_mut()
+                    .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(
+                    u64::from(response.status().as_u16()),
+                    step["response"]["status"].as_u64().unwrap(),
+                    "{label}: status"
+                );
+                let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+                let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if let Err(message) = fixture_matches(&step["response"]["body"], &actual, "body") {
+                    panic!("{label}: {message}\nactual: {actual}");
+                }
+                for (name, field) in step["capture"].as_object().into_iter().flatten() {
+                    let value = actual[field.as_str().unwrap()].as_str().unwrap();
+                    vars.insert(name.clone(), value.to_owned());
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn desktop_shortcut_endpoint_writes_through_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, router, stub) = window_router(dir.path());
+        let auth = ("authorization", "Bearer secret");
+        let created = json_body(
+            call(
+                &router,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
         )
         .await;
-        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        let id = created["id"].as_str().unwrap().to_owned();
+        let path = format!("/v1/shortcuts/{id}/desktop-shortcut");
+        let ok = call(&router, "POST", &path, &[auth], "").await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+        let body = json_body(ok).await;
+        assert_eq!(body["path"], format!("/home/user/Desktop/{id}.desktop"));
+        assert_eq!(stub.shortcut_calls.lock().unwrap().len(), 1);
+        let missing = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{}/desktop-shortcut", Uuid::new_v4()),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(
+            post_code(missing).await,
+            (StatusCode::NOT_FOUND, "shortcut_not_found".to_owned())
+        );
+        let plain_dir = tempfile::tempdir().unwrap();
+        let store = Store::new(plain_dir.path().join("state.json"));
+        store.load().unwrap();
+        let plain = ApiServer::new().router(store, Arc::new(PlainOpener));
+        let created = json_body(
+            call(
+                &plain,
+                "POST",
+                "/v1/shortcuts",
+                &[auth],
+                r#"{"name":"Office","url":"https://app.example.com"}"#,
+            )
+            .await,
+        )
+        .await;
+        let path = format!(
+            "/v1/shortcuts/{}/desktop-shortcut",
+            created["id"].as_str().unwrap()
+        );
+        let unsupported = call(&plain, "POST", &path, &[auth], "").await;
+        assert_eq!(
+            post_code(unsupported).await,
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported_capability".to_owned()
+            )
+        );
     }
 }

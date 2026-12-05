@@ -53,6 +53,6 @@ repo = "owner/name"            # optional, GitHub repository the in-app updater 
 |---|---|
 | `launcher.toml` | The default built-in shell. |
 | `examples/custom-shell/launcher.toml` | A small dock with Add Server. |
-| `examples/add-server-dashboard/launcher.toml` | A dashboard served by a local proxy via `start_url`. |
+| `examples/add-server-dashboard/launcher.toml` | A dashboard served by a small static server via `start_url`. |
 
 See [Build your own launcher](../guide/build-your-own).

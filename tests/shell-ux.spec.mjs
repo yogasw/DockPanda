@@ -174,8 +174,8 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       assert.deepEqual(await unnamed(), [], "Add server dialog");
       await page.click("#server-cancel");
       await openMenu(page);
-      await page.click("#api-settings");
-      assert.deepEqual(await unnamed(), [], "Local API dialog");
+      await page.click("#menu-about");
+      assert.deepEqual(await unnamed(), [], "About dialog");
     } finally { await close(); }
   });
 }
@@ -1312,7 +1312,7 @@ test("a dialog opened from the menu still hides the page, and closing it shows i
     await openMenu(page);
     await page.waitForTimeout(150);
     const before = await callCount(page);
-    await page.click("#api-settings");
+    await page.click("#menu-about");
     await page.waitForSelector("dialog[open]");
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
     const mid = await callCount(page);
@@ -1360,7 +1360,7 @@ test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Esc
   } finally { await close(); }
 });
 
-test("menu order: Home, Add server, Profile | app (address bar, its profiles, desktop shortcut, manifest) | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
+test("menu order: Home, Add server, Profile | app (address bar, its profiles, desktop shortcut, manifest) | Window with Fullscreen | Theme | Site permissions, Updates | Exit, About", async () => {
   const { page, close } = await open({ hash: "#seed" });
   try {
     await page.focus(".card-open");
@@ -1371,7 +1371,7 @@ test("menu order: Home, Add server, Profile | app (address bar, its profiles, de
     const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
       .filter((node) => node.offsetParent !== null)
       .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
-    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | menu-update | menu-exit menu-about");
     assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
     const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
     assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
@@ -1838,4 +1838,117 @@ test("the app profile picker and dialog fit every viewport in both themes", asyn
       } finally { await close(); }
     }
   }
+});
+
+test("the menu has one This site toggle for the open page and no token, endpoint or Connected apps screen", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.evaluate(() => { document.querySelector("#address").value = "https://wick.example.com/chat"; });
+    await openMenu(page);
+    await page.waitForSelector("#menu-site:not([hidden])");
+    assert.match(await page.innerText("#menu-site"), /wick\.example\.com/);
+    assert.match(await page.innerText("#menu-site"), /Allowed/);
+    const text = await page.evaluate(() => document.body.innerText + document.documentElement.innerHTML);
+    assert.ok(!/loopback|master token|Connected apps|Paired websites|Local API/i.test(text), "no leftover API screens");
+    await page.click("#menu-site");
+    await openMenu(page);
+    await page.waitForFunction(() => document.querySelector("#menu-site-state").textContent === "Blocked");
+    await page.click("#menu-site");
+    await openMenu(page);
+    await page.waitForFunction(() => document.querySelector("#menu-site-state").textContent === "Allowed");
+  } finally { await close(); }
+});
+
+test("one permission card per origin: Don't allow is remembered and shown by the toggle", async () => {
+  const { page, close } = await open({ hash: "#seed-ask" });
+  try {
+    await page.waitForSelector("#ask-dialog[open]");
+    assert.match(await page.innerText("#ask-dialog"), /wick\.example\.com/);
+    assert.ok(!/scope|token/i.test(await page.innerText("#ask-dialog")));
+    await page.keyboard.press("Escape");
+    assert.ok(await page.locator("#ask-dialog[open]").count(), "Escape does not dismiss the card");
+    await page.click("#ask-deny");
+    await page.waitForFunction(() => !document.querySelector("#ask-dialog").open);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).origins);
+    assert.deepEqual(stored.find((o) => o.origin === "https://wick.example.com")?.policy, "block");
+  } finally { await close(); }
+});
+
+test("an unreachable server shows Connecting with a plain hint, retries by itself and opens when it answers", async () => {
+  const { page, close } = await open();
+  try {
+    await page.fill("#home-address", "https://wiki-down.example.com");
+    await page.press("#home-address", "Enter");
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "Connecting…");
+    assert.match(await page.innerText("#error-message"), /Check your VPN connection or the server/);
+    assert.equal(await page.getAttribute("#error-state", "data-kind"), "connecting");
+    assert.ok(await page.isVisible("#error-retry"), "Retry now stays available");
+    // The mock answers on the third probe; the shell retries by itself (2 s, then 4 s) and recovers.
+    await page.waitForSelector("#stage[data-view=panel]", { timeout: 15000 });
+  } finally { await close(); }
+});
+
+test("an app with an offline copy opens it while its server is down, shows the badge and hides it once the host is live again", async () => {
+  const { page, close } = await open();
+  try {
+    await page.evaluate(() => localStorage.setItem("dockpanda-preview", JSON.stringify({
+      profiles: [{ id: "p1", name: "default" }],
+      shortcuts: [{ id: "s1", name: "Docs", url: "https://docs-cached-down.example.com", profileId: "p1", iconId: null, savedChrome: true, standalone: true }],
+      origins: [],
+    })));
+    await page.reload();
+    await page.waitForSelector('.rail-btn[data-label="Docs"]');
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForSelector("#stage[data-view=panel]");
+    assert.equal(await page.isVisible("#error-state"), false, "no Connecting screen: the copy opened");
+    assert.ok(await page.evaluate(() => window.__calls.includes("offline_ready")));
+    // The host announces the copy; the badge sits in the header.
+    await page.evaluate(() => window.__previewEmit("panel-snapshot", { windowId: "panel-preview", state: "connecting", hint: "Check your VPN connection or the server." }));
+    await page.waitForSelector("#offline-badge:not([hidden])");
+    assert.equal(await page.innerText("#offline-badge-text"), "Offline copy · Connecting…");
+    await page.evaluate(() => window.__previewEmit("panel-snapshot", { windowId: "panel-preview", state: "offline", hint: "" }));
+    assert.equal(await page.innerText("#offline-badge-text"), "Offline copy · You are offline");
+    await shot(page, "offline-copy-badge");
+    await page.click("#offline-badge");
+    await page.waitForSelector("#offline-badge", { state: "hidden" });
+    assert.ok(await page.evaluate(() => window.__calls.includes("reconnect_snapshot")), "the badge asks the host to try now");
+    // The menu clears the cache of the app's profile.
+    await openMenu(page);
+    await page.click("#menu-clear-offline");
+    await page.waitForFunction(() => /Offline cache cleared \(2\.0 KB\)/.test(document.querySelector("#toast").textContent));
+    assert.ok(await page.evaluate(() => window.__calls.includes("clear_offline_cache")));
+  } finally { await close(); }
+});
+
+test("an app without a cached copy still shows Connecting", async () => {
+  const { page, close } = await open();
+  try {
+    await page.evaluate(() => localStorage.setItem("dockpanda-preview", JSON.stringify({
+      profiles: [{ id: "p1", name: "default" }],
+      shortcuts: [{ id: "s1", name: "Docs", url: "https://docs-down.example.com", profileId: "p1", iconId: null, savedChrome: true, standalone: true }],
+      origins: [],
+    })));
+    await page.reload();
+    await page.waitForSelector('.rail-btn[data-label="Docs"]');
+    await page.click('.rail-btn[data-label="Docs"]');
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "Connecting…");
+    assert.equal(await page.isVisible("#offline-badge"), false);
+  } finally { await close(); }
+});
+
+test("no network says plainly that the app is offline and Retry probes again", async () => {
+  const { page, close } = await open();
+  try {
+    await page.fill("#home-address", "https://nonet.example.com");
+    await page.press("#home-address", "Enter");
+    await page.waitForSelector("#error-state:not([hidden])");
+    assert.equal(await page.innerText("#error-title"), "You are offline");
+    assert.match(await page.innerText("#error-message"), /reconnects when the network is back/);
+    const before = await page.evaluate(() => window.__calls.filter((c) => c === "probe_server").length);
+    await page.click("#error-retry");
+    await page.waitForFunction((n) => window.__calls.filter((c) => c === "probe_server").length > n, before);
+  } finally { await close(); }
 });

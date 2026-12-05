@@ -5,8 +5,7 @@
 #   scripts/android-emulator-smoke.sh <apk> <output dir>
 #
 # The app counts as running when the system logs that its activity was
-# displayed, or when the local API answers GET /health with 204 through
-# `adb forward`. A crash, an ANR or a missing process fails the script.
+# displayed. A crash, an ANR or a missing process fails the script.
 set -uo pipefail
 
 apk=${1:?usage: android-emulator-smoke.sh <apk> <output dir>}
@@ -22,7 +21,6 @@ echo "emulator: API $(cat "$out/sdk.txt"), ABI $(cat "$out/abi.txt")"
 
 adb logcat -c
 adb install -r "$apk" || { echo "::error::APK install failed"; exit 1; }
-adb forward tcp:19340 tcp:19340 > /dev/null
 
 started=$(date +%s)
 adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 > "$out/launch.txt" 2>&1 || true
@@ -36,11 +34,6 @@ while (( $(date +%s) - started < timeout )); do
   fi
   if grep -E "Displayed $package/" "$out/logcat.txt" > "$out/displayed.txt"; then
     status=displayed
-  fi
-  if [[ "$(curl --silent --output /dev/null --max-time 2 --write-out '%{http_code}' http://127.0.0.1:19340/health)" == 204 ]]; then
-    status=${status/timeout/health}
-    [[ $status == displayed ]] && status=displayed+health
-    echo health > "$out/health.txt"
   fi
   [[ $status != timeout ]] && break
   sleep 2
