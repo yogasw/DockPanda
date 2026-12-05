@@ -318,7 +318,7 @@ mod tests {
         store.save(&state).unwrap();
         let reloaded = store.load().unwrap();
         assert_eq!(reloaded.theme, state.theme);
-        let mut json = serde_json::to_value(&PersistedState::default()).unwrap();
+        let mut json = serde_json::to_value(PersistedState::default()).unwrap();
         json.as_object_mut().unwrap().remove("theme");
         let old: PersistedState = serde_json::from_value(json).unwrap();
         assert!(old.theme.is_none());
