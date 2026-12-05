@@ -84,6 +84,38 @@ paths:
       responses:
         '201': { description: Profile created }
         '400': { description: Invalid or duplicate profile name }
+  /apps:
+    get:
+      summary: List running desktop apps whose windows can be shown in a panel (Windows only)
+      description: >-
+        Apps are grouped by executable path. Only visible, unowned, titled, non-tool windows of other
+        processes count. Other desktops answer 422 unsupported_capability with the reason.
+      responses:
+        '200':
+          description: Running apps with at least one embeddable window
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NativeApp' }
+        '401': { description: Missing or invalid bearer token }
+        '422': { $ref: '#/components/responses/Unsupported' }
+  /apps/{id}/windows:
+    get:
+      summary: List the embeddable windows of one running app
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The app's windows; ids live as long as the window
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NativeWindow' }
+        '401': { description: Missing or invalid bearer token }
+        '404': { description: 'app_not_found: the app is not running or has no embeddable window' }
+        '422': { $ref: '#/components/responses/Unsupported' }
   /apps/inspect:
     post:
       summary: Read a site's Web App Manifest, title and icon so a client can offer to install it as an app
@@ -121,6 +153,8 @@ paths:
         supports it). isolated true creates a profile named app-<name> (-2, -3 on a clash) and uses it; it
         cannot be combined with profile. showAddressBar (default false) shows the address bar for the app in the built-in
         shell. The response includes icon, themeColor, standalone and showAddressBar.
+        kind native (Windows only) saves a desktop app instead of a site: send native {exePath, windowTitle?}
+        and no url. Opening it embeds the app's window, starting the program first when it is not running.
       requestBody:
         $ref: '#/components/requestBodies/JsonInput'
       responses:
@@ -219,7 +253,8 @@ paths:
               schema: { $ref: '#/components/schemas/Panel' }
         '400': { description: 'invalid_request, invalid_url, or invalid_geometry (x, y, width, height partial or out of range)' }
         '401': { description: Missing or invalid bearer token }
-        '404': { description: Profile does not exist }
+        '404': { description: 'Profile does not exist, or native_window_not_found: the window is gone or cannot be embedded' }
+        '409': { description: 'native_window_already_embedded: the window is already shown in a panel' }
         '422': { $ref: '#/components/responses/Unsupported' }
   /panels/layout:
     get:
@@ -327,24 +362,52 @@ components:
         profile: { type: string }
     Panel:
       type: object
-      required: [panelId, url, profileId, profile, visible, title]
+      required: [panelId, kind, url, profileId, profile, visible, title]
       properties:
         panelId: { type: string }
-        url: { type: string }
+        kind: { enum: [web, native], description: 'native panels show an embedded desktop app window; closing one releases it and the app keeps running' }
+        nativeWindow: { type: string, description: The embedded window id (native panels only) }
+        url: { type: string, description: Empty for native panels }
         profileId: { type: string, format: uuid }
         profile: { type: string }
         visible: { type: boolean }
         title: { type: string, description: Document title; empty until the page reports one }
+    NativeWindow:
+      type: object
+      required: [id, title, class, rect]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        class: { type: string, description: Window class name }
+        rect:
+          type: object
+          required: [x, y, width, height]
+          description: Physical screen pixels
+          properties:
+            x: { type: integer }
+            y: { type: integer }
+            width: { type: integer }
+            height: { type: integer }
+    NativeApp:
+      type: object
+      required: [id, name, exePath, windowCount]
+      properties:
+        id: { type: string, description: Stable for one executable path }
+        name: { type: string, description: 'Process name, like notepad.exe' }
+        exePath: { type: string }
+        windowCount: { type: integer }
     OpenPanelRequest:
       type: object
-      required: [target]
+      description: Give target (a page) or nativeWindow (a window id from GET /apps/{id}/windows), not both.
       properties:
+        nativeWindow: { type: string, description: Embeds this app window (Windows only) }
         target:
           type: object
           required: [type]
           properties:
             type: { enum: [web, native] }
             url: { type: string, pattern: '^https?://' }
+            nativeWindow: { type: string }
         profile: { type: string }
         slotId: { type: string }
         x: { type: number, minimum: 0, description: 'Logical pixels inside the launcher window. Give x, y, width and height together.' }

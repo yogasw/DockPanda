@@ -44,10 +44,14 @@ export class DockPandaClient {
     };
     this.panels = {
       list: () => this.#request("/panels"),
-      open: ({ url, profile, x, y, width, height, visible } = {}) => this.openPanel({
-        target: { type: "web", url },
-        ...definedOnly({ profile, x, y, width, height, visible }),
-      }),
+      // `{ nativeWindow }` embeds a desktop app window from `windows.listNative`
+      // (Windows); otherwise `{ url }` opens a page.
+      open: ({ url, nativeWindow, profile, x, y, width, height, visible } = {}) => nativeWindow !== undefined
+        ? this.openPanel({ nativeWindow, ...definedOnly({ x, y, width, height, visible }) })
+        : this.openPanel({
+          target: { type: "web", url },
+          ...definedOnly({ profile, x, y, width, height, visible }),
+        }),
       navigate: (id, url) => this.#panelAction(id, "navigate", { url }),
       back: (id) => this.#panelAction(id, "back"),
       forward: (id) => this.#panelAction(id, "forward"),

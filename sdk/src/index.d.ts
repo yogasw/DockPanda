@@ -5,7 +5,12 @@ export interface ApiError { error: { code: string; message: string } }
 export interface Capability { available: boolean; reason?: string }
 export interface ShortcutInput {
   name: string;
-  url: string;
+  /** Required for web shortcuts; leave out for `kind: "native"`. */
+  url?: string;
+  /** `"web"` (default) opens `url` in a page panel. `"native"` embeds a desktop app window found through `native` (Windows only). */
+  kind?: "web" | "native";
+  /** Which program and window a native shortcut reopens (launching the program when it is not running). */
+  native?: NativeTarget;
   profile?: string;
   fullscreen?: boolean;
   iconId?: string;
@@ -23,10 +28,15 @@ export interface ShortcutInput {
 }
 /** On update, `icon` and `themeColor` also accept `null` to clear them, `isolated: true` moves the shortcut to a new profile of its own and `profile` moves it to an existing one. */
 export type ShortcutUpdate = Omit<Partial<ShortcutInput>, "icon" | "themeColor"> & { icon?: string | null; themeColor?: string | null };
+/** The program a native shortcut reopens, and an optional part of the window title to tell its windows apart. */
+export interface NativeTarget { exePath: string; windowTitle?: string }
 export interface Shortcut {
   id: string;
   name: string;
+  /** Empty for native shortcuts. */
   url: string;
+  kind: "web" | "native";
+  native?: NativeTarget;
   profileId: string;
   fullscreen: boolean;
   iconId: string | null;
@@ -53,20 +63,36 @@ export interface AppInspection {
 }
 export type PanelTarget =
   | { type: "web"; url: string }
-  | { type: "native"; appId: string; nativeWindowId?: string };
+  | { type: "native"; nativeWindow: string };
 /** Where a new panel goes, in logical pixels inside the launcher window. x, y, width and height go together. */
 export interface PanelPlacement { x?: number; y?: number; width?: number; height?: number; visible?: boolean }
-export interface OpenPanelRequest extends PanelPlacement { target: PanelTarget; profile?: string; slotId?: string }
+/** Give `target` (a page) or `nativeWindow` (an app window id from `windows.listNative`). */
+export interface OpenPanelRequest extends PanelPlacement { target?: PanelTarget; nativeWindow?: string; profile?: string; slotId?: string }
 export interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string }
-export interface Panel { panelId: string; url: string; profileId: string; profile: string; visible: boolean; title: string }
+/** Embeds a desktop app window (Windows only). Closing the panel releases the window; the app keeps running. */
+export interface OpenNativePanelOptions extends PanelPlacement { nativeWindow: string }
+export interface Panel {
+  panelId: string;
+  /** `"native"` panels show a desktop app window; their `url` is empty. */
+  kind: "web" | "native";
+  /** The embedded window id (native panels). */
+  nativeWindow?: string;
+  url: string;
+  profileId: string;
+  profile: string;
+  visible: boolean;
+  title: string;
+}
 /** What `window.__DOCKPANDA__` holds on a dashboard page opened by DockPanda. */
 export interface DockPandaBridge { readonly endpoint: string; readonly token: string; readonly version: string }
 export interface Layout {
   revision: number;
   items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
 }
-export interface NativeWindow { id: string; title: string; actions: string[] }
-export interface NativeApp { id: string; name: string; iconId: string }
+/** A top-level window of a running app. Ids only live as long as the window. Rect is in physical screen pixels. */
+export interface NativeWindow { id: string; title: string; class: string; rect: { x: number; y: number; width: number; height: number } }
+/** A running program with at least one window that can be embedded. */
+export interface NativeApp { id: string; name: string; exePath: string; windowCount: number }
 export type NotificationPermission = "granted" | "denied" | "prompt";
 export type NotificationDelivery = "os" | "dashboard" | "silent";
 interface EventBase<Type extends string, Payload> {
@@ -168,14 +194,18 @@ export declare class DockPandaClient {
   /** Connected apps. Needs the master token; a connected app cannot manage grants. */
   grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {
+    /** Running apps with embeddable windows (Windows only; other desktops reject with `unsupported_capability`). */
     list(): Promise<NativeApp[]>;
     /** Reads a site's Web App Manifest, title and icon (fetched by DockPanda, not the page). Rejects with `invalid_url` or `fetch_failed`. */
     inspect(url: string): Promise<AppInspection>;
   };
-  windows: { listNative(appId: string): Promise<NativeWindow[]> };
+  windows: {
+    /** The windows of one running app from `apps.list`. Rejects with `app_not_found` (404) when it is no longer running. */
+    listNative(appId: string): Promise<NativeWindow[]>;
+  };
   panels: {
     list(): Promise<Panel[]>;
-    open(options: OpenWebPanelOptions): Promise<Panel>;
+    open(options: OpenWebPanelOptions | OpenNativePanelOptions): Promise<Panel>;
     navigate(id: string, url: string): Promise<Panel>;
     back(id: string): Promise<Panel>;
     forward(id: string): Promise<Panel>;

@@ -8,6 +8,7 @@
         "status": 200,
         "body": {
           "panelId": "win-1",
+          "kind": "web",
           "url": "https://example.com/",
           "profileId": "$uuid",
           "profile": "default",
