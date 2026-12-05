@@ -1,0 +1,65 @@
+name: Merge release PRs
+
+# Merges the two bot-opened release PRs once their checks have passed:
+#   promote/vX -> master  after `pr-check`            (squash, keeps Develop-Head)
+#   master -> release     after `Build and publish`   (merge; the push publishes)
+# then syncs `main` so the docs site and the default branch follow the release.
+# Needs DOCKPANDA_RELEASE_TOKEN: a merge made with the default token would not
+# start the next workflow.
+
+on:
+  workflow_run:
+    workflows: [pr-check, Build and publish DockPanda]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: dockpanda-release-automerge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the release PR when its workflow passed
+        env:
+          GH_TOKEN: ${{ secrets.DOCKPANDA_RELEASE_TOKEN }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then echo "::notice::DOCKPANDA_RELEASE_TOKEN is not set, so release PRs are not merged automatically."; exit 0; fi
+          case "$BRANCH" in promote/v*|master) ;; *) exit 0 ;; esac
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number,title,baseRefName,headRefOid,body \
+            --jq 'map(select((.title | startswith("release: v")) and (.baseRefName == "master" or .baseRefName == "release"))) | .[0] // empty')
+          [[ -n "$pr" ]] || exit 0
+          number=$(jq -r .number <<<"$pr")
+          base=$(jq -r .baseRefName <<<"$pr")
+          title=$(jq -r .title <<<"$pr")
+          # Only the workflow that guards this base counts, and only for the PR's current head.
+          if [[ "$base" == master ]]; then need="pr-check"; else need="Build and publish DockPanda"; fi
+          [[ "$WORKFLOW" == "$need" ]] || exit 0
+          [[ "$(jq -r .headRefOid <<<"$pr")" == "$SHA" ]] || { echo "Stale run for an older head."; exit 0; }
+          latest=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$SHA" --workflow "$need" --json conclusion --jq '.[0].conclusion')
+          [[ "$latest" == success ]] || { echo "Latest $need run is $latest."; exit 0; }
+          if [[ "$base" == master ]]; then
+            head=$(jq -r .body <<<"$pr" | sed -n 's/^Develop-Head: \([0-9a-f]\{40\}\)$/\1/p' | head -1)
+            [[ -n "$head" ]] || { echo "::error::The release PR body has no Develop-Head."; exit 1; }
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --subject "$title" --body "Develop-Head: $head"
+          else
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge
+            # Keep the default branch (and the docs site) in step with the release.
+            if gh pr list --repo "$GITHUB_REPOSITORY" --base main --head master --state open --json number --jq 'length == 0' | grep -q true; then
+              if gh pr create --repo "$GITHUB_REPOSITORY" --base main --head master --title "chore: sync main with master" --body "Sync main after the release." >/dev/null 2>&1; then
+                main_pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head master --state open --json number --jq '.[0].number')
+                gh pr merge "$main_pr" --repo "$GITHUB_REPOSITORY" --merge || echo "::warning::Could not merge the main sync PR; merge it by hand."
+              else
+                echo "::notice::main already matches master, or the sync PR could not be opened."
+              fi
+            fi
+          fi
