@@ -7,6 +7,7 @@ mod deeplink;
 pub mod manifest;
 pub mod native;
 pub mod os_shortcut;
+pub mod permissions;
 mod store;
 pub mod theme;
 pub mod update;
@@ -23,6 +24,10 @@ pub use manifest::{
     Template, TemplateError, MANIFEST_SCHEMA,
 };
 pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
+pub use permissions::{
+    is_known_scope, page_origin, scope_for_op, Access, OriginPermission, Policy, ScopeAnswer,
+    MAX_ORIGINS,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use store::{Store, StoreError};
@@ -151,6 +156,9 @@ pub struct PersistedState {
     /// Sites and apps the user allowed to use the local API, one per origin.
     #[serde(default)]
     pub grants: Vec<Grant>,
+    /// What the user decided per page origin for the in-app SDK bridge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origin_permissions: Vec<permissions::OriginPermission>,
     /// Desktop window behavior the user (or a connected app) chose.
     #[serde(default)]
     pub settings: Settings,
@@ -185,6 +193,7 @@ impl Default for PersistedState {
             shortcuts: BTreeMap::new(),
             allowed_origins: Vec::new(),
             grants: Vec::new(),
+            origin_permissions: Vec::new(),
             settings: Settings::default(),
             theme: None,
         }
@@ -209,6 +218,8 @@ pub enum DomainError {
     InvalidOrigin,
     #[error("too many connected apps")]
     TooManyGrants,
+    #[error("too many remembered origins")]
+    TooManyOrigins,
     #[error("app name must be 1 to 64 characters without control characters")]
     InvalidConnectName,
     #[error("the app does not hold that profile")]
