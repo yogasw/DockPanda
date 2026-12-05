@@ -26,6 +26,8 @@ pub const DEFAULT_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024;
 /// Most files kept per profile.
 pub const MAX_ENTRIES: usize = 400;
+/// Most remembered redirects of start pages per profile.
+pub const MAX_ALIASES: usize = 64;
 
 /// The key of one cached URL for one profile: the fragment never matters, the
 /// query does (hashed asset URLs), and two profiles never share a key.
@@ -101,6 +103,10 @@ pub struct CacheEntry {
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CacheIndex {
     entries: BTreeMap<String, CacheEntry>,
+    /// Where an address the app was opened from ended up (a start page that
+    /// redirects), keyed like `entries`.
+    #[serde(default)]
+    aliases: BTreeMap<String, String>,
 }
 
 impl CacheIndex {
@@ -237,6 +243,30 @@ impl DiskCache {
         index.touch(&key, now);
         let _ = self.save_index(profile, &index);
         Some((body, entry.content_type))
+    }
+
+    /// Remembers that opening `from` led to `to` (a start page that redirects to
+    /// its real page), so the offline copy of `to` can stand in for `from`.
+    pub fn set_alias(&self, profile: Uuid, from: &str, to: &str) -> io::Result<()> {
+        let (Some(key), Some(_)) = (cache_key(profile, from), cache_key(profile, to)) else {
+            return Ok(());
+        };
+        let mut index = self.load_index(profile);
+        if !index.aliases.contains_key(&key) && index.aliases.len() >= MAX_ALIASES {
+            if let Some(first) = index.aliases.keys().next().cloned() {
+                index.aliases.remove(&first);
+            }
+        }
+        index.aliases.insert(key, to.to_owned());
+        self.save_index(profile, &index)
+    }
+
+    /// The address whose copy stands in for `url`: where an earlier visit of `url`
+    /// ended up, or `url` itself.
+    pub fn resolve(&self, profile: Uuid, url: &str) -> String {
+        cache_key(profile, url)
+            .and_then(|key| self.load_index(profile).aliases.get(&key).cloned())
+            .unwrap_or_else(|| url.to_owned())
     }
 
     /// Is this URL cached? Unlike `read`, it does not count as a use.
@@ -712,5 +742,57 @@ mod tests {
         assert!(!gate.allow("a", 130, 60));
         assert!(gate.allow("b", 130, 60), "another key");
         assert!(gate.allow("a", 160, 60));
+    }
+
+    #[test]
+    fn a_start_page_that_redirects_is_served_from_where_it_ended_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::new(dir.path());
+        let profile = Uuid::from_u128(9);
+        let (start, landed) = ("https://app.example.com/", "https://app.example.com/inbox/");
+        assert_eq!(cache.resolve(profile, start), start, "nothing known yet");
+        cache
+            .store(profile, APP, landed, "text/html", b"<p>inbox</p>", 1)
+            .unwrap();
+        cache.set_alias(profile, start, landed).unwrap();
+        assert_eq!(cache.resolve(profile, start), landed);
+        assert_eq!(cache.resolve(profile, "https://app.example.com/#x"), landed);
+        assert_eq!(cache.resolve(Uuid::from_u128(10), start), start);
+        // Aliases survive the index being rewritten by a later store.
+        cache
+            .store(
+                profile,
+                APP,
+                "https://app.example.com/a.js",
+                "text/javascript",
+                b"1",
+                2,
+            )
+            .unwrap();
+        assert_eq!(cache.resolve(profile, start), landed);
+        cache.clear(profile).unwrap();
+        assert_eq!(
+            cache.resolve(profile, start),
+            start,
+            "clear forgets aliases too"
+        );
+        cache.set_alias(profile, "not a url", landed).unwrap();
+    }
+
+    #[test]
+    fn aliases_are_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::new(dir.path());
+        let profile = Uuid::from_u128(11);
+        for n in 0..MAX_ALIASES + 5 {
+            cache
+                .set_alias(
+                    profile,
+                    &format!("https://app.example.com/{n}"),
+                    "https://app.example.com/x",
+                )
+                .unwrap();
+        }
+        assert_eq!(cache.load_index(profile).aliases.len(), MAX_ALIASES);
     }
 }
