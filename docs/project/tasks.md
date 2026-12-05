@@ -41,7 +41,7 @@ Last reviewed: 5 December 2026.
 | Typed ESM SDK installable from a packed tarball | <span class="st st-done">Done</span> | M2 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47364726108) |
 | Panel layout with revisions and overlap rejection | <span class="st st-done">Done</span> | M2 | Windows CI, two-panel layout |
 | SSE event stream with replay | <span class="st st-done">Done</span> | M2 | [Events](../reference/events) |
-| Pair a website: CORS allowlist and Private Network Access | <span class="st st-done">Done</span> | M2 | Released in [v0.1.1](https://github.com/yogasw/DockPanda/releases/tag/v0.1.1); API tests for preflight, refusal and allowed origins |
+| Permission for pages: one Allow / Don't allow card per origin, "This site" toggle in the menu (replaced the loopback CORS allowlist and pairing) | <span class="st st-done">Done</span> | M2 | API tests for the per-origin decision and the card; shell UX tests for the card and the toggle |
 | Connect a site or app: Allow / Deny, per-origin grants, CORS and Private Network Access | <span class="st st-done">Done</span> | M2 | [Connect a site or app](../guide/connect-a-site) |
 | Cross-client fixture tests (same fixtures through SDK and HTTP) | <span class="st st-done">Done</span> | M2 | `contracts/fixtures` replayed by the API and the SDK in CI |
 | Remaining events: fullscreen, badge, notification, capabilities changed | <span class="st st-open">Open</span> | M2 | Defined in the plan, not emitted yet |
@@ -53,7 +53,7 @@ Last reviewed: 5 December 2026.
 |---|---|---|---|
 | Built-in shell: address bar, navigation, profile picker | <span class="st st-done">Done</span> | M3 | [Windows CI job](https://github.com/yogasw/DockPanda/actions/runs/47363459116/job/145146863655) |
 | Custom shell kit and `cargo xtask doctor/dev/build` | <span class="st st-done">Done</span> | M3 | [Build your own launcher](../guide/build-your-own) |
-| Add Server dashboard example | <span class="st st-progress">In progress</span> | M3 | Proxy tests pass with a mock API; GUI test with the installed app is open |
+| Add Server dashboard example | <span class="st st-progress">In progress</span> | M3 | Rewritten for the in-app SDK; logic tests with a fake client pass; opening it inside the installed app is a manual check |
 | UI/UX acceptance: keyboard, reduced motion, dense dock, failure state | <span class="st st-done">Done</span> | M3 | `tests/shell-ux.spec.mjs` runs in the verify job (desktop, small and mobile viewports, contrast, overflow) |
 
 ## M4: Extra capabilities
@@ -74,7 +74,7 @@ Last reviewed: 5 December 2026.
 |---|---|---|---|
 | Windows 0.1.0 x64 installers (MSI, EXE), install/launch/uninstall smoke | <span class="st st-done">Done</span> | M5 | [Windows artifacts](https://github.com/yogasw/DockPanda/actions/runs/47363459116/artifacts/15854069364) |
 | Android APK built in CI and attached to releases (single-page mode) | <span class="st st-done">Done</span> | M5 | `DockPanda_0.3.0_android-arm64.apk` in [v0.3.0](https://github.com/yogasw/DockPanda/releases/tag/v0.3.0); device test tracked below |
-| Android APK install and launch on an emulator | <span class="st st-done">Done</span> | M5 | [Emulator job](https://github.com/yogasw/DockPanda/actions/runs/47446631068): MainActivity displayed in 2.9 s, local API healthy ([details](./ci-measurements#android-emulator)) |
+| Android APK install and launch on an emulator | <span class="st st-done">Done</span> | M5 | [Emulator job](https://github.com/yogasw/DockPanda/actions/runs/47446631068): MainActivity displayed in 2.9 s, the activity is displayed (the earlier health check went away with the local server) ([details](./ci-measurements#android-emulator)) |
 | iOS library compiled for device and simulator | <span class="st st-progress">In progress</span> | M5 | Compile check only; no installable build |
 | Per-profile cookie storage on mobile | <span class="st st-open">Open</span> | M5 | Mobile webviews share one store today |
 | Linux DEB and AppImage, macOS DMG, startup smoke | <span class="st st-done">Done</span> | M5 | [CI run](https://github.com/yogasw/DockPanda/actions/runs/47363459116) |

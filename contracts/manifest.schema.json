@@ -90,7 +90,8 @@
         "width": { "type": "integer", "title": "Width", "description": "Preferred window width.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
         "height": { "type": "integer", "title": "Height", "description": "Preferred window height.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
         "closeToTray": { "type": "boolean", "title": "Close to tray", "description": "Closing the window hides it to the tray.", "default": false, "x-widget": "toggle" },
-        "pinchZoom": { "type": "boolean", "title": "Pinch zoom", "description": "Page zoom works like a normal browser: touchpad pinch, Ctrl+wheel, Ctrl+plus and Ctrl+minus zoom the page and Ctrl+0 resets it. Turn it off for a page that handles pinch itself and should never zoom. Applied when the app opens.", "default": true, "x-widget": "toggle" }
+        "pinchZoom": { "type": "boolean", "title": "Pinch zoom", "description": "Page zoom works like a normal browser: touchpad pinch, Ctrl+wheel, Ctrl+plus and Ctrl+minus zoom the page and Ctrl+0 resets it. Turn it off for a page that handles pinch itself and should never zoom. Applied when the app opens.", "default": true, "x-widget": "toggle" },
+        "offlineCache": { "type": "boolean", "title": "Offline copy", "description": "Keep a small copy of the app's start page and static files (never API answers) so the app still opens while its server is unreachable. Applied when the app opens; use Clear offline cache in the menu to forget the copy.", "default": true, "x-widget": "toggle" }
       }
     },
     "theme": {

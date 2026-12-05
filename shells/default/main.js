@@ -1,13 +1,11 @@
 // DockPanda built-in shell. This page is local: remote web content never
-// receives the Tauri command bridge, and the shell never fetches the loopback
-// API (its origin has no grant) — everything goes through Tauri commands.
+// receives the Tauri command bridge; everything goes through Tauri commands.
 //
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
 
 import { actionFor } from "./manifest.js";
 import { chromeState, f11Action, HINT_TEXT } from "./chrome-state.js";
-import { scopeAsks, scopeSummary } from "./scopes.js";
 import { createManifestEditor } from "./schema-editor.js";
 import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
@@ -29,12 +27,14 @@ const invoke = preview ? mock.previewInvoke : (command, args) => tauri.core.invo
 const listen = preview ? mock.previewListen : (name, handler) => tauri.event.listen(name, handler);
 
 const state = {
-  profiles: [], shortcuts: [], grants: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
+  profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
   preset: false, nameEdited: false, inspection: null, inspecting: null,
   app: null, // the focused app (a saved shortcut), or null on Home and when browsing
   browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
   mobile: /Android|iPhone|iPad/i.test(navigator.userAgent),
   draft: null, manifestTouched: false, // the Add server dialog's manifest
+  panelLabel: null, // the page panel in front
+  copies: new Map(), // panels that show an offline copy, by panel label -> { state, hint }
 };
 
 /* ---------- helpers ---------- */
@@ -111,7 +111,10 @@ function setLoading(on) {
   if (on) announce("Loading…");
 }
 function showError(url, error, retry) {
+  clearTimeout(connectTimer);
   state.retry = retry || null;
+  $("#error-state").dataset.kind = "error";
+  $("#error-title").textContent = "Couldn’t open this page";
   $("#error-url").textContent = url || "";
   $("#error-message").textContent = messageOf(error);
   $("#error-retry").hidden = !retry;
@@ -120,15 +123,56 @@ function showError(url, error, retry) {
   void safe("hide_active_panel");
   announce(`Could not open the page. ${messageOf(error)}`);
 }
-async function run(url, task) {
+
+/* ---------- connecting: the server is not answering yet ---------- */
+
+let connectTimer;
+let connectFailures = 0;
+/** Retry delays in seconds: 2, 4, 8, 16, then 30 (the same schedule as the host's Backoff). */
+export const retryDelay = (failures) => Math.min(30, 2 ** Math.min(failures, 5));
+/** What the host knows about reaching `url`: { state: "online" | "connecting" | "offline", hint }. */
+async function reachability(url) {
+  if (!/^https?:/i.test(url)) return { state: "online", hint: "" };
+  const result = await safe("probe_server", { url });
+  return result && typeof result.state === "string" ? result : { state: "online", hint: "" };
+}
+/** Shows "Connecting…" (server not answering) or "You are offline" and tries again by itself. */
+function showConnecting(url, net, retry) {
+  clearTimeout(connectTimer);
+  state.retry = retry;
+  const offline = net.state === "offline";
+  $("#error-state").dataset.kind = "connecting";
+  $("#error-title").textContent = offline ? "You are offline" : "Connecting…";
+  $("#error-url").textContent = url || "";
+  $("#error-message").textContent = net.hint || (offline ? "DockPanda reconnects when the network is back." : "Check your VPN connection or the server.");
+  $("#error-retry").hidden = false;
+  $("#error-dismiss").hidden = !state.hadPanel;
+  setView("error");
+  void safe("hide_active_panel");
+  announce(`${offline ? "You are offline" : "Connecting"}. ${$("#error-message").textContent}`);
+  connectFailures += 1;
+  connectTimer = setTimeout(() => { if (state.view === "error" && state.retry === retry) void retry(); }, retryDelay(connectFailures) * 1000);
+}
+window.addEventListener("online", () => { if (state.view === "error" && $("#error-state").dataset.kind === "connecting" && state.retry) void state.retry(); });
+/** Would the host open this app from its offline copy? Only an app that keeps one and has its start page cached. */
+async function hasOfflineCopy(url, app) {
+  if (!app) return false;
+  return (await safe("offline_ready", { url, id: app.id, profile: app.profile })) === true;
+}
+async function run(url, task, app) {
   setLoading(true);
   state.opening = true;
   try {
+    const net = await reachability(url);
+    const copy = net.state !== "online" && await hasOfflineCopy(url, app);
+    if (net.state !== "online" && !copy) { showConnecting(url, net, () => run(url, task, app)); return; }
+    connectFailures = 0;
+    clearTimeout(connectTimer);
     await task();
     setView("panel");
-    announce("Page opened.");
+    announce(copy ? "Opened the offline copy. Connecting…" : "Page opened.");
   } catch (error) {
-    showError(url, error, () => run(url, task));
+    showError(url, error, () => run(url, task, app));
   } finally {
     state.opening = false;
     setLoading(false);
@@ -180,6 +224,8 @@ function renderChrome() {
     $("#menu-address-state").textContent = app.showAddressBar ? "On" : "Off";
     $("#menu-desktop").hidden = state.mobile;
   }
+  $("#menu-clear-offline").hidden = state.mobile;
+  renderOfflineBadge();
   renderBackdrop();
   renderRail();
   applyBehaviors("render");
@@ -220,7 +266,7 @@ async function openAddress(raw, field) {
   closePopovers(true);
   state.app = null;
   address.value = url;
-  await run(url, () => invoke("open_web_window", { url, profile: state.browseProfile }));
+  await run(url, async () => { state.panelLabel = await invoke("open_web_window", { url, profile: state.browseProfile }); });
   if (state.view === "panel") address.blur();
 }
 $("#address-form").addEventListener("submit", (event) => { event.preventDefault(); void openAddress(address.value, address); });
@@ -286,6 +332,7 @@ void loadSettings();
 
 listen("panel-opened", ({ payload }) => {
   state.hadPanel = true;
+  state.panelLabel = payload.windowId ?? state.panelLabel;
   address.value = payload.url ?? "";
   // A page opened by something else (the API, a link) is not one of our apps
   // until a shortcut-opened event says so.
@@ -303,7 +350,7 @@ listen("shortcut-unread", ({ payload }) => {
   renderRail();
 });
 
-/* ---------- theme: set by a connected app (theme-changed) or from the menu ---------- */
+/* ---------- theme: set by a page (theme-changed) or from the menu ---------- */
 
 // theme-boot.js (loaded in <head>) applied the cached theme before the first paint and owns
 // the apply logic. Here the host's stored theme is applied and the menu is brought in step.
@@ -313,7 +360,7 @@ function applyTheme(value) {
   $("#theme-reset").disabled = !window.dockpandaTheme.isCustom(theme);
   return theme;
 }
-// The theme in force is the one a connected app set, unless the focused app's manifest has its own.
+// The theme in force is the one a page set, unless the focused app's manifest has its own.
 let globalTheme = null;
 let appliedThemeKey = "";
 function applyEffectiveTheme() {
@@ -326,7 +373,7 @@ function applyEffectiveTheme() {
 }
 function applyGlobalTheme(value) { globalTheme = value; applyEffectiveTheme(); }
 listen("theme-changed", ({ payload }) => applyGlobalTheme(payload));
-// The host may still be starting its local API: ask again a few times before giving up.
+// The host may still be starting: ask again a few times before giving up.
 (async () => { for (let attempt = 0; attempt < 4; attempt += 1) { try { applyGlobalTheme(await invoke("get_theme")); return; } catch { await new Promise((resolve) => setTimeout(resolve, 400)); } } })();
 $("#theme-modes").addEventListener("click", (event) => {
   const button = event.target.closest("[data-theme-mode]");
@@ -572,7 +619,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
     else menuButton.focus();
   });
   // Tapping the backdrop closes the dialog (useful for bottom sheets).
-  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "connect-dialog") dialog.close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "ask-dialog") dialog.close(); });
 }
 
 /* profiles dialog: list and create; from the profile popover a new profile is also applied */
@@ -651,9 +698,9 @@ async function focusApp(item, trigger, profile) {
   renderChrome();
   await run(item.url || item.name, async () => {
     // `profile` is one of the app's own; without it the app's default opens. Opening never edits the app.
-    await invoke("open_shortcut", profile ? { id: item.id, profile } : { id: item.id });
+    state.panelLabel = await invoke("open_shortcut", profile ? { id: item.id, profile } : { id: item.id });
     await applyBehaviors("open", item);
-  });
+  }, { id: item.id, profile });
   if (state.view !== "panel" && state.view !== "error") { state.app = before; renderChrome(); trigger?.focus?.(); }
 }
 async function removeShortcut(item) {
@@ -917,59 +964,87 @@ $("#server-form").addEventListener("submit", async (event) => {
   finally { buttons.forEach((button) => { button.disabled = false; }); }
 });
 
-/* ---------- local API dialog ---------- */
+/* ---------- offline copy: the app opened from its cached start page while the server does not answer ---------- */
 
-const apiDialog = $("#api-dialog");
-const apiToken = $("#api-token");
-const apiStatus = $("#api-status");
-
-async function refreshApiInfo(command = "get_api_info") {
-  const info = await invoke(command);
-  $("#api-endpoint").value = info.endpoint;
-  apiToken.value = info.token;
+/** "Offline copy · Connecting…" in the header while the page in front is a copy; the host swaps the live page back in. */
+function renderOfflineBadge() {
+  const copy = state.view === "panel" ? state.copies.get(state.panelLabel) : null;
+  const badge = $("#offline-badge");
+  badge.hidden = !copy;
+  if (!copy) return;
+  const offline = copy.state === "offline";
+  $("#offline-badge-text").textContent = offline ? "Offline copy · You are offline" : "Offline copy · Connecting…";
+  badge.dataset.state = copy.state;
+  badge.title = `${copy.hint || "Check your VPN connection or the server."} Click to try now.`;
 }
-const agoText = (seconds) => {
-  if (!seconds) return "never used";
-  const diff = Math.max(0, Date.now() / 1000 - seconds);
-  if (diff < 90) return "used just now";
-  if (diff < 5400) return `used ${Math.round(diff / 60)} min ago`;
-  if (diff < 129600) return `used ${Math.round(diff / 3600)} h ago`;
-  return `used ${Math.round(diff / 86400)} days ago`;
-};
-const grantWhere = (grant) => (grant.local ? "A program on this computer" : grant.origin);
-function renderGrants() {
-  $("#grant-empty").hidden = state.grants.length > 0;
-  $("#grant-list").replaceChildren(...state.grants.map((grant) => el("li", {},
-    el("span", { class: "avatar", style: `--tile-h:${hueOf(grant.origin)}`, text: initialOf(grant.name) }),
-    el("span", { class: "grant-info" },
-      el("strong", { text: grant.name }),
-      el("small", { text: grantWhere(grant), title: grant.origin }),
-      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" }),
-      ...(grant.scopes?.length ? [el("small", { text: scopeSummary(grant.scopes) })] : [])),
-    el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Disconnect ${grant.name}`, onclick: () => revokeGrant(grant) }, "Disconnect"))));
-}
-async function revokeGrant(grant) {
-  try {
-    await invoke("revoke_grant", { origin: grant.origin });
-    state.grants = await invoke("list_grants");
-    renderGrants();
-    setStatus(apiStatus, `${grant.name} disconnected.`);
-  } catch (error) { setStatus(apiStatus, messageOf(error), true); }
-}
-$("#api-settings").addEventListener("click", async () => {
-  closeMenu();
-  try {
-    await refreshApiInfo();
-    state.grants = await invoke("list_grants");
-  } catch (error) { toast(`Connected apps are unavailable: ${messageOf(error)}`); return; }
-  renderGrants();
-  setStatus(apiStatus, "");
-  apiToken.type = "password";
-  $("#toggle-token").setAttribute("aria-pressed", "false");
-  $("#toggle-token").setAttribute("aria-label", "Show token");
-  $("#api-advanced").open = false;
-  await openDialog(apiDialog, menuButton, $("#api-close"));
+listen("panel-snapshot", ({ payload }) => {
+  const first = !state.copies.has(payload.windowId);
+  state.copies.set(payload.windowId, { state: payload.state, hint: payload.hint });
+  renderOfflineBadge();
+  if (first) announce("Showing an offline copy of the app. Connecting…");
 });
+listen("panel-live", ({ payload }) => {
+  state.copies.delete(payload.windowId);
+  renderOfflineBadge();
+  announce("Back online.");
+});
+async function tryServerNow() {
+  const label = state.panelLabel;
+  if (!label || !state.copies.has(label)) return;
+  await safe("reconnect_snapshot", { panel: label });
+}
+$("#offline-badge").addEventListener("click", () => { void tryServerNow(); });
+window.addEventListener("online", () => { void tryServerNow(); });
+$("#menu-clear-offline").addEventListener("click", async () => {
+  closePopovers(false);
+  if (!state.app) return;
+  try {
+    const freed = await invoke("clear_offline_cache", { profile: profileName(state.app.profileId) });
+    toast(freed > 0 ? `Offline cache cleared (${formatBytes(freed)}).` : "Offline cache was already empty.", "ok");
+  } catch (error) { toast(messageOf(error)); }
+});
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/* ---------- this site: the menu toggle for the page's single decision ---------- */
+
+const siteHost = (origin) => { try { return new URL(origin).host; } catch { return origin; } };
+let siteOrigin = "";
+let sitePolicy = null;
+/** Shows "This site: Allowed / Blocked" for the page that is open, once the user has decided about it. */
+async function refreshSite() {
+  siteOrigin = "";
+  sitePolicy = null;
+  if (state.view === "panel") {
+    try {
+      siteOrigin = new URL(address.value).origin;
+      sitePolicy = await invoke("site_policy", { origin: siteOrigin });
+    } catch { sitePolicy = null; }
+  }
+  const item = $("#menu-site");
+  item.hidden = !sitePolicy;
+  if (!sitePolicy) return;
+  const allowed = sitePolicy === "allow";
+  item.setAttribute("aria-checked", String(allowed));
+  $("#menu-site-label").textContent = `This site: ${siteHost(siteOrigin)}`;
+  $("#menu-site-state").textContent = allowed ? "Allowed" : "Blocked";
+}
+$("#menu-site").addEventListener("click", async () => {
+  closePopovers(false);
+  if (!sitePolicy) return;
+  const block = sitePolicy === "allow";
+  try {
+    await invoke("set_site_policy", { origin: siteOrigin, block });
+    await refreshSite();
+    toast(`${siteHost(siteOrigin)} is now ${block ? "blocked" : "allowed"}. Reload the page to apply it.`, "ok");
+  } catch (error) { toast(messageOf(error)); }
+});
+menuButton.addEventListener("click", () => { void refreshSite(); });
+listen("panel-opened", () => { void refreshSite(); });
+listen("panel-navigated", () => { void refreshSite(); });
 let toastTimer;
 function toast(text, kind = "error") {
   const node = $("#toast");
@@ -979,84 +1054,61 @@ function toast(text, kind = "error") {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { node.hidden = true; }, 6000);
 }
-$("#api-close").addEventListener("click", () => apiDialog.close());
-async function copy(text, label) {
-  try { await navigator.clipboard.writeText(text); setStatus(apiStatus, `${label} copied to clipboard.`); }
-  catch { setStatus(apiStatus, `Could not copy automatically. Select the ${label.toLowerCase()} and copy it by hand.`, true); }
-}
-$("#copy-token").addEventListener("click", () => copy(apiToken.value, "Token"));
-$("#copy-endpoint").addEventListener("click", () => copy($("#api-endpoint").value, "Endpoint"));
-$("#toggle-token").addEventListener("click", (event) => {
-  const show = apiToken.type === "password";
-  apiToken.type = show ? "text" : "password";
-  event.currentTarget.setAttribute("aria-pressed", String(show));
-  event.currentTarget.setAttribute("aria-label", show ? "Hide token" : "Show token");
-});
-$("#rotate-token").addEventListener("click", async () => {
-  try { await refreshApiInfo("rotate_api_token"); setStatus(apiStatus, "Previous token revoked. Update apps that used it."); }
-  catch (error) { setStatus(apiStatus, `Could not replace token: ${messageOf(error)}`, true); }
-});
 
-/* ---------- connect request: Allow or Deny ---------- */
+/* ---------- permission card: Allow or Deny once ---------- */
 
-const connectDialog = $("#connect-dialog");
-const connectStatus = $("#connect-status");
-let connectRequest = null;
-let connectTimer;
-/** The extra permissions an app asks for show as additional lines of the "it will be able to" list. */
-function renderConnectScopes(scopes) {
-  const list = $("#connect-dialog .connect-can");
-  list.querySelectorAll(".connect-scope").forEach((item) => item.remove());
-  const check = list.querySelector("li svg");
-  list.append(...scopeAsks(scopes).map((text) => el("li", { class: "connect-scope", "data-part": "connect-scope" }, check.cloneNode(true), text)));
-}
-function showConnect(prompt) {
-  if (!prompt || (connectRequest && connectRequest.requestId === prompt.requestId)) return;
-  connectRequest = prompt;
-  const icon = $("#connect-icon");
-  icon.textContent = initialOf(prompt.name);
+const askDialog = $("#ask-dialog");
+const askStatus = $("#ask-status");
+let askRequest = null;
+let askTimer;
+function showAsk(prompt) {
+  if (!prompt || (askRequest && askRequest.requestId === prompt.requestId)) return;
+  askRequest = prompt;
+  const host = siteHost(prompt.origin);
+  const icon = $("#ask-icon");
+  icon.textContent = initialOf(host);
   icon.style.setProperty("--tile-h", hueOf(prompt.origin));
-  $("#connect-title").textContent = `${prompt.name} wants to connect`;
-  $("#connect-origin").textContent = prompt.local ? "A program on this computer" : prompt.origin;
-  renderConnectScopes(prompt.scopes);
-  setStatus(connectStatus, "");
-  $("#connect-allow").disabled = false;
-  $("#connect-deny").disabled = false;
-  void openDialog(connectDialog, document.activeElement, $("#connect-deny"));
-  // The request expires on its own; close the card when it is no longer waiting.
-  clearInterval(connectTimer);
-  connectTimer = setInterval(async () => {
-    const current = await safe("pending_connect");
-    if (!current || current.requestId !== connectRequest?.requestId) closeConnect();
+  $("#ask-title").textContent = `${host} wants to use DockPanda`;
+  $("#ask-origin").textContent = prompt.origin;
+  setStatus(askStatus, "");
+  $("#ask-allow").disabled = false;
+  $("#ask-deny").disabled = false;
+  void openDialog(askDialog, document.activeElement, $("#ask-deny"));
+  // The card expires on its own; close it when it is no longer waiting.
+  clearInterval(askTimer);
+  askTimer = setInterval(async () => {
+    const current = await safe("pending_ask");
+    if (!current || current.requestId !== askRequest?.requestId) closeAsk();
   }, 3000);
-  announce(`${prompt.name} wants to connect. Choose Allow or Deny.`);
+  announce(`${host} wants to use DockPanda. Choose Allow or Don't allow.`);
 }
-function closeConnect() {
-  clearInterval(connectTimer);
-  connectRequest = null;
-  if (connectDialog.open) connectDialog.close();
+function closeAsk() {
+  clearInterval(askTimer);
+  askRequest = null;
+  if (askDialog.open) askDialog.close();
 }
-async function answerConnect(allow) {
-  if (!connectRequest) return;
-  const { name } = connectRequest;
-  $("#connect-allow").disabled = true;
-  $("#connect-deny").disabled = true;
+async function answerAsk(allow) {
+  if (!askRequest) return;
+  const host = siteHost(askRequest.origin);
+  $("#ask-allow").disabled = true;
+  $("#ask-deny").disabled = true;
   try {
-    await invoke("resolve_connect", { requestId: connectRequest.requestId, allow });
-    closeConnect();
-    toast(allow ? `${name} is connected.` : `${name} was denied.`, allow ? "ok" : "error");
+    await invoke("resolve_ask", { requestId: askRequest.requestId, allow });
+    closeAsk();
+    toast(allow ? `${host} is allowed.` : `${host} is blocked.`, allow ? "ok" : "error");
+    void refreshSite();
   } catch (error) {
-    $("#connect-allow").disabled = false;
-    $("#connect-deny").disabled = false;
-    setStatus(connectStatus, messageOf(error), true);
-    if (/no longer waiting/.test(messageOf(error))) setTimeout(closeConnect, 1500);
+    $("#ask-allow").disabled = false;
+    $("#ask-deny").disabled = false;
+    setStatus(askStatus, messageOf(error), true);
+    if (/unknown request/.test(messageOf(error))) setTimeout(closeAsk, 1500);
   }
 }
-$("#connect-allow").addEventListener("click", () => answerConnect(true));
-$("#connect-deny").addEventListener("click", () => answerConnect(false));
+$("#ask-allow").addEventListener("click", () => answerAsk(true));
+$("#ask-deny").addEventListener("click", () => answerAsk(false));
 // The card needs an answer: Escape and the backdrop do not dismiss it.
-connectDialog.addEventListener("cancel", (event) => event.preventDefault());
-listen("connect-requested", ({ payload }) => showConnect(payload));
+askDialog.addEventListener("cancel", (event) => event.preventDefault());
+listen("permission-requested", ({ payload }) => showAsk(payload));
 
 /* ---------- About and updates ---------- */
 
@@ -1202,7 +1254,7 @@ listen("update-progress", ({ payload }) => {
 });
 listen("update-available", ({ payload }) => showUpdateDot(payload));
 void safe("pending_update").then((info) => { if (info) showUpdateDot(info); });
-void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt); });
+void safe("pending_ask").then((prompt) => { if (prompt) showAsk(prompt); });
 
 /* ---------- global keys ---------- */
 

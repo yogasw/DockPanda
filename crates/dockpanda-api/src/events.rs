@@ -1,9 +1,7 @@
 use super::PanelAction;
-use axum::response::sse::Event;
 use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
-    convert::Infallible,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -224,6 +222,11 @@ impl EventBus {
         let _ = self.live.send(event);
     }
 
+    /// The connection to the app's server changed (`network.changed`).
+    pub fn network_changed(&self, payload: &serde_json::Value) {
+        self.emit_global("network.changed", payload.clone());
+    }
+
     /// The launcher window changed (`window.state`). It belongs to no panel.
     pub fn window_state(&self, window: &super::WindowState) {
         if let Ok(mut last) = self.last_window.lock() {
@@ -245,49 +248,37 @@ impl EventBus {
         }
     }
 
-    /// A pairing request is waiting for the user (`connect.requested`).
-    pub fn connect_requested(&self, request_id: &str, origin: &str, name: &str, scopes: &[String]) {
-        let payload = serde_json::json!({
-            "requestId": request_id, "origin": origin, "name": name, "scopes": scopes
-        });
-        self.emit("", Uuid::nil(), "connect.requested", payload);
-    }
-
-    /// `still_valid` is asked before every event; the stream ends when it
-    /// returns false (its token was replaced or its grant revoked).
-    pub fn subscribe<F: Fn() -> bool + Send + 'static>(
+    /// Events after `last_id` (all retained ones newer than it), or, when
+    /// there are none, the next live event within `wait`. Returns at most `max`.
+    /// Backs the bridge's `events.poll`, which replaces the event stream.
+    pub async fn poll(
         &self,
         last_id: Option<Uuid>,
-        still_valid: F,
-    ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<F> {
-        let recent = self.recent.lock().ok();
-        let mut backlog = VecDeque::new();
-        if let (Some(last_id), Some(recent)) = (last_id, recent.as_ref()) {
+        wait: std::time::Duration,
+        max: usize,
+    ) -> Vec<serde_json::Value> {
+        let mut receiver = self.live.subscribe();
+        let mut found: Vec<PanelEvent> = Vec::new();
+        if let (Some(last_id), Ok(recent)) = (last_id, self.recent.lock()) {
             if let Some(index) = recent.iter().position(|event| event.id == last_id) {
-                backlog.extend(recent.iter().skip(index + 1).cloned());
+                found.extend(recent.iter().skip(index + 1).cloned());
             }
         }
-        let receiver = self.live.subscribe();
-        drop(recent);
-
-        futures_util::stream::unfold(
-            (backlog, receiver, still_valid),
-            |(mut backlog, mut receiver, still_valid)| async move {
-                let event = match backlog.pop_front() {
-                    Some(event) => event,
-                    None => receiver.recv().await.ok()?,
-                };
-                if !still_valid() {
-                    return None;
-                }
-                let event = Event::default()
-                    .id(event.id.to_string())
-                    .event(event.kind)
-                    .json_data(event)
-                    .ok()?;
-                Some((Ok(event), (backlog, receiver, still_valid)))
-            },
-        )
+        if found.is_empty() {
+            if let Ok(Ok(event)) = tokio::time::timeout(wait, receiver.recv()).await {
+                found.push(event);
+            }
+        }
+        while let Ok(event) = receiver.try_recv() {
+            if !found.iter().any(|seen| seen.id == event.id) {
+                found.push(event);
+            }
+        }
+        found.truncate(max);
+        found
+            .iter()
+            .filter_map(|event| serde_json::to_value(event).ok())
+            .collect()
     }
 }
 

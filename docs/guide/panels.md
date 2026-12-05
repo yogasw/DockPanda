@@ -15,11 +15,8 @@ Panel IDs live for **one session only**: they are reported by `GET /v1/panels` a
 
 ## Open a panel
 
-```sh
-curl -X POST http://127.0.0.1:19340/v1/panels \
-  -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"target":{"type":"web","url":"https://example.com"},"profile":"work","slotId":"main"}'
+```js
+await dockpanda.panels.open({ url: "https://example.com", profile: "work" });
 ```
 
 `slotId` is optional. Native app targets (`{"type":"native"}`) are defined in the contract but return `422 unsupported_capability` on current backends.
@@ -47,4 +44,4 @@ Rules enforced by the API:
 - Send the `revision` you read **plus one**. Any other value returns `409 revision_conflict`; re-read and retry.
 - A panel that no longer exists returns `404 panel_not_found`.
 
-See [Local API → Panels](../reference/api#panels) for every endpoint, and [Events](../reference/events) to react to panel changes.
+See the [SDK](../reference/sdk) for every function, and [Events](../reference/events) to react to panel changes.

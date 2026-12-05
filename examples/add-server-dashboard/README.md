@@ -1,20 +1,20 @@
 # Add Server dashboard example
 
-This local developer dashboard uses `@dockpanda/sdk` through the public DockPanda loopback API. It creates a persistent shortcut from a server name and HTTP(S) URL, opens that shortcut in DockPanda, lists saved servers, and toggles DockPanda fullscreen.
+A small dashboard page that uses `@dockpanda/sdk` from inside DockPanda. It creates a persistent shortcut from a server name and an HTTP(S) address, opens that shortcut, lists saved servers and toggles DockPanda fullscreen.
+
+The page does not need a token, a port or a proxy: DockPanda gives every page it opens `window.dockpanda`, and `DockPanda.connect()` uses it. The first call shows one **Allow / Don't allow** card for the page's origin; the decision is remembered and can be flipped with **This site** in the ⋯ menu.
 
 ## Run it
 
-1. Start the DockPanda desktop app and open **Settings → Local API** to copy its bearer token.
-2. From this directory, run `npm start`. Paste the token at the hidden terminal prompt. The proxy listens only on `127.0.0.1:4173` and keeps the token in process memory.
-3. Open `http://127.0.0.1:4173`. Add a server such as `https://example.com`; the dashboard saves a shortcut and opens it in DockPanda.
-4. Use the fullscreen checkbox to set or clear fullscreen on the DockPanda desktop window.
+1. From this directory run `npm start`. It serves the page on `http://127.0.0.1:4173` (set `PORT` to change it). The server only hands out the page and the SDK; it never talks to DockPanda.
+2. In DockPanda choose **Add server** and add `http://127.0.0.1:4173` (or type it on Home) so the page opens inside DockPanda.
+3. Click **Allow** on the card the first time, then add a server such as `https://example.com`. The dashboard saves a shortcut and opens it.
+4. Use the fullscreen buttons to set or clear fullscreen on the DockPanda window.
 
-To load the same dashboard inside a custom DockPanda shell, keep the proxy running and run `cargo xtask dev --config examples/add-server-dashboard/launcher.toml` from the repository root. The custom shell starts at the local proxy URL. No Tauri token bridge is exposed to that page.
+To load the dashboard as the start page of a custom DockPanda shell, keep `npm start` running and run `cargo xtask dev --config examples/add-server-dashboard/launcher.toml` from the repository root.
 
-The proxy validates its loopback bind and Host header, rejects foreign Origin values and missing per-process CSRF keys, sends no CORS headers, restricts upstream requests to `127.0.0.1:19340/v1`, and never sends the bearer token to the browser. The page's content security policy allows connections only to its own origin. Do not bind the proxy to a LAN interface or add the token to frontend code, browser storage, query strings, or static files.
+Opened in an ordinary browser, the page says it must be opened inside DockPanda, because `window.dockpanda` only exists there.
 
-## Verify the transport
+## Tests
 
-Run `npm test`. The mock integration test drives the SDK through the same-origin proxy and verifies that shortcut creation, shortcut open, and fullscreen requests reach a fake loopback API with the bearer token supplied server-side. It also checks that the token is absent from the rendered page and request bodies. A separate test rejects cross-origin, missing-CSRF, and alternate-Host requests.
-
-The integration tests use a mock API. For an end-to-end manual check, run this dashboard while DockPanda is open and verify a newly added server appears in the desktop shell and opens when selected.
+`npm test` runs the dashboard logic against a fake SDK client (save, open, fullscreen, refusal and unsupported-backend paths) and checks that the static server serves only the page and the SDK. The real bridge is covered by the API and SDK tests; opening the page inside the installed app is a manual check.
