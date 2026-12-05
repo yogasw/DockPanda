@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- chore: bump VERSION to 0.5.1 ([b4a4190](https://github.com/yogasw/DockPanda/commit/b4a41908382089cf2bd0a8bf949ff56dfc67af9e))
 - ci: add manual Merge develop to master release action ([#114](https://github.com/yogasw/DockPanda/pull/114))
 
 ## v0.5.0 (2026-12-05)
