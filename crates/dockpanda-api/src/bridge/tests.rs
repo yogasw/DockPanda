@@ -312,6 +312,38 @@ async fn events_are_polled_with_a_resume_id() {
     assert_eq!(quiet["events"].as_array().unwrap().len(), 0);
 }
 
+#[tokio::test]
+async fn the_connection_state_is_readable_and_changes_become_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, _) = allowed(dir.path());
+    let now = call(&api, SITE, "network.get", Value::Null).await.unwrap();
+    assert_eq!(
+        (now["state"].as_str(), now["online"].as_bool()),
+        (Some("online"), Some(true))
+    );
+    let waiting = {
+        let api = api.clone();
+        tokio::spawn(async move {
+            api.bridge_call(SITE, "events.poll", json!({"body": {"waitMs": 2000}}))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    api.set_connectivity(dockpanda_core::Connectivity::Connecting);
+    api.set_connectivity(dockpanda_core::Connectivity::Connecting);
+    let events = waiting.await.unwrap().unwrap();
+    assert_eq!(events["events"][0]["type"], "network.changed");
+    assert_eq!(events["events"][0]["payload"]["state"], "connecting");
+    assert_eq!(
+        events["events"].as_array().unwrap().len(),
+        1,
+        "an unchanged state is not repeated"
+    );
+    let down = call(&api, SITE, "network.get", Value::Null).await.unwrap();
+    assert_eq!(down["online"], false);
+    assert!(down["hint"].as_str().unwrap().contains("VPN"));
+}
+
 #[test]
 fn path_segments_are_encoded_and_the_operation_list_has_no_token_or_grant_calls() {
     assert_eq!(encode_segment("a/b ?%"), "a%2Fb%20%3F%25");

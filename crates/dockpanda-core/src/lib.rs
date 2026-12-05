@@ -18,6 +18,7 @@ pub use manifest::{
     Template, TemplateError, MANIFEST_SCHEMA,
 };
 pub use native::{NativeApp, NativeRect, NativeTarget, NativeWindow};
+pub use offline::Connectivity;
 pub use permissions::{page_origin, Access, OriginPermission, Policy, MAX_ORIGINS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

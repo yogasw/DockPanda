@@ -13,7 +13,7 @@ use axum::{
     extract::ConnectInfo,
     http::{header, Method, Request},
 };
-use dockpanda_core::{unix_now, Access, DomainError, Policy, Store};
+use dockpanda_core::{unix_now, Access, Connectivity, DomainError, Policy, Store};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -134,6 +134,8 @@ fn ops() -> Vec<Op> {
         op("audio.playCue", Method::POST, "/v1/audio/cues/{id}/play"),
         // Answered by the event bus itself, so it has no handler path.
         op("events.poll", Method::GET, ""),
+        // Answered from the connection state the host keeps.
+        op("network.get", Method::GET, ""),
     ]
 }
 
@@ -356,6 +358,9 @@ impl ApiServer {
         if operation == "events.poll" {
             return Ok(self.poll_events(&args).await);
         }
+        if operation == "network.get" {
+            return Ok(self.network_value());
+        }
         let router = self
             .inproc
             .get()
@@ -434,6 +439,34 @@ impl ApiServer {
             Ok(())
         });
         Ok(())
+    }
+
+    /// `{ state, online, hint }` for the connection to the app's server.
+    fn network_value(&self) -> Value {
+        let state = self.connectivity();
+        json!({ "state": state, "online": state == Connectivity::Online, "hint": state.hint() })
+    }
+
+    /// The host reports what it learned about reaching the app's server. A change
+    /// becomes a `network.changed` event for pages that listen.
+    pub fn set_connectivity(&self, state: Connectivity) {
+        let changed = self
+            .net
+            .lock()
+            .map(|mut current| std::mem::replace(&mut *current, state) != state)
+            .unwrap_or(false);
+        if changed {
+            self.events
+                .network_changed(&serde_json::to_value(self.network_value()).unwrap_or_default());
+        }
+    }
+
+    /// The last connection state the host reported (`Online` until told otherwise).
+    pub fn connectivity(&self) -> Connectivity {
+        self.net
+            .lock()
+            .map(|state| *state)
+            .unwrap_or(Connectivity::Online)
     }
 
     async fn poll_events(&self, args: &Value) -> Value {

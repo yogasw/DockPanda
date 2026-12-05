@@ -228,5 +228,10 @@
     "name": "events.poll",
     "method": "GET",
     "path": ""
+  },
+  {
+    "name": "network.get",
+    "method": "GET",
+    "path": ""
   }
 ]

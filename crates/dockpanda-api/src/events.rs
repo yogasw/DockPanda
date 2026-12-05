@@ -222,6 +222,11 @@ impl EventBus {
         let _ = self.live.send(event);
     }
 
+    /// The connection to the app's server changed (`network.changed`).
+    pub fn network_changed(&self, payload: &serde_json::Value) {
+        self.emit_global("network.changed", payload.clone());
+    }
+
     /// The launcher window changed (`window.state`). It belongs to no panel.
     pub fn window_state(&self, window: &super::WindowState) {
         if let Ok(mut last) = self.last_window.lock() {

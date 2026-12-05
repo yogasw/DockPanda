@@ -199,6 +199,8 @@ struct ErrorBody {
 pub struct ApiServer {
     events: Arc<events::EventBus>,
     asks: Arc<bridge::Asks>,
+    /// What the host last learned about reaching the app's server.
+    net: Arc<Mutex<dockpanda_core::offline::Connectivity>>,
     /// The router the in-process bridge runs operations through (no socket).
     inproc: Arc<OnceLock<Router>>,
     /// The state store the router serves from, shared so the host can answer
@@ -223,6 +225,7 @@ impl ApiServer {
         Self {
             events: Arc::new(events::EventBus::new()),
             asks: Arc::new(bridge::Asks::default()),
+            net: Arc::new(Mutex::new(dockpanda_core::offline::Connectivity::Online)),
             inproc: Arc::new(OnceLock::new()),
             store: Arc::new(OnceLock::new()),
         }
