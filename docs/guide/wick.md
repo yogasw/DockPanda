@@ -7,7 +7,7 @@ DockPanda window (fullscreen, profile "wick")
 ├─ wick UI                      https://wick.example.com
 └─ panels opened by wick  ──▶  chats, tickets, links
         ▲
-        └── POST http://127.0.0.1:19340/v1/panels   (its own key, granted by you)
+        └── dockpanda.panels.open(...)   (the SDK inside the page, allowed by you)
 ```
 
 ## Two ways to connect
@@ -15,7 +15,7 @@ DockPanda window (fullscreen, profile "wick")
 | Path | Setup | Use it when |
 |---|---|---|
 | [Deep link](./deep-links) `dockpanda://open?url=…` | None. No key, no card. | wick only needs to open a link or chat in DockPanda. **Start here.** |
-| Local API with [`DockPanda.connect()`](../reference/sdk#dockpanda-connect-options) | One **Allow** click | wick needs panels, layout, shortcuts or events. |
+| SDK with [`DockPanda.connect()`](../reference/sdk) | One **Allow** click | wick needs panels, layout, shortcuts or events. |
 
 Deep links are registered by the installers on Windows, macOS and Linux, and as an intent on Android. Everything below is the full path.
 
@@ -36,23 +36,25 @@ await dockpanda.shortcuts.open(wick.id);
 
 Or do the same from the shell: choose **Add server**, tap the **wick** preset, enter the URL, pick the `wick` profile, and tick **Fullscreen**.
 
-## 2. Let wick connect <Badge type="tip" text="new" />
+## 2. Let wick use DockPanda <Badge type="tip" text="new" />
 
-The first time wick's page asks to use DockPanda, DockPanda shows a card: **wick wants to connect**, with the origin `https://wick.example.com`, and **Allow** or **Deny**. Click **Allow** once. wick keeps its own key in its page storage and uses it from then on. There is nothing to copy.
+There is nothing to connect: a page DockPanda opened already has the SDK. The first time wick's page uses it, DockPanda shows one card: **wick.example.com wants to use DockPanda**, with **Allow** and **Don't allow**. Click **Allow** once; it covers every function and is remembered for that origin.
 
-In wick's page, one call does it:
+In wick's page:
 
 ```js
 import { DockPanda } from "https://cdn.jsdelivr.net/gh/yogasw/DockPanda@v0.3.0/sdk/src/index.js";
 
-const dockpanda = await DockPanda.connect({ name: "wick" });
+if (DockPanda.available) {
+  const dockpanda = await DockPanda.connect();
+}
 ```
 
-If wick runs inside DockPanda as a [dashboard](./build-a-browser#the-dashboard-bridge) shortcut and its origin is already connected, the call returns at once with no card. See [Connect a site or app](./connect-a-site) for the full flow and the rules (one card at a time, a denial lasts 24 hours).
+See [Permissions for pages](./connect-a-site) for changing the decision later.
 
 ## 3. Open chats as panels
 
-With wick connected, it opens a chat or link as a panel:
+Once allowed, wick opens a chat or link as a panel:
 
 ```js
 await dockpanda.panels.open({
@@ -74,21 +76,15 @@ window.location.href = link;
 
 Use the SDK (above) when wick needs panels, layout or events. On a phone, DockPanda runs in single-page mode and opens the link by navigating its only webview. See [Android and iOS](./mobile).
 
-## Keys and revoking
+## Changing your mind
 
-wick's key is stored only in wick's own page storage and works only from `https://wick.example.com`.
-
-- Open **Connected apps** in DockPanda to see when wick last used its key. **Disconnect** stops it at once; wick can ask again and you decide again.
-- The page you open in a panel never receives a key or a shell bridge. A loopback address on a remote server points to that server itself, so only a browser running **on your machine** can reach DockPanda.
-- Connecting is per origin, not per domain: `https://wick.example.com` does not cover `https://other.example.com`.
+Open the **⋯** menu while wick is open and use **This site: Allowed / Blocked**. The decision is per origin: `https://wick.example.com` does not cover `https://other.example.com`. Pages you open in a panel are ordinary remote pages; only the page that DockPanda opened as the app has the SDK, and only its top frame.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `connect()` rejects with `denied` | You clicked Deny, or denied this site in the last 24 hours. Restarting DockPanda clears the wait. |
-| `connect()` rejects with `busy` | Another app has a card open. Answer it, then retry. |
-| `connect()` rejects with `unavailable` | DockPanda is not running on this machine. |
-| `403 origin_not_allowed` | The page's origin is not connected. Call `DockPanda.connect()` from that page. |
-| `401 unauthorized` | The key was disconnected or used from another origin. `connect()` forgets it and asks again. |
-| `404 profile_not_found` | The profile name does not exist. Create it first. |
+| `DockPanda.available` is `false` | The page is open in an ordinary browser, not in DockPanda. |
+| `permission_denied` | You chose Don't allow, or blocked the site. Use **This site** in the ⋯ menu. |
+| `permission_timeout` | Nobody answered the card in three minutes. Call again. |
+| `profile_not_found` (404) | The profile name does not exist. Create it first. |

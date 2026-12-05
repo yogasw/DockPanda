@@ -13,7 +13,7 @@ An agent that writes code against DockPanda never needs a token pasted into its 
 ```js
 import { DockPanda } from "@dockpanda/sdk";
 
-const dockpanda = await DockPanda.connect({ name: "Release assistant" });
+const dockpanda = await DockPanda.connect();
 await dockpanda.panels.open({ url: "https://example.com" });
 ```
 

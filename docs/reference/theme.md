@@ -12,12 +12,12 @@ The theme is stored in DockPanda's settings, so it survives a restart. The shell
 
 Two complete examples, **ocean** (light, teal, gradients) and **midnight** (dark, violet), are in [`examples/theme-presets`](https://github.com/yogasw/DockPanda/tree/develop/examples/theme-presets); each file is the body of `theme.set()`.
 
-Any connected app can use it, with the same grant as the other API calls. See [Connect a site or app](../guide/connect-a-site).
+Any page DockPanda opened can use it once the site is allowed. See [Permissions for pages](../guide/connect-a-site).
 
 ```js
 import { DockPanda } from "@dockpanda/sdk";
 
-const client = await DockPanda.connect({ name: "Acme Dashboard" });
+const client = await DockPanda.connect();
 await client.theme.set({
   mode: "dark",
   tokens: { "--accent": "#ff6600", "--accent-contrast": "#101014", "--bg": "#14141a" },
@@ -36,19 +36,19 @@ Returns the stored theme, or the default when none is set:
 
 `css` is present only when a stylesheet is set.
 
-## `PUT /v1/theme`
+## `theme.set`
 
 Replaces the whole theme. Keys you leave out are cleared: a missing `mode` is `system`, missing `tokens` is `{}`, and a missing or blank `css` removes the stylesheet.
 
-```sh
-dp -X PUT http://127.0.0.1:19340/v1/theme -d '{
-  "mode": "dark",
-  "tokens": { "--accent": "#ff6600" },
-  "css": ".rail { border-radius: 12px; }"
-}'
+```js
+await dockpanda.theme.set({
+  mode: "dark",
+  tokens: { "--accent": "#ff6600" },
+  css: ".rail { border-radius: 12px; }",
+});
 ```
 
-The response is the stored theme. Errors: `400 invalid_request` (the stored theme is left unchanged), `401 unauthorized`.
+The response is the stored theme. Errors: `400 invalid_request` (the stored theme is left unchanged), `permission_denied`.
 
 ## `DELETE /v1/theme`
 
@@ -127,6 +127,11 @@ The bar above the page: app name, back/forward/reload, address field, three-dot 
 | `--header-shadow` | `none` | Shadow of the header (`none` by default). |
 | `--header-ring` | `var(--surface)` | Ring around the update dot; set it to the header color when the header is solid. |
 | `--address-bg` | `var(--surface-2)` | Fill of the address field and profile chip in the header. |
+| `--offline-badge-bg` | `var(--accent-soft)` | Fill of the "Offline copy" badge shown in the header while an app's offline copy is in front. |
+| `--offline-badge-fg` | `var(--text)` | Text color of that badge. |
+| `--offline-badge-border` | `var(--accent)` | Outline of that badge. |
+| `--offline-badge-dot` | `var(--accent)` | The pulsing dot in that badge. |
+| `--offline-badge-radius` | `999px` | Corner radius of that badge. |
 
 ### Rail
 

@@ -1,7 +1,7 @@
 # DockPanda repository guide
 
 - `crates/dockpanda-core` owns URL validation, profile state and persistence. Keep the core independent of GUI and HTTP frameworks.
-- `crates/dockpanda-api` adapts the loopback protocol to the core. The desktop host supplies native operations.
+- `crates/dockpanda-api` runs the in-process command layer behind `window.dockpanda` (per-origin permissions, operations) on top of the core. There is no server and no token. The desktop host supplies native operations.
 - `crates/dockpanda-host` owns the webviews and OS integration. Keep third-party integration behavior out of the core.
 - `shells/` contains launcher UI. `contracts/` defines versioned wire schemas, and `sdk/` exposes the TypeScript-facing client.
 - Use a feature branch and open a PR into develop. Run core/API tests, SDK tests, formatting, and the platform checks relevant to the change. Report what was verified on real platform runners.

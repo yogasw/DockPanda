@@ -1,14 +1,17 @@
 # Events (SSE)
 
-`GET /v1/events` opens a [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events) stream of panel lifecycle and browsing events. It needs the bearer token like every other endpoint, so use `fetch` (or the [SDK](./sdk)) rather than `EventSource`, which cannot set headers.
+Pages inside DockPanda receive panel lifecycle and browsing events through the SDK. The bridge has no stream, so `events.subscribe()` long-polls `events.poll` and resumes from the last event it delivered.
 
-```sh
-curl -N -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/events
+```js
+const controller = new AbortController();
+for await (const event of dockpanda.events.subscribe({ signal: controller.signal })) {
+  console.log(event.type, event.panelId);
+}
 ```
 
 ## Event envelope
 
-Each event has an SSE `id` (a UUID), an SSE `event` name equal to its `type`, and a JSON `data` field:
+Each event has an `id` (a UUID), a `type`, and a JSON payload:
 
 ```text
 id: 6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10
@@ -69,15 +72,11 @@ Audio events are planned; see [Capabilities](./capabilities).
 
 ## Reconnect and replay
 
-The server keeps the **last 128 events** in memory. To resume, reconnect with the ID of the last event you processed in the `Last-Event-ID` header. You receive everything after it, then live events. If the ID is no longer retained, nothing is replayed, so fetch a fresh `GET /v1/panels` list first and then subscribe.
+The server keeps the **last 128 events** in memory. To resume, pass the ID of the last event you processed as `lastEventId`. You receive everything after it, then live events. If the ID is no longer retained, nothing is replayed, so call `panels.list()` first and then subscribe.
 
-```sh
-curl -N -H "Authorization: Bearer $DOCKPANDA_TOKEN" \
-  -H "Last-Event-ID: 6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10" \
-  http://127.0.0.1:19340/v1/events
+```js
+dockpanda.events.subscribe({ lastEventId: "6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10" });
 ```
-
-The stream ends when the token is rotated. Reconnect with the new token.
 
 ## With the SDK
 

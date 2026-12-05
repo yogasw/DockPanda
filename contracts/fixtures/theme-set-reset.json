@@ -38,12 +38,6 @@
       "sdk": { "call": "theme.reset", "args": [] },
       "request": { "method": "DELETE", "path": "/v1/theme" },
       "response": { "status": 200, "body": { "mode": "system", "tokens": {} } }
-    },
-    {
-      "auth": "none",
-      "sdk": { "call": "theme.get", "args": [] },
-      "request": { "method": "GET", "path": "/v1/theme" },
-      "response": { "status": 401, "body": { "error": { "code": "unauthorized", "message": "$string" } } }
     }
   ]
 }

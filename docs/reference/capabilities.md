@@ -1,9 +1,9 @@
 # Capabilities
 
-Not every backend can do everything. `GET /v1/capabilities` tells a client what the running backend supports, and why when it does not. Check it before calling backend-dependent operations.
+Not every backend can do everything. `capabilities.get()` tells a page what the running backend supports, and why when it does not. Check it before calling backend-dependent operations.
 
-```sh
-curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capabilities
+```js
+const { features } = await dockpanda.capabilities.get();
 ```
 
 ```json
@@ -44,7 +44,7 @@ curl -H "Authorization: Bearer $DOCKPANDA_TOKEN" http://127.0.0.1:19340/v1/capab
 | `panels` | `/v1/panels`, panel actions | Available when the host manages panels |
 | `panelLayout` | `/v1/panels/layout`, panel placement and overlap by `z` | Available when the host supports layout |
 | `fullscreen` | `PUT /v1/window/fullscreen` | Available when the host manages panels |
-| `installedApps` | `/v1/installed-apps` (list and launch OS apps; needs the `apps.launch` [scope](./api#scopes)) | Available on Windows, macOS and Linux |
+| `installedApps` | `/v1/installed-apps` (list and launch OS apps) | Available on Windows, macOS and Linux |
 | `apps`, `nativeWindows` | Native application panels | Not available yet |
 | `notifications`, `audio` | Per-panel notification and audio control | Not available yet |
 | `recipes` | Site integration packages | Not available yet |
@@ -71,4 +71,4 @@ if (features.panelLayout?.available) {
 
 ## Mobile backends
 
-On Android and iOS DockPanda runs in single-page mode. `panels`, `panelLayout` and `fullscreen` report `available: false` with a reason, and the matching endpoints return `422 unsupported_capability`. Profiles, shortcuts, windows and the Local API otherwise work. See [Android and iOS](../guide/mobile).
+On Android and iOS DockPanda runs in single-page mode. `panels`, `panelLayout` and `fullscreen` report `available: false` with a reason, and the matching endpoints return `422 unsupported_capability`. Profiles, shortcuts, windows and the SDK otherwise work. See [Android and iOS](../guide/mobile).
