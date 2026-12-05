@@ -1,8 +1,8 @@
-use super::{authorized, error, lock_and_load, store_error, ApiState};
+use super::{error, lock_and_load, store_error, ApiState};
 use axum::{
     body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -192,12 +192,8 @@ enum Target {
 /// Longest native window id accepted (they are decimal handles).
 const MAX_NATIVE_ID: usize = 64;
 
-pub async fn open_panel(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = panel_management_rejection(&state, &headers) {
+pub async fn open_panel(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = panel_management_rejection(&state) {
         return response;
     }
     let request: PanelRequest = match serde_json::from_slice(&body) {
@@ -354,10 +350,7 @@ pub(crate) fn native_error(message: &str, fallback_code: &'static str) -> Respon
 }
 
 /// `GET /v1/apps`: running apps with embeddable windows.
-pub async fn list_apps(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn list_apps(State(state): State<ApiState>) -> Response {
     if let Some(reason) = state.opener.native_unavailable_reason() {
         return unsupported(reason);
     }
@@ -368,14 +361,7 @@ pub async fn list_apps(State(state): State<ApiState>, headers: HeaderMap) -> Res
 }
 
 /// `GET /v1/apps/{id}/windows`: the windows of one running app.
-pub async fn list_app_windows(
-    State(state): State<ApiState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn list_app_windows(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     if let Some(reason) = state.opener.native_unavailable_reason() {
         return unsupported(reason);
     }
@@ -385,8 +371,8 @@ pub async fn list_app_windows(
     }
 }
 
-pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if let Some(response) = panel_management_rejection(&state, &headers) {
+pub async fn list_panels(State(state): State<ApiState>) -> Response {
+    if let Some(response) = panel_management_rejection(&state) {
         return response;
     }
     match state.opener.list_panels() {
@@ -399,10 +385,7 @@ pub async fn list_panels(State(state): State<ApiState>, headers: HeaderMap) -> R
     }
 }
 
-pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn get_layout(State(state): State<ApiState>) -> Response {
     if !state.opener.supports_panel_layout() {
         return unsupported("Panel layout is unavailable on this backend");
     }
@@ -416,14 +399,7 @@ pub async fn get_layout(State(state): State<ApiState>, headers: HeaderMap) -> Re
     }
 }
 
-pub async fn set_layout(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn set_layout(State(state): State<ApiState>, body: Bytes) -> Response {
     if !state.opener.supports_panel_layout() {
         return unsupported("Panel layout is unavailable on this backend");
     }
@@ -483,10 +459,9 @@ pub async fn set_layout(
 pub async fn panel_action(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Some(response) = panel_management_rejection(&state, &headers) {
+    if let Some(response) = panel_management_rejection(&state) {
         return response;
     }
     let action: ActionRequest = match serde_json::from_slice(&body) {
@@ -548,12 +523,8 @@ struct FullscreenSettings {
     enabled: bool,
 }
 
-pub async fn set_fullscreen(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if let Some(response) = panel_management_rejection(&state, &headers) {
+pub async fn set_fullscreen(State(state): State<ApiState>, body: Bytes) -> Response {
+    if let Some(response) = panel_management_rejection(&state) {
         return response;
     }
     let settings: FullscreenSettings = match serde_json::from_slice(&body) {
@@ -579,17 +550,11 @@ pub async fn set_fullscreen(
     }
 }
 
-pub async fn unsupported_operation(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn unsupported_operation(State(_state): State<ApiState>) -> Response {
     unsupported("This backend capability is unavailable")
 }
 
-fn panel_management_rejection(state: &ApiState, headers: &HeaderMap) -> Option<Response> {
-    if !authorized(headers, state) {
-        return Some(unauthorized());
-    }
+fn panel_management_rejection(state: &ApiState) -> Option<Response> {
     (!state.opener.supports_panel_management())
         .then(|| unsupported("Panel management is unavailable on this backend"))
 }
@@ -599,13 +564,5 @@ fn unsupported(message: &'static str) -> Response {
         StatusCode::UNPROCESSABLE_ENTITY,
         "unsupported_capability",
         message,
-    )
-}
-
-fn unauthorized() -> Response {
-    error(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "A valid local bearer token is required",
     )
 }

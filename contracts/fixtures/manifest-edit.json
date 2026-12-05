@@ -551,28 +551,6 @@
           }
         }
       }
-    },
-    {
-      "auth": "none",
-      "sdk": {
-        "call": "manifest.get",
-        "args": [
-          "${shortcutId}"
-        ]
-      },
-      "request": {
-        "method": "GET",
-        "path": "/v1/shortcuts/${shortcutId}/manifest"
-      },
-      "response": {
-        "status": 401,
-        "body": {
-          "error": {
-            "code": "unauthorized",
-            "message": "$string"
-          }
-        }
-      }
     }
   ]
 }

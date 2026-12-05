@@ -2,7 +2,6 @@
 
 pub mod apps;
 pub mod chrome;
-mod connect;
 mod deeplink;
 pub mod manifest;
 pub mod native;
@@ -12,12 +11,6 @@ mod store;
 pub mod theme;
 pub mod update;
 
-pub use connect::{
-    hash_token, local_origin, new_grant_token, normalize_scopes, unix_now, validate_connect_name,
-    ConnectBroker, ConnectError, ConnectKind, ConnectRequest, ConnectStatus, Grant,
-    DENY_COOLDOWN_SECS, KNOWN_SCOPES, LOCAL_ORIGIN_PREFIX, MAX_GRANTS, REQUEST_TTL_SECS,
-    SCOPE_APPS_LAUNCH,
-};
 pub use deeplink::{link_from_args, parse_open_link, LinkError, OpenLink, LINK_SCHEME};
 pub use manifest::{
     builtin_templates, manifest_from_template, merge_patch, Manifest, ManifestError, Problem,
@@ -146,13 +139,6 @@ pub struct PersistedState {
     pub schema_version: u32,
     pub profiles: BTreeMap<Uuid, Profile>,
     pub shortcuts: BTreeMap<Uuid, Shortcut>,
-    /// Legacy paired-websites list. Read only to migrate into `grants`
-    /// ([`PersistedState::migrate_allowed_origins`]); never written back.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub allowed_origins: Vec<String>,
-    /// Sites and apps the user allowed to use the local API, one per origin.
-    #[serde(default)]
-    pub grants: Vec<Grant>,
     /// What the user decided per page origin for the in-app SDK bridge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub origin_permissions: Vec<permissions::OriginPermission>,
@@ -188,8 +174,6 @@ impl Default for PersistedState {
             schema_version: STORE_VERSION,
             profiles: [(id, profile)].into(),
             shortcuts: BTreeMap::new(),
-            allowed_origins: Vec::new(),
-            grants: Vec::new(),
             origin_permissions: Vec::new(),
             settings: Settings::default(),
             theme: None,
@@ -213,18 +197,12 @@ pub enum DomainError {
     ShortcutNotFound,
     #[error("origin must be an HTTP or HTTPS scheme and host, like https://app.example.com")]
     InvalidOrigin,
-    #[error("too many connected apps")]
-    TooManyGrants,
     #[error("too many remembered origins")]
     TooManyOrigins,
-    #[error("app name must be 1 to 64 characters without control characters")]
-    InvalidConnectName,
     #[error("the app does not hold that profile")]
     ProfileNotInApp,
     #[error("an app keeps at least one profile")]
     LastAppProfile,
-    #[error("unknown permission scope")]
-    InvalidScope,
     #[error("icon must be a base64 data: URL of a png, svg, webp or ico image, at most 256 KB")]
     InvalidIcon,
     #[error("theme color must look like #rgb or #rrggbb")]
@@ -617,24 +595,6 @@ impl PersistedState {
         Ok(shortcut)
     }
 
-    /// Initialization script for a dashboard page. It defines
-    /// `window.__DOCKPANDA__` only when the page's own origin has a grant, so
-    /// no other page ever sees the token.
-    pub fn dashboard_bridge_script(&self, endpoint: &str, token: &str, version: &str) -> String {
-        let origins: Vec<String> = self
-            .grants
-            .iter()
-            .filter(|g| !g.is_local())
-            .map(|g| g.origin.clone())
-            .collect();
-        dashboard_bridge_script(&origins, endpoint, token, version)
-    }
-
-    /// True when a web origin has a grant (it may call the API from a browser page).
-    pub fn origin_allowed(&self, origin: &str) -> bool {
-        normalize_origin(origin).is_ok_and(|o| self.grants.iter().any(|g| g.origin == o))
-    }
-
     /// Removes a shortcut and returns it, so callers can close its panel.
     pub fn remove_shortcut(&mut self, id: Uuid) -> Result<Shortcut, DomainError> {
         self.shortcuts
@@ -656,28 +616,12 @@ impl PersistedState {
     }
 }
 
-/// Builds the script behind [`PersistedState::dashboard_bridge_script`]. Every
-/// value is embedded as a JSON literal; the origin test runs inside the script,
-/// before anything is defined, and the object is frozen and not enumerable.
-pub fn dashboard_bridge_script(
-    origins: &[String],
-    endpoint: &str,
-    token: &str,
-    version: &str,
-) -> String {
-    let literal = |value: &str| serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into());
-    let origins = serde_json::to_string(origins).unwrap_or_else(|_| "[]".into());
-    format!(
-        "(function(){{\
-var paired={origins};\
-if(window.top!==window||paired.indexOf(location.origin)===-1)return;\
-if(Object.prototype.hasOwnProperty.call(window,'__DOCKPANDA__'))return;\
-Object.defineProperty(window,'__DOCKPANDA__',{{value:Object.freeze({{endpoint:{endpoint},token:{token},version:{version}}}),enumerable:false,configurable:false,writable:false}});\
-}})();",
-        endpoint = literal(endpoint),
-        token = literal(token),
-        version = literal(version),
-    )
+/// Seconds since the Unix epoch.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -685,26 +629,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dashboard_shortcuts_default_to_off_and_the_bridge_checks_the_origin_first() {
+    fn dashboard_shortcuts_default_to_off() {
         let old: Shortcut = serde_json::from_str(
             r#"{"id":"00000000-0000-0000-0000-000000000001","name":"a","url":"https://example.com/","profileId":"00000000-0000-0000-0000-000000000002"}"#,
         )
         .unwrap();
         assert!(!old.dashboard);
-        let mut state = PersistedState::default();
-        state
-            .upsert_grant("https://wick.example.com", "Wick", hash_token("t"), 1)
-            .unwrap();
-        let script =
-            state.dashboard_bridge_script("http://127.0.0.1:19340/v1", "tok\"</script>", "0.2.0");
-        let check = script.find("paired.indexOf(location.origin)").unwrap();
-        let define = script.find("defineProperty").unwrap();
-        assert!(check < define);
-        assert!(script.contains(r#"["https://wick.example.com"]"#));
-        assert!(script.contains("Object.freeze"));
-        assert!(script.contains("enumerable:false"));
-        assert!(script.contains(r#""tok\"</script>""#));
-        assert!(!script.contains('\n'));
     }
 
     #[test]
@@ -927,8 +857,7 @@ mod tests {
     fn old_state_without_origins_still_loads() {
         let json = r#"{"schema_version":1,"profiles":{},"shortcuts":{}}"#;
         let state: PersistedState = serde_json::from_str(json).unwrap();
-        assert!(state.allowed_origins.is_empty());
-        assert!(state.grants.is_empty());
+        assert!(state.origin_permissions.is_empty());
     }
 
     #[test]

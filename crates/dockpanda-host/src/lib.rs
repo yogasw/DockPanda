@@ -131,12 +131,3 @@ pub(crate) async fn inspect_site(url: String) -> Result<dockpanda_api::AppInspec
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
-
-/// A random per-run secret for the API's internal handlers. It never leaves the process.
-pub(crate) fn new_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
-}

@@ -45,7 +45,7 @@ fn server(dir: &std::path::Path) -> (ApiServer, Arc<Opener>) {
     let opener = Arc::new(Opener {
         launched: AtomicUsize::new(0),
     });
-    let api = ApiServer::new("internal".into()).with_ask_ttl(Duration::from_millis(400));
+    let api = ApiServer::new().with_ask_ttl(Duration::from_millis(400));
     let _ = api.router(Store::new(dir.join("state.json")), opener.clone());
     (api, opener)
 }
@@ -326,7 +326,7 @@ fn path_segments_are_encoded_and_the_operation_list_has_no_token_or_grant_calls(
 #[test]
 fn a_bridge_call_future_is_send() {
     fn is_send<T: Send>(_: &T) {}
-    let api = ApiServer::new("internal".into());
+    let api = ApiServer::new();
     let future = api.bridge_call(SITE, "profiles.list", Value::Null);
     is_send(&future);
 }

@@ -361,7 +361,7 @@ impl ApiServer {
             .get()
             .ok_or_else(|| BridgeError::new(503, "unavailable", "DockPanda is not ready"))?
             .clone();
-        let request = build_request(&found, &args, &self.token())?;
+        let request = build_request(&found, &args)?;
         let response = router
             .oneshot(request)
             .await
@@ -466,7 +466,7 @@ fn denied(origin: &str) -> BridgeError {
 /// Builds the handler request. `args` is `{ path?: {name: string}, body?: any }`:
 /// path values fill the `{name}` parts of the operation's path, `body` is the JSON
 /// body. Keeping them apart means a body field can never collide with a path value.
-fn build_request(op: &Op, args: &Value, token: &str) -> Result<Request<Body>, BridgeError> {
+fn build_request(op: &Op, args: &Value) -> Result<Request<Body>, BridgeError> {
     let invalid = |message: String| BridgeError::new(400, "invalid_arguments", message);
     let (paths, body) = match args {
         Value::Null => (None, None),
@@ -501,11 +501,7 @@ fn build_request(op: &Op, args: &Value, token: &str) -> Result<Request<Body>, Br
         (_, Some(Value::Null) | None) => None,
         (_, Some(body)) => Some(body.clone()),
     };
-    let builder = Request::builder()
-        .method(op.method.clone())
-        .uri(path)
-        // Calls run inside this process: the master token is never handed out.
-        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let builder = Request::builder().method(op.method.clone()).uri(path);
     let request = match body {
         Some(body) => builder
             .header(header::CONTENT_TYPE, "application/json")

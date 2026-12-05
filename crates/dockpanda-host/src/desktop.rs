@@ -8,8 +8,6 @@ mod native_panels;
 #[path = "window_control.rs"]
 mod window_control;
 
-use crate::new_token;
-
 pub fn run() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("DockPanda {}", env!("DOCKPANDA_VERSION"));
@@ -47,7 +45,7 @@ pub fn run() {
             app.manage(PanelRegistry::default());
             app.manage(BridgeNonces::default());
             app.manage(native_panels::NativeHost::default());
-            let api = dockpanda_api::ApiServer::new(new_token());
+            let api = dockpanda_api::ApiServer::new();
             app.manage(api.clone());
             use tauri::Emitter;
             // A theme set through the API reaches the shell as an event.

@@ -4,11 +4,11 @@
 //! the host. Write calls use the same bearer or grant token as every other
 //! shortcut write.
 
-use super::{authorized, error, lock_and_load, store_error, ApiServer, ApiState};
+use super::{error, lock_and_load, store_error, ApiServer, ApiState};
 use axum::{
     body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
@@ -19,14 +19,6 @@ use dockpanda_core::{
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use uuid::Uuid;
-
-fn unauthorized() -> Response {
-    error(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "A valid local bearer token is required",
-    )
-}
 
 fn problems_response(problems: &[Problem]) -> Response {
     let first = problems.first().map_or(String::new(), |p| {
@@ -117,14 +109,7 @@ fn apply(store: &Mutex<Store>, change: Change) -> Result<(Uuid, Manifest), Manif
     Ok((id, data.manifest_of(id)?))
 }
 
-pub async fn get_manifest(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn get_manifest(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Response {
     match lock_and_load(&state.store) {
         Ok(data) => match data.manifest_of(id) {
             Ok(manifest) => Json(manifest.to_value()).into_response(),
@@ -136,13 +121,9 @@ pub async fn get_manifest(
 
 pub async fn put_manifest(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
     let value = match parse_json(&body) {
         Ok(value) => value,
         Err(response) => return response,
@@ -160,13 +141,9 @@ pub async fn put_manifest(
 
 pub async fn patch_manifest(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Path(id): Path<Uuid>,
     body: Bytes,
 ) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
     let patch = match parse_json(&body) {
         Ok(value) if value.is_object() => value,
         Ok(_) => {
@@ -227,10 +204,7 @@ pub fn create_from_body(state: &ApiState, value: &Value) -> Response {
 }
 
 /// Dry run: always 200 for a JSON body, with every problem and its pointer.
-pub async fn validate(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn validate(State(_state): State<ApiState>, body: Bytes) -> Response {
     let value = match parse_json(&body) {
         Ok(value) => value,
         Err(response) => return response,
@@ -262,28 +236,15 @@ fn schema_value() -> Value {
     serde_json::from_str(MANIFEST_SCHEMA_JSON).unwrap_or_default()
 }
 
-pub async fn get_schema(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn get_schema(State(_state): State<ApiState>) -> Response {
     Json(schema_value()).into_response()
 }
 
-pub async fn list_templates(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn list_templates(State(_state): State<ApiState>) -> Response {
     Json(json!({ "templates": builtin_templates() })).into_response()
 }
 
-pub async fn from_template(
-    State(state): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn from_template(State(state): State<ApiState>, body: Bytes) -> Response {
     let value = match parse_json(&body) {
         Ok(value) => value,
         Err(response) => return response,

@@ -1,6 +1,5 @@
 // DockPanda built-in shell. This page is local: remote web content never
-// receives the Tauri command bridge, and the shell never fetches a network API
-// API (its origin has no grant) — everything goes through Tauri commands.
+// receives the Tauri command bridge; everything goes through Tauri commands.
 //
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.

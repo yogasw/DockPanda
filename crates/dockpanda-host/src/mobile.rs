@@ -456,7 +456,7 @@ pub fn run() {
             std::fs::create_dir_all(&root)?;
             let store = Store::new(root.join("state.json"));
             store.load()?;
-            let api = ApiServer::new(crate::new_token());
+            let api = ApiServer::new();
             app.manage(api.clone());
             use tauri::Emitter;
             // A theme set through the API reaches the shell as an event.

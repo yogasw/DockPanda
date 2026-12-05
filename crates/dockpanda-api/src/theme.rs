@@ -2,24 +2,16 @@
 //! theme as a whole; the shell applies it and `theme.changed` tells every
 //! client. Validation lives in `dockpanda_core::Theme`.
 
-use super::{authorized, error, lock_and_load, store_error, ApiServer, ApiState};
+use super::{error, lock_and_load, store_error, ApiServer, ApiState};
 use axum::{
     body::Bytes,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use dockpanda_core::{PersistedState, Store, StoreError, Theme, ThemeMode};
 use std::sync::Mutex;
-
-fn unauthorized() -> Response {
-    error(
-        StatusCode::UNAUTHORIZED,
-        "unauthorized",
-        "A valid local bearer token is required",
-    )
-}
 
 /// Loads the state, lets `change` edit the theme slot and saves it back
 /// under the store lock. Returns the theme as stored afterwards (the default
@@ -37,20 +29,14 @@ fn update_theme(
     Ok(data.theme.clone().unwrap_or_default())
 }
 
-pub async fn get_theme(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn get_theme(State(state): State<ApiState>) -> Response {
     match lock_and_load(&state.store) {
         Ok(data) => Json(data.theme.unwrap_or_default()).into_response(),
         Err(e) => store_error(e),
     }
 }
 
-pub async fn put_theme(State(state): State<ApiState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn put_theme(State(state): State<ApiState>, body: Bytes) -> Response {
     let Ok(theme) = serde_json::from_slice::<Theme>(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
@@ -78,10 +64,7 @@ pub async fn put_theme(State(state): State<ApiState>, headers: HeaderMap, body: 
     }
 }
 
-pub async fn delete_theme(State(state): State<ApiState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state) {
-        return unauthorized();
-    }
+pub async fn delete_theme(State(state): State<ApiState>) -> Response {
     match update_theme(&state.store, |slot| {
         *slot = None;
         Ok(())

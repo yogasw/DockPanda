@@ -1,9 +1,7 @@
 use super::PanelAction;
-use axum::response::sse::Event;
 use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
-    convert::Infallible,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -245,14 +243,6 @@ impl EventBus {
         }
     }
 
-    /// A pairing request is waiting for the user (`connect.requested`).
-    pub fn connect_requested(&self, request_id: &str, origin: &str, name: &str, scopes: &[String]) {
-        let payload = serde_json::json!({
-            "requestId": request_id, "origin": origin, "name": name, "scopes": scopes
-        });
-        self.emit("", Uuid::nil(), "connect.requested", payload);
-    }
-
     /// Events after `last_id` (all retained ones newer than it), or, when
     /// there are none, the next live event within `wait`. Returns at most `max`.
     /// Backs the bridge's `events.poll`, which replaces the event stream.
@@ -284,43 +274,6 @@ impl EventBus {
             .iter()
             .filter_map(|event| serde_json::to_value(event).ok())
             .collect()
-    }
-
-    /// `still_valid` is asked before every event; the stream ends when it
-    /// returns false (its token was replaced or its grant revoked).
-    pub fn subscribe<F: Fn() -> bool + Send + 'static>(
-        &self,
-        last_id: Option<Uuid>,
-        still_valid: F,
-    ) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<F> {
-        let recent = self.recent.lock().ok();
-        let mut backlog = VecDeque::new();
-        if let (Some(last_id), Some(recent)) = (last_id, recent.as_ref()) {
-            if let Some(index) = recent.iter().position(|event| event.id == last_id) {
-                backlog.extend(recent.iter().skip(index + 1).cloned());
-            }
-        }
-        let receiver = self.live.subscribe();
-        drop(recent);
-
-        futures_util::stream::unfold(
-            (backlog, receiver, still_valid),
-            |(mut backlog, mut receiver, still_valid)| async move {
-                let event = match backlog.pop_front() {
-                    Some(event) => event,
-                    None => receiver.recv().await.ok()?,
-                };
-                if !still_valid() {
-                    return None;
-                }
-                let event = Event::default()
-                    .id(event.id.to_string())
-                    .event(event.kind)
-                    .json_data(event)
-                    .ok()?;
-                Some((Ok(event), (backlog, receiver, still_valid)))
-            },
-        )
     }
 }
 
