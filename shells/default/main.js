@@ -257,7 +257,8 @@ function showSettings(settings) {
 async function loadSettings() {
   $("#menu-settings-group").hidden = state.mobile;
   if (state.mobile) return;
-  try { showSettings(await invoke("get_settings")); } catch { $("#menu-settings-group").hidden = true; }
+  // The group also holds Fullscreen, so only the tray rows go when the host has no settings.
+  try { showSettings(await invoke("get_settings")); } catch { for (const [button] of Object.values(settingRows)) $(button).hidden = true; }
 }
 async function toggleSetting(key) {
   const [button] = settingRows[key];
@@ -335,26 +336,62 @@ function placePopover(pop, anchor, align) {
   pop.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
   pop.style.top = `${rect.bottom + 6}px`;
 }
+/** Share of the page area a popover may take before the page is hidden instead of shrunk. */
+const POPOVER_MAX_SHARE = 0.6;
+const POPOVER_GAP = 8;
+let panelQueue = Promise.resolve();
+/** Host panel commands run in order, so a quick open/close never lands reversed. */
+const panelCommand = (command, args) => { panelQueue = panelQueue.then(() => safe(command, args)); return panelQueue; };
+/**
+ * Room a popover takes from the page area, as a left or right inset in pixels, or null when the
+ * popover is too wide for the window and the page has to hide instead.
+ */
+function popoverInset(pop) {
+  const area = (document.querySelector(".main") ?? document.body).getBoundingClientRect();
+  const box = pop.getBoundingClientRect();
+  const fromRight = box.left + box.width / 2 >= area.left + area.width / 2;
+  const size = Math.max(0, Math.ceil(fromRight ? area.right - box.left + POPOVER_GAP : box.right - area.left + POPOVER_GAP));
+  if (size > area.width * POPOVER_MAX_SHARE) return null;
+  return fromRight ? { left: 0, right: size } : { left: size, right: 0 };
+}
+/**
+ * Native panels sit above this page and would cover a popover. The app page stays visible: the
+ * panel shrinks to leave room for the popover, and only hides when the window is too narrow.
+ */
+function fitPanelToPopover() {
+  if (!openPop || state.view !== "panel") return;
+  const inset = popoverInset(openPop.el);
+  if (inset) {
+    if (openPop.mode === "hidden") { void panelCommand("inset_active_panel", inset); void panelCommand("show_active_panel"); }
+    else void panelCommand("inset_active_panel", inset);
+    openPop.mode = "inset";
+  } else if (openPop.mode !== "hidden") {
+    openPop.mode = "hidden";
+    void panelCommand("hide_active_panel");
+  }
+}
 function openPopover(pop, anchor, align) {
-  closePopovers(true);
+  // Switching popovers keeps the page as it is (shrunk or hidden), so it does not flash in between.
+  const carried = openPop ? openPop.mode : null;
+  closePopovers(true, false, true);
   pop.hidden = false;
   placePopover(pop, anchor, align);
   anchor.setAttribute("aria-expanded", "true");
-  openPop = { el: pop, anchor, align };
-  // Native panels sit above this page, so hide the active one while a popover is open.
-  void safe("hide_active_panel");
+  openPop = { el: pop, anchor, align, mode: carried };
+  fitPanelToPopover();
   const items = popItems(pop);
   const checked = pop === menu ? null : items.find((item) => item.getAttribute("aria-checked") === "true" && item.getAttribute("role") === "menuitemradio");
   (checked || items[0])?.focus();
 }
-/** keepHidden: a dialog or another view opens next, so the panel stays hidden. */
-function closePopovers(keepHidden = false, restoreFocus = false) {
+/** keepHidden: a dialog or another view opens next, so a hidden panel stays hidden. */
+function closePopovers(keepHidden = false, restoreFocus = false, keepInset = false) {
   if (!openPop) return;
-  const { el: pop, anchor } = openPop;
+  const { el: pop, anchor, mode } = openPop;
   openPop = null;
   pop.hidden = true;
   anchor.setAttribute("aria-expanded", "false");
-  if (!keepHidden) restorePanel();
+  if (mode === "inset" && !keepInset) void panelCommand("inset_active_panel", { left: 0, right: 0 });
+  if (!keepHidden && mode !== "inset") restorePanel();
   if (restoreFocus) anchor.focus();
 }
 const closeMenu = () => closePopovers(true);
@@ -367,7 +404,6 @@ profileChip.addEventListener("click", () => {
 });
 // The profile is picked from the menu, next to the three dots, not from a header chip.
 $("#menu-profile-switch").addEventListener("click", () => {
-  closePopovers(false, true);
   renderProfileList();
   openPopover(profilePop, menuButton, "end");
 });
@@ -386,12 +422,14 @@ for (const pop of [menu, profilePop]) {
 document.addEventListener("pointerdown", (event) => {
   if (openPop && !openPop.el.contains(event.target) && !openPop.anchor.contains(event.target)) closePopovers(false);
 });
-window.addEventListener("resize", () => { if (openPop) placePopover(openPop.el, openPop.anchor, openPop.align); });
+window.addEventListener("resize", () => { if (openPop) { placePopover(openPop.el, openPop.anchor, openPop.align); fitPanelToPopover(); } });
+// A click inside the app page never reaches this document, but it takes the focus: close the popover.
+window.addEventListener("blur", () => { if (openPop) closePopovers(false); });
 
 /* menu actions */
 $("#menu-home").addEventListener("click", goHome);
 $("#menu-add-server").addEventListener("click", () => { closeMenu(); openServerDialog(menuButton); });
-$("#menu-profiles").addEventListener("click", () => { closeMenu(); openProfileDialog(menuButton, null); });
+$("#profile-manage").addEventListener("click", () => { closePopovers(true); openProfileDialog(menuButton, null); });
 $("#menu-forward").addEventListener("click", () => { closePopovers(false); void navigate("forward"); });
 $("#menu-address").addEventListener("click", () => { closePopovers(false); void setAddressBar(!(state.app && state.app.showAddressBar)); });
 $("#menu-manifest").addEventListener("click", () => { closeMenu(); if (state.app) void openManifestDialog(state.app, menuButton); });

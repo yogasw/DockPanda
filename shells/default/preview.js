@@ -102,6 +102,7 @@ function previewApplyManifest(data, item, manifest) {
 export async function previewInvoke(command, args = {}) {
   previewData ??= previewStore();
   (window.__calls ??= []).push(command); // lets a test see which commands the shell sent
+  (window.__callArgs ??= []).push({ command, args }); // ...and with which arguments
   await new Promise((resolve) => setTimeout(resolve, 60));
   const data = previewData;
   switch (command) {
@@ -194,7 +195,7 @@ export async function previewInvoke(command, args = {}) {
       const created = { id: `s${Date.now()}`, kind: "web", iconId: null, dashboard: false };
       data.shortcuts.push(created); previewApplyManifest(data, created, report.manifest); return created.id;
     }
-    default: return null; // hide/show panel, navigation, set_chrome_collapsed
+    default: return null; // hide/show/inset panel, navigation, set_chrome_collapsed
   }
 }
 /** #connect shows a pairing card for a site, #connect-local for a local script, #connect-long for a long name. */

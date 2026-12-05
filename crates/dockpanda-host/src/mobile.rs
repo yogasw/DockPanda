@@ -456,6 +456,11 @@ fn show_active_panel() -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
+fn inset_active_panel(left: Option<f64>, right: Option<f64>) -> Result<(), String> {
+    let _ = (left, right);
+    Ok(())
+}
+#[tauri::command]
 fn navigate_back(window: tauri::Webview) -> Result<(), String> {
     window.eval("history.back()").map_err(|e| e.to_string())
 }
@@ -516,6 +521,7 @@ pub fn run() {
             shell_exit,
             hide_active_panel,
             show_active_panel,
+            inset_active_panel,
             list_profiles,
             create_profile,
             list_shortcuts,

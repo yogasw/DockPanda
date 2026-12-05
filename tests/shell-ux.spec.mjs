@@ -275,7 +275,17 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       await page.waitForSelector("#server-dialog", { state: "hidden" });
       await page.fill("#home-address", "https://fail.example.com");
       await page.keyboard.press("Enter");
-      await page.waitForSelector("#stage[data-view=error]");
+      await page.waitForSelector("#stage[data-view=error]").catch(async (error) => {
+        const state = await page.evaluate(() => ({
+          view: document.querySelector("#stage")?.dataset.view,
+          dialogOpen: [...document.querySelectorAll("dialog")].filter((d) => d.open).map((d) => d.id),
+          popoverOpen: [...document.querySelectorAll("#menu, #profile-pop")].filter((p) => !p.hidden).map((p) => p.id),
+          address: document.querySelector("#home-address")?.value,
+          active: document.activeElement?.id || document.activeElement?.tagName,
+          calls: (window.__calls || []).slice(-12),
+        }));
+        throw new Error(`${error.message.split("\n")[0]} state=${JSON.stringify(state)}`);
+      });
       await check("error state");
     } finally { await close(); }
   });
@@ -974,5 +984,194 @@ test("invalid fields are marked on their line from the validator's JSON pointer"
     await shot(page, "manifest-errors-dark-desktop");
     await page.fill("#manifest-edit-json", text.replace("explode", "reload").replace('"sidebar"', '"autoHideSidebar"'));
     await page.waitForFunction(() => document.querySelectorAll("#manifest-dialog .me-mark").length === 0);
+  } finally { await close(); }
+});
+
+/* ---------- popovers: the app page stays visible while the menu is open ---------- */
+
+/** Panel commands sent since `from`, in order, with their arguments. */
+const panelCalls = (page, from = 0) => page.evaluate((start) => window.__callArgs.slice(start)
+  .filter((call) => ["hide_active_panel", "show_active_panel", "inset_active_panel"].includes(call.command)), from);
+const callCount = (page) => page.evaluate(() => window.__callArgs.length);
+async function openApp(page) {
+  await page.fill("#home-address", "https://docs.example.com");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#stage[data-view=panel]");
+  await page.waitForTimeout(200);
+}
+
+test("the menu shrinks the app page instead of hiding it, and closing restores it", async () => {
+  const { page, close, problems } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    const before = await callCount(page);
+    await page.click("#menu-button");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    const opened = await panelCalls(page, before);
+    assert.deepEqual(opened.map((call) => call.command), ["inset_active_panel"], "opening the menu only insets the panel");
+    const { left, right } = opened[0].args;
+    const box = await page.locator("#menu").boundingBox();
+    const area = await page.evaluate(() => document.querySelector(".main").getBoundingClientRect().right);
+    assert.equal(left, 0);
+    assert.ok(right >= Math.ceil(area - box.x), "the inset covers the whole menu");
+    assert.ok(right <= area - box.x + 16, "the inset leaves the rest of the page visible");
+
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#menu", { state: "hidden" });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), mid);
+    const closed = await panelCalls(page, mid);
+    assert.deepEqual(closed.map((call) => call.command), ["inset_active_panel"], "closing the menu does not hide or re-show the page");
+    assert.deepEqual(closed[0].args, { left: 0, right: 0 }, "closing resets the inset");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("switching from the menu to the profile popover keeps the page shrunk without a flash", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.click("#menu-button");
+    await page.waitForTimeout(300);
+    const before = await callCount(page);
+    await page.click("#menu-profile-switch");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    await page.waitForTimeout(300);
+    const calls = await panelCalls(page, before);
+    assert.deepEqual(calls.map((call) => call.command), ["inset_active_panel"], "no reset between the two popovers");
+    assert.ok(calls[0].args.right > 0, "room is left for the profile popover");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).filter((call) => call.command === "inset_active_panel").length >= 2, before);
+    assert.deepEqual((await panelCalls(page, before)).at(-1).args, { left: 0, right: 0 });
+  } finally { await close(); }
+});
+
+test("a window too narrow for the menu falls back to hiding the page", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.setViewportSize({ width: 420, height: 700 });
+    await page.waitForTimeout(150);
+    const before = await callCount(page);
+    await page.click("#menu-button");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    const opened = await panelCalls(page, before);
+    assert.deepEqual(opened.map((call) => call.command), ["hide_active_panel"], "a narrow window hides the page, as before");
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "show_active_panel"), mid);
+    const closed = await panelCalls(page, mid);
+    assert.deepEqual(closed.map((call) => call.command), ["show_active_panel"]);
+  } finally { await close(); }
+});
+
+test("resizing with the menu open recomputes the inset, and widening restores the shrink", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    const before = await callCount(page);
+    await page.click("#menu-button");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
+    await page.setViewportSize({ width: 420, height: 700 });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.waitForFunction((start) => window.__callArgs.slice(start).filter((call) => call.command === "show_active_panel").length >= 1, before);
+    const order = (await panelCalls(page, before)).map((call) => call.command);
+    assert.deepEqual(order, ["inset_active_panel", "hide_active_panel", "inset_active_panel", "show_active_panel"],
+      "inset, then hide when narrow, then inset again and show when wide");
+  } finally { await close(); }
+});
+
+test("a dialog opened from the menu still hides the page, and closing it shows it again", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.click("#menu-button");
+    await page.waitForTimeout(150);
+    const before = await callCount(page);
+    await page.click("#api-settings");
+    await page.waitForSelector("dialog[open]");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
+    const mid = await callCount(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "show_active_panel"), mid);
+    const after = (await panelCalls(page, before)).at(-1);
+    assert.equal(after.command, "show_active_panel");
+  } finally { await close(); }
+});
+
+/* ---------- menu: one Profile row, a tidy order, scrolls on small windows ---------- */
+
+test("the menu has one Profile row with the current name, and the profile popover ends with Manage profiles", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.click("#menu-button");
+    assert.equal(await page.locator("#menu-profiles").count(), 0, "the separate Profiles row is gone");
+    const row = page.locator("#menu-profile-switch");
+    assert.equal((await row.locator("#menu-profile-label").textContent()).trim(), "Profile");
+    assert.ok((await row.locator("#menu-profile-name").textContent()).trim().length > 0, "the current profile name is shown on the right");
+    assert.equal(await row.locator(".menu-chevron").count(), 1, "a chevron marks the submenu");
+    assert.equal(await row.getAttribute("aria-haspopup"), "menu");
+    await row.click();
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    const last = await page.evaluate(() => [...document.querySelectorAll("#profile-pop > [role=menuitem]")].map((item) => item.id));
+    assert.deepEqual(last, ["profile-new", "profile-manage"], "New profile, then Manage profiles last");
+    await page.click("#profile-manage");
+    await page.waitForSelector("#profile-dialog[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-dialog", { state: "hidden" });
+  } finally { await close(); }
+});
+
+test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Escape returns to the menu button", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.click("#menu-button");
+    await page.focus("#menu-profile-switch");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#profile-pop:not([hidden])");
+    assert.ok(await page.evaluate(() => document.activeElement.closest("#profile-pop") !== null), "focus moves into the popover");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#profile-pop", { state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "menu-button");
+  } finally { await close(); }
+});
+
+test("menu order: Home, Add server, Profile | app | Window with Fullscreen | Theme | Connected apps, Updates | Exit, About", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.focus(".card-open");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage[data-view=panel]");
+    await page.waitForTimeout(200);
+    await page.click("#menu-button");
+    const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
+      .filter((node) => node.offsetParent !== null)
+      .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | api-settings menu-update | menu-exit menu-about");
+    assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
+    const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
+    assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
+  } finally { await close(); }
+});
+
+test("a short window keeps the whole menu reachable by scrolling it", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await openApp(page);
+    await page.setViewportSize({ width: 800, height: 360 });
+    await page.click("#menu-button");
+    await page.waitForTimeout(300);
+    const fit = await page.evaluate(() => {
+      const menu = document.querySelector("#menu");
+      const box = menu.getBoundingClientRect();
+      return { bottom: box.bottom, height: innerHeight, scrolls: menu.scrollHeight > menu.clientHeight, overflowY: getComputedStyle(menu).overflowY, overflowX: menu.scrollWidth > menu.clientWidth };
+    });
+    assert.ok(fit.bottom <= fit.height, "the menu stays inside the window");
+    assert.ok(fit.scrolls && fit.overflowY === "auto", "what does not fit scrolls inside the menu");
+    assert.equal(fit.overflowX, false, "no sideways scrolling");
+    await page.focus("#menu-about");
+    assert.ok(await page.evaluate(() => { const item = document.querySelector("#menu-about").getBoundingClientRect(); return item.bottom <= innerHeight + 1; }), "keyboard focus scrolls the last row into view");
   } finally { await close(); }
 });

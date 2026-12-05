@@ -30,6 +30,7 @@ pub fn run() {
             let store = dockpanda_core::Store::new(root.join("state.json"));
             store.load()?;
             app.manage(ActivePanel::default());
+            app.manage(PanelInset::default());
             app.manage(PanelRegistry::default());
             app.manage(native_panels::NativeHost::default());
             let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
@@ -75,6 +76,7 @@ pub fn run() {
             shell_exit,
             hide_active_panel,
             show_active_panel,
+            inset_active_panel,
             list_profiles,
             create_profile,
             list_shortcuts,
@@ -267,9 +269,13 @@ fn open_profile_window(
                             .flatten()
                     })
                 });
-            let (x, y, width, height) = item
-                .map(|item| (item.x, item.y, item.width, item.height))
-                .unwrap_or((0.0, 0.0, default_width, default_height));
+            let (x, y, width, height) = match item {
+                Some(item) => (item.x, item.y, item.width, item.height),
+                None => {
+                    let (x, width) = inset_area(&resize_app, &resize_label, default_width);
+                    (x, 0.0, width, default_height)
+                }
+            };
             if let Ok(webview) = resize_handle.lock() {
                 let bounds = tauri::Rect {
                     position: LogicalPosition::new(x + inset_left, y + inset_top).into(),
@@ -454,9 +460,13 @@ fn reposition_panels(app: &tauri::AppHandle) {
             .contains(&label)
             .then(|| state.layout.get(&label).cloned())
             .flatten();
-        let (x, y, width, height) = item
-            .map(|item| (item.x, item.y, item.width, item.height))
-            .unwrap_or((0.0, 0.0, default_width, default_height));
+        let (x, y, width, height) = match item {
+            Some(item) => (item.x, item.y, item.width, item.height),
+            None => {
+                let (x, width) = inset_area(app, &label, default_width);
+                (x, 0.0, width, default_height)
+            }
+        };
         let _ = webview.set_bounds(tauri::Rect {
             position: tauri::LogicalPosition::new(x + inset_left, y + inset_top).into(),
             size: tauri::LogicalSize::new(width, height).into(),
@@ -478,6 +488,31 @@ fn main_insets(app: &tauri::AppHandle) -> (f64, f64, f64) {
 
 #[derive(Default)]
 struct ActivePanel(std::sync::Mutex<Option<String>>);
+
+/// Room the shell leaves free beside the active panel while one of its popovers is open: the
+/// popover is drawn by the shell page, which native panels sit above. Logical pixels.
+#[derive(Default)]
+struct PanelInset(std::sync::Mutex<Option<PanelInsetState>>);
+
+struct PanelInsetState {
+    label: String,
+    left: f64,
+    right: f64,
+}
+
+/// `(x, width)` of the unplaced panel `label` in the page area: the full width, less the popover
+/// inset when `label` is the active panel the inset was set for.
+fn inset_area(app: &tauri::AppHandle, label: &str, width: f64) -> (f64, f64) {
+    let (left, right) = app
+        .try_state::<PanelInset>()
+        .and_then(|inset| {
+            let inset = inset.0.lock().ok()?;
+            let inset = inset.as_ref().filter(|inset| inset.label == label)?;
+            Some((inset.left, inset.right))
+        })
+        .unwrap_or((0.0, 0.0));
+    dockpanda_core::native::inset_span(0.0, width, left, right)
+}
 
 #[derive(Default)]
 struct PanelRegistry {
@@ -737,6 +772,76 @@ fn show_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<()
         activate_webview(&app, &label)?;
     }
     Ok(())
+}
+
+/// Leaves `left` / `right` logical pixels of the page area free beside the active panel, so a
+/// shell popover can be drawn next to the page instead of over it. Zeros restore the full area.
+/// A panel a dashboard placed keeps its own rectangle.
+#[tauri::command]
+fn inset_active_panel(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    left: Option<f64>,
+    right: Option<f64>,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let label = app
+        .state::<ActivePanel>()
+        .0
+        .lock()
+        .map_err(|_| "Active panel lock poisoned".to_owned())?
+        .clone();
+    let clean = |value: Option<f64>| value.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+    let (left, right) = (clean(left), clean(right));
+    let mut refit = None;
+    if let Ok(mut inset) = app.state::<PanelInset>().0.lock() {
+        *inset = match label {
+            Some(label) if left > 0.0 || right > 0.0 => {
+                refit = Some(label.clone());
+                Some(PanelInsetState { label, left, right })
+            }
+            Some(label) => {
+                refit = Some(label);
+                None
+            }
+            None => None,
+        };
+    }
+    let Some(label) = refit else {
+        return Ok(());
+    };
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return Ok(());
+    };
+    let (placed, visible) = registry
+        .state
+        .lock()
+        .map(|state| {
+            (
+                state.placed.contains(&label),
+                state.panels.get(&label).is_some_and(|panel| panel.visible),
+            )
+        })
+        .unwrap_or((true, false));
+    // A hidden panel takes the inset when it is shown again.
+    if placed || !visible {
+        return Ok(());
+    }
+    if native_panels::is_native(&app, &label) {
+        return native_panels::refit(&app, &label);
+    }
+    let webview = app
+        .get_webview(&label)
+        .ok_or_else(|| "Active page was closed".to_owned())?;
+    let (width, height) = native_panels::page_area(&app)?;
+    let (x, width) = inset_area(&app, &label, width);
+    let (inset_left, inset_top, _) = main_insets(&app);
+    webview
+        .set_bounds(tauri::Rect {
+            position: tauri::LogicalPosition::new(x + inset_left, inset_top).into(),
+            size: tauri::LogicalSize::new(width, height).into(),
+        })
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

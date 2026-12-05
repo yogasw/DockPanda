@@ -79,8 +79,7 @@
     <div data-part="menu" class="popover menu" id="menu" role="menu" aria-label="DockPanda menu" hidden>
       <button class="menu-item" role="menuitem" type="button" id="menu-home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-add-server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Add server</span></button>
-      <button class="menu-item" role="menuitem" type="button" id="menu-profiles"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profiles</span></button>
-      <button class="menu-item" role="menuitem" type="button" id="menu-profile-switch" aria-haspopup="menu"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span id="menu-profile-label">Profile</span><span class="menu-state" id="menu-profile-name"></span></button>
+      <button class="menu-item" role="menuitem" type="button" id="menu-profile-switch" aria-haspopup="menu"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span id="menu-profile-label">Profile</span><span class="menu-state" id="menu-profile-name"></span><svg class="icon menu-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <div id="menu-app-group" hidden>
         <hr class="menu-sep">
         <p class="menu-label" id="menu-app-label">This app</p>
@@ -94,6 +93,7 @@
         <p class="menu-label">Window</p>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-tray"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Close to tray</span><span class="menu-state" id="setting-tray-state">Off</span></button>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-minimized"><svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Start minimized</span><span class="menu-state" id="setting-minimized-state">Off</span></button>
+      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state">Off</span></button>
       </div>
       <div id="menu-theme-group">
         <hr class="menu-sep">
@@ -110,9 +110,8 @@
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
-      <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state">Off</span></button>
-      <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
       <hr class="menu-sep">
+      <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-about"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
     </div>
 
@@ -121,6 +120,7 @@
       <div id="profile-list" role="group" aria-labelledby="profile-pop-label"></div>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="profile-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New profile…</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="profile-manage"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Manage profiles…</span></button>
     </div>
 
     <main data-part="stage" class="stage" id="stage" data-view="start">

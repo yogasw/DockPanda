@@ -3,7 +3,7 @@
 //! the layout and the active panel consistent with it. Every function here
 //! runs on the UI thread (the opener dispatches), like the page panel code.
 
-use super::{main_insets, ActivePanel, PanelRegistry};
+use super::{inset_area, main_insets, ActivePanel, PanelRegistry};
 use dockpanda_api::{PanelAction, PanelDescriptor, PanelKind, PanelLayoutItem, PanelPlacement};
 use dockpanda_core::{native::physical_rect, NativeRect, NativeTarget};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -96,7 +96,7 @@ fn item_rect(app: &tauri::AppHandle, item: &PanelLayoutItem) -> NativeRect {
 }
 
 /// The page area of the main window, in logical pixels.
-fn page_area(app: &tauri::AppHandle) -> Result<(f64, f64), String> {
+pub(super) fn page_area(app: &tauri::AppHandle) -> Result<(f64, f64), String> {
     let main = app
         .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
@@ -227,7 +227,10 @@ fn follow_window_resizes(app: &tauri::AppHandle, panel_id: &str) {
         });
         let rect = match (item, page_area(&app)) {
             (Some(item), _) => item_rect(&app, &item),
-            (None, Ok((width, height))) => native_rect(&app, 0.0, 0.0, width, height),
+            (None, Ok((width, height))) => {
+                let (x, width) = inset_area(&app, &panel_id, width);
+                native_rect(&app, x, 0.0, width, height)
+            }
             (None, Err(_)) => return,
         };
         let _ = host.embedder.set_bounds(&window_id, rect);
@@ -279,13 +282,26 @@ pub(super) fn activate(app: &tauri::AppHandle, panel_id: &str) -> Result<(), Str
         Some(rect) => rect,
         None => {
             let (width, height) = page_area(app)?;
-            native_rect(app, 0.0, 0.0, width, height)
+            let (x, width) = inset_area(app, panel_id, width);
+            native_rect(app, x, 0.0, width, height)
         }
     };
     host.embedder.show(&window_id, rect)?;
     let _ = host.embedder.focus(&window_id);
     *active = Some(panel_id.to_owned());
     Ok(())
+}
+
+/// Moves a visible, unplaced native panel to the page area less the popover inset.
+pub(super) fn refit(app: &tauri::AppHandle, panel_id: &str) -> Result<(), String> {
+    let host = app.state::<NativeHost>();
+    let window_id = host
+        .window_of(panel_id)
+        .ok_or_else(|| "panel_not_found".to_owned())?;
+    let (width, height) = page_area(app)?;
+    let (x, width) = inset_area(app, panel_id, width);
+    host.embedder
+        .set_bounds(&window_id, native_rect(app, x, 0.0, width, height))
 }
 
 /// Hides a panel's view, page or native, without forgetting it.
