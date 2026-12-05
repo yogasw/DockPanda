@@ -32,9 +32,14 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.paths.outputs.docs_only }}
+      verify: ${{ steps.paths.outputs.verify }}
+      rust: ${{ steps.paths.outputs.rust }}
+      sdk: ${{ steps.paths.outputs.sdk }}
+      ux: ${{ steps.paths.outputs.ux }}
       windows: ${{ steps.targets.outputs.windows }}
       android: ${{ steps.targets.outputs.android }}
       ios: ${{ steps.targets.outputs.ios }}
+      emulator: ${{ steps.targets.outputs.emulator }}
       unix_matrix: ${{ steps.targets.outputs.unix_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,29 +47,57 @@ jobs:
           ref: ${{ inputs.candidate_ref || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      # What a pull request touches decides which jobs it needs
+      # (scripts/ci-scope.py, table in docs/project/ci-scope.md). Release and
+      # candidate builds always run everything.
       - id: paths
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          CI_SCOPE: ${{ vars.DOCKPANDA_CI_SCOPE }}
         run: |
           set -euo pipefail
-          docs_only=false
-          if [[ -z "$CANDIDATE_REF" && -n "$BASE_SHA" ]]; then
-            changed=$(git diff --name-only "$BASE_SHA" HEAD)
-            if [[ -n "$changed" ]] && ! grep -qEv '^(docs/.+|README\.md|CONTRIBUTING\.md|AGENTS\.md|CHANGELOG\.md)$' <<< "$changed"; then
-              docs_only=true
+          need="rust sdk ux windows linux macos android emulator ios"
+          if [[ -z "$CANDIDATE_REF" && -n "$BASE_SHA" && "${CI_SCOPE:-auto}" != full ]]; then
+            out=$(git diff --name-only "$BASE_SHA" HEAD | python3 scripts/ci-scope.py)
+            need=$(sed -n 's/^need=//p' <<< "$out")
+            workflows=$(sed -n 's/^workflows=//p' <<< "$out")
+            if [[ -n "$workflows" ]]; then
+              python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+              for f in $workflows; do
+                [[ -f $f ]] && python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$f"
+              done
             fi
           fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-      # .github/build-targets lists the platforms to build (all when missing).
+          echo "Needs: ${need:-nothing}"
+          has() { [[ " $need " == *" $1 "* ]] && echo true || echo false; }
+          rust=$(has rust); sdk=$(has sdk); ux=$(has ux)
+          verify=false; [[ $rust == true || $sdk == true || $ux == true ]] && verify=true
+          docs_only=false; [[ -z "${need// /}" ]] && docs_only=true
+          {
+            echo "need=$need"
+            echo "verify=$verify"
+            echo "rust=$rust"
+            echo "sdk=$sdk"
+            echo "ux=$ux"
+            echo "docs_only=$docs_only"
+          } >> "$GITHUB_OUTPUT"
+      # Platforms to build: scripts/ci-targets.sh (repository variables
+      # DOCKPANDA_PR_TARGETS / DOCKPANDA_RELEASE_TARGETS, else .github/build-targets).
       - id: targets
+        env:
+          DOCKPANDA_PR_TARGETS: ${{ vars.DOCKPANDA_PR_TARGETS }}
+          DOCKPANDA_RELEASE_TARGETS: ${{ vars.DOCKPANDA_RELEASE_TARGETS }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
         run: |
           set -euo pipefail
-          if [[ -f .github/build-targets ]]; then
-            list=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets | grep -v '^$' || true)
-          else
-            list=$'windows\nlinux\nmacos\nandroid\nios'
-          fi
+          if [[ -n "$CANDIDATE_REF" ]]; then mode=release; else mode=pr; fi
+          list=$(bash scripts/ci-targets.sh "$mode")
+          # Only the jobs the changed files need.
+          need=" ${{ steps.paths.outputs.need }} "
+          kept=''
+          for t in $list; do [[ "$need" == *" $t "* ]] && kept+="$t"$'\n'; done
+          list=${kept%$'\n'}
           has() { grep -qx "$1" <<< "$list" && echo true || echo false; }
           unix='[]'
           if [[ $(has linux) == true ]]; then unix=$(jq -c '. + [{"target":"linux","runner":"ubuntu-24.04","bundles":"deb,appimage"}]' <<< "$unix"); fi
@@ -73,6 +106,7 @@ jobs:
             echo "windows=$(has windows)"
             echo "android=$(has android)"
             echo "ios=$(has ios)"
+            echo "emulator=$(has emulator)"
             echo "unix_matrix={\"include\":$unix}"
           } >> "$GITHUB_OUTPUT"
           echo "Building: $(tr '\n' ' ' <<< "$list")"
@@ -87,34 +121,37 @@ jobs:
           ref: ${{ inputs.candidate_ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.verify == 'true'
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: sdk/package-lock.json
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.rust == 'true'
         with:
           shared-key: verify
           prefix-key: ${{ format('v0-rust{0}', inputs.cache_suffix) }}
           cache-on-failure: true
-      - name: Check Rust and SDK
-        if: needs.changes.outputs.docs_only != 'true'
+      - name: Check Rust
+        if: needs.changes.outputs.rust == 'true'
         run: |
           python scripts/stage-version.py
           cargo fmt --all -- --check
           cargo test --locked -p dockpanda-core -p dockpanda-api -p xtask
           cargo clippy --locked -p dockpanda-core -p dockpanda-api -p xtask --all-targets -- -D warnings
+      - name: Check SDK and examples
+        if: needs.changes.outputs.sdk == 'true'
+        run: |
           npm --prefix sdk ci
           npm --prefix sdk test
           npm --prefix examples/add-server-dashboard test
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.ux == 'true'
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('tests/package.json') }}
       - name: Shell UX acceptance
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.ux == 'true'
         env:
           SHELL_UX_SCREENSHOTS: ${{ github.workspace }}/tests/.out/shell-ux
         run: |
@@ -123,14 +160,14 @@ jobs:
           npm --prefix tests exec -- playwright install --with-deps chromium
           PLAYWRIGHT_MODULE="$PWD/tests/node_modules/playwright/index.mjs" node --test tests/shell-ux.spec.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && needs.changes.outputs.docs_only != 'true'
+        if: always() && needs.changes.outputs.ux == 'true'
         with:
           name: shell-ux-screenshots
           path: tests/.out/shell-ux
           if-no-files-found: ignore
           retention-days: 7
       - name: Package SDK
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.sdk == 'true'
         run: |
           mkdir sdk-pkg
           npm pack ./sdk --pack-destination "$PWD/sdk-pkg"
@@ -141,7 +178,7 @@ jobs:
           npm install --offline --ignore-scripts --no-audit --no-fund "${package[0]}"
           node --input-type=module -e 'import { DockPandaClient } from "@dockpanda/sdk"; if (typeof DockPandaClient !== "function") process.exit(1)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.changes.outputs.docs_only != 'true'
+        if: needs.changes.outputs.sdk == 'true'
         with:
           name: dockpanda-sdk
           path: sdk-pkg
@@ -401,7 +438,7 @@ jobs:
 
   android-emulator:
     needs: changes
-    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
+    if: needs.changes.outputs.emulator == 'true' && needs.changes.outputs.docs_only != 'true' && (inputs.candidate_ref != '' || github.base_ref == 'develop')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

@@ -37,6 +37,7 @@ jobs:
           SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BEFORE: ${{ github.event.before }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          DOCKPANDA_RELEASE_TARGETS: ${{ vars.DOCKPANDA_RELEASE_TARGETS }}
         run: |
           set -euo pipefail
           if [[ $EVENT == pull_request ]]; then
@@ -70,7 +71,7 @@ jobs:
                 [[ "$(cat "$folder/tree")" == "$tree" && "$(cat "$folder/version")" == "$version" ]]; then
                 artifact_names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --paginate \
                   --jq '.artifacts[] | select(.expired == false) | .name')
-                wanted=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' .github/build-targets 2>/dev/null | grep -Ex 'windows|linux|macos|android' || printf 'windows\nlinux\nmacos\nandroid\n')
+                wanted=$(bash scripts/ci-targets.sh release | grep -Ex 'windows|linux|macos|android' || true)
                 required_names=$( (sed 's/^/dockpanda-/' <<< "$wanted"; echo dockpanda-sdk) | sort -u)
                 missing=$(comm -23 <(sort <<< "$required_names") <(sort <<< "$artifact_names"))
                 if [[ -n "$missing" ]]; then
@@ -127,4 +128,5 @@ jobs:
           DOCKPANDA_GEMINI_MODEL: ${{ vars.DOCKPANDA_GEMINI_MODEL }}
           VERSION: ${{ needs.preflight.outputs.version }}
           RUN: ${{ needs.preflight.outputs.candidate || github.run_id }}
+          DOCKPANDA_RELEASE_TARGETS: ${{ vars.DOCKPANDA_RELEASE_TARGETS }}
         run: bash scripts/release-publish.sh
