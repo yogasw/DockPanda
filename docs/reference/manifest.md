@@ -180,8 +180,22 @@ What a setting *does* is wired separately, in a small registry in the shell keye
 
 ### The editor
 
-The JSON view of the editor completes from the same schema: typing a quote at a key position (or pressing Ctrl+Space) lists the keys that are valid there and not yet used, with their title and description; after a key, and in arrays, it lists `enum` values, `true` and `false` for toggles and `examples`. Use the arrow keys to move, Tab or Enter to accept and Escape to close the list. Hovering a key shows its description. After each edit the manifest is checked with `POST /v1/manifests/validate` and every JSON pointer in the result is marked on its line in the gutter.
+**Autosave.** The **Edit manifest** dialog has no Save button: changes apply as you edit, and the dialog never closes on its own. A switch or a select saves at once; a text or number field saves 400 ms after the last keystroke; the JSON view saves 800 ms after the last keystroke, and only when the text parses and passes validation. Half-typed JSON shows a calm **Typing…** and later **Invalid: …** with the first problem; it is never saved, and the last good manifest stays in force. Saves run one at a time and the newest edit wins. A pending valid change is also saved when a field loses focus, when you switch between **Form** and **JSON**, and when you close the dialog. The line under the editor reads **Saved**, **Saving…**, **Typing…** or **Invalid: …**. Use **Close** (or Escape) when you are done.
+
+**The form** groups fields by section; the switches of a section sit together in one list, each with its help text under the label. Every control can be reached and changed with the keyboard.
+
+**The JSON view** completes from the same schema: typing a quote at a key position lists the keys that are valid there and not yet used, with their title and description; typing a colon, or a quote after one, lists `enum` values, `true` and `false` for toggles and `examples`. The list opens by itself; Ctrl+Space opens it on demand. Use the arrow keys to move, Tab or Enter to accept and Escape to close the list. Hovering a key shows its description. After each edit the manifest is checked with `POST /v1/manifests/validate` and every JSON pointer in the result is marked on its line in the gutter. A key the manifest does not have reads `<path>: not a manifest field`, for example when an engine setting name was typed by mistake.
+
+The view also edits like a small code editor, with no dependency:
+
+| Key | Does |
+|---|---|
+| Enter | Keeps the indentation of the line; adds one level after `{` or `[`; splits `{|}` over three lines |
+| Tab, Shift+Tab | Indent or outdent the line, or every selected line (Shift+Tab on a line with nothing to remove moves focus on) |
+| `{` `[` `"` | Closes the bracket or quote; typing the closing character steps over it; over a selection it wraps the selection |
+| Backspace | Between an empty pair (`{}`, `[]`, `""`) removes both characters |
+| Ctrl+Shift+F, **Format** | Reformats the JSON with two spaces (says why when the text does not parse) |
 
 ## In the shell
 
-**Add server → Advanced: manifest** shows the manifest as a form generated from the schema, or as JSON with live validation, and a template picker. The simple fields above it stay in sync: change the name or a switch and the manifest updates; edit the manifest and the fields follow. A shortcut's **⋯ → Edit manifest** opens the same editor. When the app opens, the shell applies `display` (fullscreen, address bar, auto-hide sidebar and header with hover reveal), the app's `theme`, and its shortcut keys.
+**Add server → Advanced: manifest** shows the manifest as a form generated from the schema, or as JSON with live validation, and a template picker. The simple fields above it stay in sync: change the name or a switch and the manifest updates; edit the manifest and the fields follow. A shortcut's **⋯ → Edit manifest** opens the same editor, which saves as you edit. When the app opens, the shell applies `display` (fullscreen, address bar, auto-hide sidebar and header with hover reveal), the app's `theme`, and its shortcut keys.

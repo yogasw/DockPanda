@@ -1440,35 +1440,28 @@ $("#manifest-template").addEventListener("change", (event) => {
 
 /* Edit manifest (three-dot menu): the whole manifest of one app */
 const manifestDialog = $("#manifest-dialog");
-const editSave = $("#manifest-save");
 let editing = null;
 async function openManifestDialog(item, trigger) {
+  if (editEditor) await editEditor.flush(); // a change from the last session of this dialog is stored first
   editing = item;
-  editSave.disabled = true;
   editEditor.clear();
   $("#manifest-title").textContent = `Edit manifest: ${item.name}`;
-  void openDialog(manifestDialog, trigger, editSave);
-  try {
-    editEditor.setValue(await invoke("get_manifest", { id: item.id }));
-    editSave.disabled = false;
-  } catch (error) { editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
+  void openDialog(manifestDialog, trigger, $("#manifest-edit-editor .me-tab"));
+  try { editEditor.setValue(await invoke("get_manifest", { id: item.id })); }
+  catch (error) { editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
 }
-$("#manifest-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
+/** Autosave target: every change goes straight to the app; the dialog stays open. */
+async function saveEditedManifest(manifest) {
   if (!editing) return;
-  const checked = await editEditor.check();
-  if (!checked) return;
-  editSave.disabled = true;
-  try {
-    await invoke("set_manifest", { id: editing.id, manifest: checked.value });
-    state.profiles = await invoke("list_profiles");
-    await loadShortcuts();
-    manifestDialog.close();
-    toast("Manifest saved.", "ok");
-  } catch (error) { editSave.disabled = false; editEditor.status.textContent = messageOf(error); editEditor.status.classList.add("is-error"); }
-});
-$("#manifest-cancel").addEventListener("click", () => manifestDialog.close());
-$("#manifest-edit-cancel").addEventListener("click", () => manifestDialog.close());
+  await invoke("set_manifest", { id: editing.id, manifest });
+  state.profiles = await invoke("list_profiles");
+  await loadShortcuts();
+}
+async function closeManifestDialog() { await editEditor.flush(); manifestDialog.close(); }
+$("#manifest-form").addEventListener("submit", (event) => { event.preventDefault(); void editEditor.flush(); });
+$("#manifest-cancel").addEventListener("click", () => void closeManifestDialog());
+$("#manifest-close").addEventListener("click", () => void closeManifestDialog());
+manifestDialog.addEventListener("close", () => { if (editEditor) void editEditor.flush(); }); // Escape closes it too
 
 /** The editors are generated from the manifest schema the host serves (the same file the docs describe). */
 async function startManifestEditors() {
@@ -1479,7 +1472,7 @@ async function startManifestEditors() {
     schema, validate: validateRemote, jsonId: "manifest-json", statusId: "manifest-status", prefix: "add",
     onChange: (value) => { state.draft = value; state.manifestTouched = true; formFromDraft(value); },
   });
-  editEditor = createManifestEditor($("#manifest-edit-editor"), { schema, validate: validateRemote, jsonId: "manifest-edit-json", statusId: "manifest-edit-status", prefix: "edit" });
+  editEditor = createManifestEditor($("#manifest-edit-editor"), { schema, validate: validateRemote, jsonId: "manifest-edit-json", statusId: "manifest-edit-status", prefix: "edit", autosave: saveEditedManifest });
 }
 
 /* ---------- start ---------- */

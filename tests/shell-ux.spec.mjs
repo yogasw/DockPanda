@@ -822,12 +822,12 @@ test("Advanced: manifest stays in sync with the simple fields and validates live
     await page.waitForFunction(() => document.querySelector("#server-name").value === "Renamed");
     assert.equal(await page.isChecked("#server-fullscreen"), true);
     assert.equal(await page.isChecked("#server-address"), false);
-    await page.waitForFunction(() => /unknown key/.test(document.querySelector("#manifest-status").textContent));
+    await page.waitForFunction(() => /\/x-future: not a manifest field/.test(document.querySelector("#manifest-status").textContent));
     await shot(page, "manifest-add-dark-desktop");
 
     // Problems come with their JSON pointer; broken JSON says so; Save & open refuses.
     await page.fill("#manifest-json", JSON.stringify({ name: "x", url: "https://board.example.com", display: { sidebar: true }, shortcuts: [{ key: "Ctrl+R", action: "explode" }] }));
-    await page.waitForFunction(() => /\/display\/sidebar: unknown field/.test(document.querySelector("#manifest-status").textContent));
+    await page.waitForFunction(() => /\/display\/sidebar: not a manifest field/.test(document.querySelector("#manifest-status").textContent));
     assert.match(await page.textContent("#manifest-status"), /\/shortcuts\/0\/action/);
     await page.fill("#manifest-json", "{ nope");
     await page.waitForFunction(() => /Not valid JSON/.test(document.querySelector("#manifest-status").textContent));
@@ -918,15 +918,23 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
 
     manifest.shortcuts = [{ key: "Ctrl+R", action: "explode" }];
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
-    await page.waitForFunction(() => /\/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
-    await page.click("#manifest-save");
-    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "an invalid manifest is not saved");
+    await page.waitForFunction(() => /^Invalid: \/shortcuts\/0\/action/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
+    await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+    assert.equal(await page.evaluate(() => window.__calls.filter((call) => call === "set_manifest").length), 0, "an invalid manifest is never saved");
+    await openMenu(page);
+    await page.click("#menu-manifest");
+    await page.waitForSelector("#manifest-dialog[open]");
+    await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
 
     manifest.shortcuts = [{ key: "Alt+K", action: "focusAddress" }];
     manifest.display.autoHideHeader = true;
     manifest.theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
     await page.fill("#manifest-edit-json", JSON.stringify(manifest));
-    await page.click("#manifest-save");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true, "the dialog stays open after a save");
+    await page.click("#manifest-close");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
     // The app's own theme applies while it is focused and goes away when the app does.
@@ -1006,7 +1014,8 @@ test("the Edit manifest form is generated from the schema, and a new schema fiel
     // A field the host knows nothing about is still stored and shown (unknown fields use a JSON editor).
     await page.click('#manifest-dialog .me-tab[data-tab="form"]');
     await page.fill('#manifest-edit-editor .sf-group[data-group="other"] textarea', '{ "x-note": { "a": 1 } }');
-    await page.click("#manifest-save");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     await page.waitForFunction(() => document.body.classList.contains("autohide-sidebar"));
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
@@ -1055,7 +1064,8 @@ test("chrome and zoom keys are in the generated form with help text, and default
     // The stored-only keys round trip through Save.
     await page.uncheck("#sf-edit-display-hidePanelIcons");
     await page.uncheck("#sf-edit-window-pinchZoom");
-    await page.click("#manifest-save");
+    await page.waitForFunction(() => /^Saved/.test(document.querySelector("#manifest-edit-status").textContent));
+    await page.click("#manifest-close");
     await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === "Docs").manifest);
     assert.equal(stored.display.hidePanelIcons, false);
@@ -1137,7 +1147,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     assert.match(await page.textContent("#manifest-edit-json-pop .me-opt small"), /How the app is presented/);
     await shot(page, "manifest-complete-light-desktop");
     await page.keyboard.press("Tab");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": ');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": }');
 
     // Keys already used are not offered again.
     await page.keyboard.type('{"fullscreen": true, "');
@@ -1152,7 +1162,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     assert.deepEqual(await options(page), ["true", "false"]);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": {"addressBar": false');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"display": {"addressBar": false}}');
 
     // Enum values.
     await typeJson(page, '{"theme": {"mode": "');
@@ -1161,7 +1171,7 @@ test("the manifest editor completes keys and enum values from the schema, and sh
     await page.keyboard.type("da");
     assert.deepEqual(await options(page), ["dark"]);
     await page.keyboard.press("Enter");
-    assert.equal(await page.inputValue("#manifest-edit-json"), '{"theme": {"mode": "dark"');
+    assert.equal(await page.inputValue("#manifest-edit-json"), '{"theme": {"mode": "dark"}}');
 
     // Action examples inside a shortcut entry.
     await typeJson(page, '{"shortcuts": [{"key": "Ctrl+R", "action": "');
@@ -1192,7 +1202,7 @@ test("invalid fields are marked on their line from the validator's JSON pointer"
     const marks = await page.evaluate(() => [...document.querySelectorAll("#manifest-dialog .me-mark")].map((mark) => [Number(mark.dataset.line), mark.title]));
     const byLine = new Map(marks);
     assert.match(byLine.get(4), /\/shortcuts\/0\/action/, "the action error is on its own line");
-    assert.match(byLine.get(6), /\/display\/sidebar: unknown field/);
+    assert.match(byLine.get(6), /\/display\/sidebar: not a manifest field/);
     await shot(page, "manifest-errors-dark-desktop");
     await page.fill("#manifest-edit-json", text.replace("explode", "reload").replace('"sidebar"', '"autoHideSidebar"'));
     await page.waitForFunction(() => document.querySelectorAll("#manifest-dialog .me-mark").length === 0);
@@ -1546,4 +1556,192 @@ test("F11 is plain fullscreen when nothing can be hidden", async () => {
     await page.keyboard.press("F11");
     await page.waitForFunction(() => document.querySelector("#fullscreen").getAttribute("aria-checked") === "true");
   } finally { await close(); }
+});
+
+/* ---------- autosave and the JSON editor's editing helpers ---------- */
+
+const setCalls = (page) => page.evaluate(() => window.__calls.filter((call) => call === "set_manifest").length);
+const editStatus = (page) => page.textContent("#manifest-edit-status");
+/** Waits until `count` saves reached the host and the status line says Saved. */
+const savedTimes = (page, count) => page.waitForFunction((n) => window.__calls.filter((call) => call === "set_manifest").length >= n && /^Saved/.test(document.querySelector("#manifest-edit-status").textContent), count);
+const storedManifest = (page, name) => page.evaluate((who) => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.find((item) => item.name === who)?.manifest ?? null, name);
+
+test("Edit manifest saves by itself: toggles at once, text after a pause, and the dialog never closes on save", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close, problems } = await open({ scheme, hash: "#seed" });
+    try {
+      await openEdit(page);
+      assert.equal(await page.locator("#manifest-save, #manifest-edit-cancel").count(), 0, "no Save or Cancel");
+      assert.deepEqual(await page.locator("#manifest-dialog .dlg-actions button").allTextContents(), ["Close"], "a single Close");
+      assert.match(await page.textContent("#manifest-edit-note"), /Changes apply as you edit/);
+      assert.equal(await setCalls(page), 0, "opening the dialog saves nothing");
+
+      await page.setChecked("#sf-edit-display-autoHideSidebar", true);
+      await savedTimes(page, 1);
+      assert.equal((await storedManifest(page, "Docs")).display.autoHideSidebar, true, "a toggle is stored at once");
+      assert.equal(await page.evaluate(() => document.querySelector("#manifest-dialog").open), true);
+
+      await page.fill("#sf-edit-name", "Docs two");
+      assert.equal(await editStatus(page), "Typing…");
+      assert.equal(await setCalls(page), 1, "text waits for a pause after the last keystroke");
+      await savedTimes(page, 2);
+      assert.equal((await storedManifest(page, "Docs two")).name, "Docs two");
+      await shot(page, `manifest-autosave-${scheme}-desktop`);
+
+      // Closing flushes a change that is still waiting.
+      await page.fill("#sf-edit-name", "Docs three");
+      await page.click("#manifest-close");
+      await page.waitForFunction(() => !document.querySelector("#manifest-dialog").open);
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem("dockpanda-preview")).shortcuts.some((item) => item.name === "Docs three"));
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  }
+});
+
+test("the JSON view never saves half-typed text, shows Typing… then Invalid, and saves once it is valid", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const manifest = JSON.parse(await page.inputValue("#manifest-edit-json"));
+    await page.fill("#manifest-edit-json", '{"name": "Docs", ');
+    assert.equal(await editStatus(page), "Typing…");
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-edit-status").classList.contains("is-error")), false, "no red flash while typing");
+    await page.waitForFunction(() => /^Invalid: /.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await page.evaluate(() => document.querySelector("#manifest-edit-status").classList.contains("is-error")), true);
+    await shot(page, "manifest-invalid-light-desktop");
+
+    manifest.name = "Docs json";
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    assert.equal(await editStatus(page), "Typing…");
+    await savedTimes(page, 1);
+    assert.equal(await setCalls(page), 1, "only the valid text was saved");
+    assert.equal((await storedManifest(page, "Docs json")).name, "Docs json");
+
+    // A pending valid change is flushed when the view changes, before the 800 ms pause is over.
+    manifest.name = "Docs json two";
+    await page.fill("#manifest-edit-json", JSON.stringify(manifest));
+    await page.click('#manifest-dialog .me-tab[data-tab="form"]');
+    await page.waitForFunction(() => window.__calls.filter((call) => call === "set_manifest").length >= 2, null, { timeout: 600 });
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the JSON editor keeps indentation, indents with Tab, closes brackets and quotes and removes pairs", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    const caret = () => page.evaluate((id) => document.querySelector(id).selectionStart, area);
+    await page.click(area);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+
+    await page.keyboard.type("{");
+    assert.equal(await page.inputValue(area), "{}", "a brace closes itself");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), "{\n  \n}", "{|} splits onto three lines with one extra level");
+    assert.equal(await caret(), 4);
+    await page.keyboard.type('"name": "Docs",');
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n}', "quotes close and are typed over");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  \n}', "Enter keeps the indentation");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n    \n}');
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  \n}');
+
+    await page.keyboard.type('"shortcuts": [');
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  "shortcuts": []\n}');
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{\n  "name": "Docs",\n  "shortcuts": [\n    \n  ]\n}', "[|] splits too");
+
+    // Backspace between an empty pair removes both.
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type('{"');
+    assert.equal(await page.inputValue(area), '{""}');
+    await page.keyboard.press("Backspace");
+    assert.equal(await page.inputValue(area), "{}");
+    await page.keyboard.press("Backspace");
+    assert.equal(await page.inputValue(area), "");
+
+    // Tab and Shift+Tab work on a whole selection.
+    await page.fill(area, '{\n"a": 1,\n"b": 2\n}');
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue(area), '  {\n  "a": 1,\n  "b": 2\n  }');
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.inputValue(area), '{\n"a": 1,\n"b": 2\n}');
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("Format and Ctrl+Shift+F reformat the JSON with two spaces, and say why when they cannot", async () => {
+  const { page, close } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    const pretty = '{\n  "name": "Docs",\n  "display": {\n    "addressBar": true\n  }\n}';
+    await page.fill(area, '{"name":"Docs","display":{"addressBar":true}}');
+    await page.click("#manifest-edit-json-format");
+    assert.equal(await page.inputValue(area), pretty);
+    await page.fill(area, '{"name":"Docs","display":{"addressBar":true}}');
+    await page.focus(area);
+    await page.keyboard.press("Control+Shift+F");
+    assert.equal(await page.inputValue(area), pretty, "the shortcut does the same");
+    await page.fill(area, '{ "name": ');
+    await page.click("#manifest-edit-json-format");
+    assert.match(await editStatus(page), /^Invalid: Cannot format/);
+    assert.equal(await page.inputValue(area), '{ "name": ', "a text that does not parse is left alone");
+  } finally { await close(); }
+});
+
+test("the completion list opens by itself in key position and after a colon, and an unknown key reads 'not a manifest field'", async () => {
+  const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    const area = "#manifest-edit-json";
+    await page.click(area);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type('{"theme": {"');
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.ok((await options(page)).includes("mode"), "a quote in key position opens the keys by itself");
+    await page.keyboard.type('mode"');
+    await page.keyboard.type(":");
+    await page.waitForSelector("#manifest-edit-json-pop:not([hidden])");
+    assert.deepEqual(await options(page), ["light", "dark", "system"], "a colon opens the enum values by itself");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.inputValue(area), '{"theme": {"mode":"light"}}');
+
+    // A setting that lives in the engine, typed as if it were a manifest field.
+    const manifest = JSON.parse('{"name":"Docs","url":"https://docs.example.com","display":{"sidebar":true}}');
+    await page.fill(area, JSON.stringify(manifest));
+    await page.waitForFunction(() => /^Invalid: /.test(document.querySelector("#manifest-edit-status").textContent));
+    assert.equal(await editStatus(page), "Invalid: /display/sidebar: not a manifest field");
+    assert.equal(await setCalls(page), 0);
+    await page.waitForFunction(() => /not a manifest field/.test(document.querySelector("#manifest-dialog .me-mark")?.title ?? ""));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("the autosaving dialog fits a narrow window in both themes without horizontal scrolling", async () => {
+  for (const scheme of SCHEMES) {
+    const { page, close } = await open({ viewport: "mobile", scheme, hash: "#seed" });
+    try {
+      await openEdit(page);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.locator("#manifest-edit-editor .sf-toggles").first().scrollIntoViewIfNeeded();
+      await shot(page, `manifest-form-${scheme}-mobile`);
+      await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+      const box = await page.locator("#manifest-close").boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390, "Close stays inside the window");
+      assert.equal(await page.evaluate(() => { const dialog = document.querySelector("#manifest-dialog"); return dialog.scrollWidth <= dialog.clientWidth; }), true);
+      await shot(page, `manifest-json-${scheme}-mobile`);
+    } finally { await close(); }
+  }
 });

@@ -670,7 +670,7 @@ textarea.code { width: 100%; box-sizing: border-box; font-family: ui-monospace, 
 textarea.code:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .advanced > summary { cursor: pointer; font-weight: 600; font-size: var(--text-sm); padding: var(--space-1) 0; }
 .advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.manifest-status { white-space: pre-line; overflow-wrap: anywhere; }
+.manifest-status { white-space: pre-line; overflow-wrap: anywhere; min-height: 1.45em; }
 .manifest-status.is-ok { color: var(--muted); }
 /* An app can hide the rail and the header. A thin strip (--edge-peek) stays so the pointer can reach it;
    --rail-w, --bar-h and --toolbar-h follow, and the shell reports the measured values to the host,
@@ -691,12 +691,23 @@ body.autohide-sidebar:not(.reveal-sidebar) .rail > *, body.autohide-header:not(.
 .me-tabs { align-self: flex-start; }
 .me-form { display: flex; flex-direction: column; gap: var(--space-3); max-height: min(52vh, 460px); overflow: auto; padding-right: var(--space-1); }
 .sf-group, .sf-sub { margin: 0; padding: var(--space-2) var(--space-3) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; }
-.sf-sub { border: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.sf-sub { border: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .sf-group > legend { padding: 0 var(--space-1); font-size: var(--text-sm); font-weight: 700; color: var(--muted); }
-.sf-group { display: flex; flex-direction: column; gap: var(--space-2); }
+.sf-group { display: flex; flex-direction: column; gap: var(--space-3); }
 .sf-field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.sf-label { display: flex; flex-direction: column; font-size: var(--text-sm); }
-.sf-label small, .sf-toggle small { color: var(--muted); font-weight: 400; }
+.sf-label { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.sf-label small, .sf-toggle small { color: var(--muted); font-weight: 400; line-height: 1.35; }
+/* Switches of a section sit together as one list: label and help text on the left, the switch on the right. */
+.sf-toggles { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.sf-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); padding: var(--space-2) var(--space-3); min-height: var(--control); font-size: var(--text-sm); }
+.sf-toggle + .sf-toggle { border-top: 1px solid var(--border); }
+.sf-toggle > span { gap: 2px; min-width: 0; }
+.sf-toggle input[role="switch"] { flex: none; margin-top: 2px; }
+.sf-toggle:focus-within { background: var(--accent-soft); }
+.sf-toggle:first-child { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.sf-toggle:last-child { border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.sf-toggle:only-child { border-radius: var(--radius-sm); }
+input[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sf-field input[type="text"], .sf-field input[type="number"], .sf-field select { width: 100%; box-sizing: border-box; min-height: var(--control); padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font: inherit; }
 .sf-field input:focus-visible, .sf-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sf-row { display: flex; gap: var(--space-2); align-items: center; }
@@ -715,4 +726,6 @@ textarea.code.is-invalid { border-color: var(--danger); }
 .me-opt { display: flex; flex-direction: column; padding: 4px var(--space-2); border-radius: 6px; cursor: pointer; font-size: 13px; }
 .me-opt small { color: var(--muted); font-size: 12px; }
 .me-opt[aria-selected="true"] { background: var(--accent-soft); }
-.me-hint { min-height: 1.3em; margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.me-tools { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.me-hint { flex: 1; min-width: 0; min-height: 1.3em; margin: 0; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
+.me-format { flex: none; }
