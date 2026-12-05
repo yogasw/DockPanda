@@ -221,6 +221,12 @@ impl PersistedState {
         })
     }
 
+    /// The grant of a web origin, if the user allowed it.
+    pub fn grant_for_origin(&self, raw_origin: &str) -> Option<&Grant> {
+        let origin = normalize_origin(raw_origin).ok()?;
+        self.grants.iter().find(|g| g.origin == origin)
+    }
+
     /// Records a use. Returns true when the stored value changed enough to be
     /// worth saving (at most once a minute per grant).
     pub fn touch_grant(&mut self, origin: &str, now: u64) -> bool {

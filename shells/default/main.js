@@ -7,6 +7,7 @@
 
 import { actionFor } from "./manifest.js";
 import { chromeState, f11Action, HINT_TEXT } from "./chrome-state.js";
+import { scopeAsks, scopeSummary } from "./scopes.js";
 import { createManifestEditor } from "./schema-editor.js";
 import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
@@ -879,7 +880,8 @@ function renderGrants() {
     el("span", { class: "grant-info" },
       el("strong", { text: grant.name }),
       el("small", { text: grantWhere(grant), title: grant.origin }),
-      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" })),
+      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" }),
+      ...(grant.scopes?.length ? [el("small", { text: scopeSummary(grant.scopes) })] : [])),
     el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Disconnect ${grant.name}`, onclick: () => revokeGrant(grant) }, "Disconnect"))));
 }
 async function revokeGrant(grant) {
@@ -937,6 +939,13 @@ const connectDialog = $("#connect-dialog");
 const connectStatus = $("#connect-status");
 let connectRequest = null;
 let connectTimer;
+/** The extra permissions an app asks for show as additional lines of the "it will be able to" list. */
+function renderConnectScopes(scopes) {
+  const list = $("#connect-dialog .connect-can");
+  list.querySelectorAll(".connect-scope").forEach((item) => item.remove());
+  const check = list.querySelector("li svg");
+  list.append(...scopeAsks(scopes).map((text) => el("li", { class: "connect-scope", "data-part": "connect-scope" }, check.cloneNode(true), text)));
+}
 function showConnect(prompt) {
   if (!prompt || (connectRequest && connectRequest.requestId === prompt.requestId)) return;
   connectRequest = prompt;
@@ -945,6 +954,7 @@ function showConnect(prompt) {
   icon.style.setProperty("--tile-h", hueOf(prompt.origin));
   $("#connect-title").textContent = `${prompt.name} wants to connect`;
   $("#connect-origin").textContent = prompt.local ? "A program on this computer" : prompt.origin;
+  renderConnectScopes(prompt.scopes);
   setStatus(connectStatus, "");
   $("#connect-allow").disabled = false;
   $("#connect-deny").disabled = false;

@@ -274,6 +274,21 @@ mod tests {
             call(&router, "POST", &path, &scoped).await.0,
             StatusCode::ACCEPTED
         );
+        // A page holding the master token (the dashboard bridge) is held to its origin's scopes.
+        let bridge_plain = [MASTER, ("origin", "https://plain.example.com")];
+        assert_eq!(
+            call(&router, "GET", "/v1/installed-apps", &bridge_plain)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let bridge_scoped = [MASTER, ("origin", "https://scoped.example.com")];
+        assert_eq!(
+            call(&router, "GET", "/v1/installed-apps", &bridge_scoped)
+                .await
+                .0,
+            StatusCode::OK
+        );
         // The scoped token is still bound to its own origin.
         let stolen = [
             ("authorization", "Bearer scoped-token"),

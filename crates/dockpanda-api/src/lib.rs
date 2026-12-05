@@ -511,26 +511,36 @@ fn authorized(headers: &HeaderMap, state: &ApiState) -> bool {
     caller(headers, state).is_some()
 }
 
-/// Refuses a caller whose grant lacks `scope`. The master token has every
-/// scope. Call after [`authorized`].
+/// Refuses a caller whose grant lacks `scope`. Call after [`authorized`].
+///
+/// A grant token is checked against its own grant. The master token is
+/// accepted from a local script (no `Origin`), but a browser page that holds it
+/// (the dashboard bridge hands it to a connected origin) is held to the scopes
+/// of that origin's grant, so a dashboard cannot skip the user's answer.
 fn scope_rejection(headers: &HeaderMap, state: &ApiState, scope: &str) -> Option<Response> {
     let token = bearer(headers)?;
-    if state
+    let origin = request_origin(headers);
+    let is_master = state
         .token
         .read()
-        .is_ok_and(|master| !master.is_empty() && token == master.as_str())
-    {
-        return None;
-    }
-    let allowed = state
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.load().ok())
-        .is_some_and(|data| {
-            data.grant_for_token(token, request_origin(headers))
-                .is_some_and(|grant| grant.has_scope(scope))
-        });
+        .is_ok_and(|master| !master.is_empty() && token == master.as_str());
+    let allowed = if is_master && origin.is_none() {
+        true
+    } else {
+        state
+            .store
+            .lock()
+            .ok()
+            .and_then(|store| store.load().ok())
+            .is_some_and(|data| {
+                let grant = if is_master {
+                    origin.and_then(|o| data.grant_for_origin(o))
+                } else {
+                    data.grant_for_token(token, origin)
+                };
+                grant.is_some_and(|grant| grant.has_scope(scope))
+            })
+    };
     (!allowed).then(|| {
         error(
             StatusCode::FORBIDDEN,
