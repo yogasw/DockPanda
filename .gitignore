@@ -3,3 +3,7 @@ node_modules/
 .DS_Store
 
 /crates/dockpanda-host/gen/
+
+# Shell UX test output and installed test dependencies
+tests/.out/
+tests/node_modules/

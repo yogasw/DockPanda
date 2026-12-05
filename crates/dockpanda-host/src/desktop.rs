@@ -193,6 +193,9 @@ fn open_profile_window(
         .on_new_window(move |url, _features| {
             route_new_window(&new_window_handle, &new_window_label, url)
         });
+    // Every panel reports `new Notification(...)` to `/v1/events`; the page
+    // still gets its own Notification (see `route_new_window`).
+    let builder = builder.initialization_script(dockpanda_api::NOTIFICATION_SHIM);
     // Only a dashboard page whose origin has a grant gets the bridge: the script
     // checks `location.origin` itself, so a redirect to another site loses it.
     let builder = match app.try_state::<dockpanda_api::ApiServer>() {
@@ -427,6 +430,25 @@ fn record_title(app: &tauri::AppHandle, label: &str, title: &str) {
     }
 }
 
+/// Forwards a page notification to `/v1/events` subscribers.
+fn record_notification(app: &tauri::AppHandle, label: &str, title: &str, body: &str) {
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    let profile_id = {
+        let Ok(state) = registry.state.lock() else {
+            return;
+        };
+        let Some(panel) = state.panels.get(label) else {
+            return;
+        };
+        panel.profile_id
+    };
+    if let Some(api) = app.try_state::<dockpanda_api::ApiServer>() {
+        api.emit_panel_notification(label, profile_id, title, body);
+    }
+}
+
 /// `window.open` and `target=_blank` never leave DockPanda. With a client on
 /// `/v1/events` the request becomes a `panel.newWindow` event and the client
 /// decides; otherwise the page opens as a new panel in the same profile.
@@ -436,6 +458,12 @@ fn route_new_window(
     url: tauri::Url,
 ) -> tauri::webview::NewWindowResponse<tauri::Wry> {
     use tauri::webview::NewWindowResponse;
+    // The notification shim reports through `window.open` with a private
+    // scheme. It is consumed here and never opens a window.
+    if let Some((title, body)) = dockpanda_api::parse_notification_report(url.as_str()) {
+        record_notification(app, label, &title, &body);
+        return NewWindowResponse::Deny;
+    }
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return NewWindowResponse::Deny;
     }
@@ -1264,7 +1292,11 @@ fn create_native_shortcut(
 #[tauri::command]
 fn shell_fullscreen(window: tauri::Webview, enabled: Option<bool>) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
-    set_workspace_fullscreen(window.app_handle(), enabled)
+    let actual = set_workspace_fullscreen(window.app_handle(), enabled)?;
+    if let Some(api) = window.app_handle().try_state::<dockpanda_api::ApiServer>() {
+        api.emit_window_fullscreen(actual);
+    }
+    Ok(actual)
 }
 
 fn set_workspace_fullscreen(app: &tauri::AppHandle, enabled: Option<bool>) -> Result<bool, String> {

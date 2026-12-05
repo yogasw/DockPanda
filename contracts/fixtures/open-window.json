@@ -1,0 +1,10 @@
+{
+  "description": "Open a URL in the default profile.",
+  "steps": [
+    {
+      "sdk": { "call": "open", "args": [{ "url": "https://example.com" }] },
+      "request": { "method": "POST", "path": "/v1/windows", "body": { "url": "https://example.com" } },
+      "response": { "status": 201, "body": { "windowId": "win-test", "profile": "default" } }
+    }
+  ]
+}

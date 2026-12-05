@@ -1,0 +1,20 @@
+{
+  "description": "A panel action returns the panel descriptor.",
+  "steps": [
+    {
+      "sdk": { "call": "panels.focus", "args": ["win-1"] },
+      "request": { "method": "POST", "path": "/v1/panels/win-1/actions", "body": { "action": "focus" } },
+      "response": {
+        "status": 200,
+        "body": {
+          "panelId": "win-1",
+          "url": "https://example.com/",
+          "profileId": "$uuid",
+          "profile": "default",
+          "visible": true,
+          "title": ""
+        }
+      }
+    }
+  ]
+}
