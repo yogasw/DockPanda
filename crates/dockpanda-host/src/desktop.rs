@@ -28,7 +28,20 @@ pub fn run() {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let store = dockpanda_core::Store::new(root.join("state.json"));
-            store.load()?;
+            let startup = store.load()?;
+            // The Windows build starts without its frame (tauri.windows.conf.json) and the shell draws the
+            // title bar. "Use system title bar" puts the native one back; the window exists by now, so a
+            // change of the setting takes effect the next time DockPanda starts.
+            #[cfg(windows)]
+            {
+                if startup.settings.system_title_bar {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.set_decorations(true);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = &startup;
             app.manage(ActivePanel::default());
             app.manage(PanelInset::default());
             app.manage(PanelRegistry::default());
@@ -75,6 +88,7 @@ pub fn run() {
             active_panel_zoom,
             reset_active_zoom,
             shell_fullscreen,
+            shell_window,
             shell_exit,
             hide_active_panel,
             show_active_panel,
@@ -1733,6 +1747,7 @@ fn set_settings(
     window: tauri::Webview,
     close_to_tray: Option<bool>,
     start_minimized: Option<bool>,
+    system_title_bar: Option<bool>,
 ) -> Result<dockpanda_core::Settings, String> {
     ensure_trusted_shell(&window)?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -1744,8 +1759,58 @@ fn set_settings(
     if let Some(value) = start_minimized {
         state.settings.start_minimized = value;
     }
+    if let Some(value) = system_title_bar {
+        state.settings.system_title_bar = value;
+    }
     store.save(&state).map_err(|e| e.to_string())?;
     Ok(state.settings)
+}
+
+/// The frame of the main window, as the shell needs it to draw its title bar.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowFrame {
+    /// The window has no native frame: the shell header is the title bar.
+    frameless: bool,
+    maximized: bool,
+    /// The platform starts frameless by default, so "Use system title bar" is meaningful.
+    can_customize: bool,
+}
+
+/// Window controls for the shell's custom title bar: `state`, `minimize`, `toggleMaximize`, `close`
+/// and `drag` (start moving the window; the shell sends it on a mouse down in the header). Plain commands
+/// rather than window-plugin calls, so the shell needs no extra capability. Always answers with the frame.
+#[tauri::command]
+fn shell_window(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    action: String,
+) -> Result<WindowFrame, String> {
+    ensure_trusted_shell(&window)?;
+    let main = app
+        .get_window("main")
+        .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
+    let failed = |error: tauri::Error| error.to_string();
+    match action.as_str() {
+        "state" => {}
+        "minimize" => main.minimize().map_err(failed)?,
+        "toggleMaximize" => {
+            if main.is_maximized().map_err(failed)? {
+                main.unmaximize().map_err(failed)?;
+            } else {
+                main.maximize().map_err(failed)?;
+            }
+        }
+        // Goes through CloseRequested, so "close to tray" applies as it does to the system close button.
+        "close" => main.close().map_err(failed)?,
+        "drag" => main.start_dragging().map_err(failed)?,
+        other => return Err(format!("Unknown window action: {other}")),
+    }
+    Ok(WindowFrame {
+        frameless: !main.is_decorated().map_err(failed)?,
+        maximized: main.is_maximized().map_err(failed)?,
+        can_customize: cfg!(windows),
+    })
 }
 
 /// Quits DockPanda (the tray's Quit does the same).

@@ -5,7 +5,8 @@
 // Layout: an app rail (apps on top), a header with the focused app and its
 // profile, and the page panel below. Home is the start page.
 
-import { actionFor, chromeSizes } from "./manifest.js";
+import { actionFor } from "./manifest.js";
+import { chromeState, f11Action, HINT_TEXT } from "./chrome-state.js";
 import { createManifestEditor } from "./schema-editor.js";
 import { createEdgeReveal, ZONE_LEFT, ZONE_TOP } from "./edge-reveal.js";
 
@@ -243,12 +244,13 @@ async function setFullscreen(enabled) {
   const item = $("#fullscreen");
   item.setAttribute("aria-checked", String(state.fullscreen));
   $("#fullscreen-state").textContent = state.fullscreen ? "On" : "Off";
+  applyAppChrome(); // fullscreen hides the window controls
 }
 $("#menu-exit").addEventListener("click", () => { closePopovers(false); void invoke("shell_exit").catch(() => {}); });
 $("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
 
 /* Settings: window behavior that needs the desktop host and its tray icon. */
-const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"] };
+const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"], systemTitleBar: ["#setting-titlebar", "#setting-titlebar-state"] };
 function showSettings(settings) {
   for (const [key, [button, label]] of Object.entries(settingRows)) {
     $(button).setAttribute("aria-checked", String(Boolean(settings[key])));
@@ -265,7 +267,9 @@ async function toggleSetting(key) {
   const [button] = settingRows[key];
   const next = $(button).getAttribute("aria-checked") !== "true";
   try {
-    showSettings(await invoke("set_settings", { closeToTray: key === "closeToTray" ? next : undefined, startMinimized: key === "startMinimized" ? next : undefined }));
+    showSettings(await invoke("set_settings", { [key]: next }));
+    // The window is created once, with or without its frame.
+    if (key === "systemTitleBar") toast("Restart DockPanda to apply the title bar change.", "ok");
   } catch (error) { toast(messageOf(error)); }
 }
 for (const key of Object.keys(settingRows)) $(settingRows[key][0]).addEventListener("click", () => { void toggleSetting(key); });
@@ -1129,6 +1133,10 @@ void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt);
 /* ---------- global keys ---------- */
 
 document.addEventListener("keydown", (event) => {
+  // Always available, before any manifest shortcut (a manifest cannot take them away): F11 brings every hidden
+  // part back, Alt+F opens the menu.
+  if (event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey) { event.preventDefault(); void runEscapeHatch(); return; }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); void openMenuFromKeyboard(); return; }
   // Keys the focused app's manifest binds. Bare keys are left alone inside text fields.
   if (state.app && state.app.manifest && !dialogOpen() && !event.defaultPrevented) {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
@@ -1152,10 +1160,12 @@ document.addEventListener("keydown", (event) => {
  * shows up in the generated form and the editor, because those come from the schema.
  * `render` runs whenever the chrome is drawn, `open` once when the app is opened.
  */
-const declared = { sidebar: false, header: false, revealOnEdge: true, shortcuts: [], theme: null };
+const declared = { sidebar: false, header: false, hideWindowControls: false, hidePanelIcons: false, revealOnEdge: true, shortcuts: [], theme: null };
 const BEHAVIORS = {
   "display.autoHideSidebar": { render: (value) => { declared.sidebar = value === true; } },
   "display.autoHideHeader": { render: (value) => { declared.header = value === true; } },
+  "display.hideWindowControls": { render: (value) => { declared.hideWindowControls = value === true; } },
+  "display.hidePanelIcons": { render: (value) => { declared.hidePanelIcons = value === true; } },
   "display.revealOnEdge": { render: (value) => { declared.revealOnEdge = value !== false; edge.setEnabled(declared.revealOnEdge); } },
   "display.fullscreen": { open: (value) => (value === true ? setFullscreen(true) : undefined) },
   "shortcuts": { render: (value) => { declared.shortcuts = Array.isArray(value) ? value : []; } },
@@ -1171,7 +1181,7 @@ function applyBehaviors(phase, app = state.app) {
 // A thin strip (--edge-peek) stays. edge-reveal.js decides when a hidden part comes back (the pointer
 // rests on the strip or in the hot zone beside it) and when it goes away (the pointer and focus have
 // left it for a while, and no menu or dialog is open); this file feeds it events and draws the result.
-const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, sent: "", last: null, syncTimer: 0 };
+const chrome = { appId: null, override: { sidebar: null, header: null }, reveal: { sidebar: false, header: false }, restored: false, frameless: false, maximized: false, sent: "", last: null, syncTimer: 0 };
 const edge = createEdgeReveal({
   isBlocked: () => Boolean(openPop) || dialogOpen(),
   onChange: (part, shown) => { chrome.reveal[part] = shown; applyAppChrome(); },
@@ -1182,15 +1192,38 @@ function applyAppChrome() {
     chrome.appId = id;
     chrome.override = { sidebar: null, header: null };
     chrome.reveal = { sidebar: false, header: false };
+    chrome.restored = false;
     edge.reset();
   }
-  const sizes = chromeSizes({ autoHideSidebar: declared.sidebar, autoHideHeader: declared.header }, chrome.override, chrome.reveal);
+  const view = chromeState(chromeInputs());
   const body = document.body.classList;
-  body.toggle("autohide-sidebar", sizes.wantSidebar);
-  body.toggle("autohide-header", sizes.wantHeader);
-  body.toggle("reveal-sidebar", sizes.wantSidebar && chrome.reveal.sidebar);
-  body.toggle("reveal-header", sizes.wantHeader && chrome.reveal.header);
+  body.toggle("autohide-sidebar", view.sidebar.wanted);
+  body.toggle("autohide-header", view.header.wanted);
+  body.toggle("reveal-sidebar", view.sidebar.wanted && chrome.reveal.sidebar);
+  body.toggle("reveal-header", view.header.wanted && chrome.reveal.header);
+  body.toggle("window-controls-hidden", view.windowControls.hidden);
+  body.toggle("panel-icons-hidden", view.panelIcons.hidden);
+  body.toggle("custom-titlebar", chrome.frameless);
+  $("#window-controls").hidden = !chrome.frameless;
+  if (view.anyHidden) hintBars();
   reportChrome();
+}
+/** What chrome-state.js needs to know: the manifest flags, the toggles, the reveal, the window. */
+function chromeInputs() {
+  const flags = { autoHideHeader: declared.header, autoHideSidebar: declared.sidebar, hideWindowControls: declared.hideWindowControls, hidePanelIcons: declared.hidePanelIcons };
+  return { declared: flags, override: chrome.override, reveal: chrome.reveal, restored: chrome.restored, fullscreen: state.fullscreen, frameless: chrome.frameless, mobile: state.mobile };
+}
+// The first time anything is hidden, say how to get it back. Remembered across runs.
+const HINT_KEY = "dockpanda.barsHintShown";
+let hinted = false;
+function hintBars() {
+  if (hinted) return;
+  hinted = true;
+  try {
+    if (localStorage.getItem(HINT_KEY) === "1") return;
+    localStorage.setItem(HINT_KEY, "1");
+  } catch { /* storage is unavailable: it is said once per run */ }
+  toast(HINT_TEXT, "ok");
 }
 /**
  * The host places panels from what the shell really draws, never from constants: it is told the rail
@@ -1252,11 +1285,66 @@ document.documentElement.addEventListener("pointerleave", () => {
 });
 function toggleChrome(part) {
   const current = chrome.override[part] ?? (part === "sidebar" ? declared.sidebar : declared.header);
+  chrome.restored = false;
   chrome.override[part] = !current;
   chrome.reveal[part] = false;
   edge.hide(part);
   applyAppChrome();
 }
+
+/**
+ * The escape hatch (F11): shows every hidden part for good, and hides them again on the next press. When
+ * nothing can be hidden it is plain fullscreen. Keys reach the shell only while it has the focus: after
+ * clicking into a page, a click on the thin edge strip brings the focus back.
+ */
+function runEscapeHatch() {
+  const action = f11Action(chromeInputs());
+  if (action === "fullscreen") return setFullscreen(null);
+  chrome.restored = action === "restore";
+  chrome.reveal = { sidebar: false, header: false };
+  edge.reset();
+  applyAppChrome();
+}
+/** Alt+F opens the menu even when the header and the panel icons are hidden: the header reveal brings the button back. */
+async function openMenuFromKeyboard() {
+  if (dialogOpen()) return;
+  if (openPop && openPop.el === menu) return closePopovers(false, true);
+  edge.reveal("header");
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  openPopover(menu, menuButton, "end");
+}
+
+/* ---------- window frame: custom title bar ---------- */
+
+// On Windows the host starts the window without its frame and this header is the title bar. The host says
+// whether it did (`frameless`), whether the option to go back to the system bar exists (`canCustomize`), and
+// whether the window is maximized.
+function showWindowState(info) {
+  if (!info) return;
+  chrome.frameless = Boolean(info.frameless);
+  chrome.maximized = Boolean(info.maximized);
+  const max = $("#wc-maximize");
+  const label = chrome.maximized ? "Restore" : "Maximize";
+  max.setAttribute("aria-label", label);
+  max.title = label;
+  max.querySelector("use").setAttribute("href", chrome.maximized ? "#i-wc-restore" : "#i-wc-max");
+  $("#setting-titlebar").hidden = !info.canCustomize;
+  applyAppChrome();
+}
+const windowAction = async (action) => showWindowState(await safe("shell_window", { action }));
+$("#wc-minimize").addEventListener("click", () => void windowAction("minimize"));
+$("#wc-maximize").addEventListener("click", () => void windowAction("toggleMaximize"));
+$("#wc-close").addEventListener("click", () => void windowAction("close"));
+// The empty parts of the header drag the window; a double click toggles maximize (as the system title bar does).
+$("#toolbar").addEventListener("mousedown", (event) => {
+  if (!chrome.frameless || event.button !== 0 || event.target.closest("button, a, input, select, textarea, form, [role=menuitem]")) return;
+  if (document.body.classList.contains("autohide-header") && !document.body.classList.contains("reveal-header")) return; // only the thin strip is there
+  event.preventDefault();
+  void (event.detail === 2 ? windowAction("toggleMaximize") : safe("shell_window", { action: "drag" }));
+});
+let windowSync = 0;
+window.addEventListener("resize", () => { clearTimeout(windowSync); windowSync = setTimeout(() => { if (chrome.frameless) void windowAction("state"); }, 150); });
+void windowAction("state");
 
 /** Runs an action of the focused app's manifest shortcuts. */
 async function runAppAction(action) {

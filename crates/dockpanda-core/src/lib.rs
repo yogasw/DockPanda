@@ -796,7 +796,10 @@ mod tests {
         assert!(partial.close_to_tray && !partial.start_minimized && !partial.system_title_bar);
         let titled: Settings = serde_json::from_str(r#"{"systemTitleBar":true}"#).unwrap();
         assert!(titled.system_title_bar && !titled.close_to_tray);
-        assert_eq!(serde_json::to_value(titled).unwrap()["systemTitleBar"], true);
+        assert_eq!(
+            serde_json::to_value(titled).unwrap()["systemTitleBar"],
+            true
+        );
     }
 
     #[test]
