@@ -149,6 +149,7 @@ function renderChrome() {
   avatar.style.setProperty("--tile-h", hueOf(name));
   profileChip.title = app ? `${app.name} uses the profile “${name}”` : `Profile for websites you open: ${name}`;
   profileChip.setAttribute("aria-label", `Profile: ${name}`);
+  $("#menu-profile-name").textContent = name;
 
   const showAddress = browsing || Boolean(app && app.showAddressBar);
   $("#address-form").hidden = !showAddress;
@@ -319,6 +320,12 @@ profileChip.addEventListener("click", () => {
   if (openPop && openPop.el === profilePop) { closePopovers(false, true); return; }
   renderProfileList();
   openPopover(profilePop, profileChip, "start");
+});
+// The profile is picked from the menu, next to the three dots, not from a header chip.
+$("#menu-profile-switch").addEventListener("click", () => {
+  closePopovers(false, true);
+  renderProfileList();
+  openPopover(profilePop, menuButton, "end");
 });
 for (const pop of [menu, profilePop]) {
   pop.addEventListener("keydown", (event) => {
