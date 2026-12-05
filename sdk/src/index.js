@@ -29,6 +29,10 @@ export class DockPandaClient {
       update: (id, shortcut) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "PATCH", body: shortcut }),
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
+      // Profiles of one app, like a browser's: `addProfile(id, { name })` makes a new one, `{ profile }` attaches an existing one.
+      // `open(id, { profile })` opens with one of them (the default when left out) and never changes the default.
+      addProfile: (id, profile) => this.#request(`/shortcuts/${encodeURIComponent(id)}/profiles`, { method: "POST", body: profile }),
+      removeProfile: (id, profileId) => this.#request(`/shortcuts/${encodeURIComponent(id)}/profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" }),
       createFromTemplate: (templateId, overrides) => this.#request("/shortcuts/from-template", { method: "POST", body: overrides === undefined ? { templateId } : { templateId, overrides } }),
       createDesktopShortcut: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/desktop-shortcut`, { method: "POST" }),
     };

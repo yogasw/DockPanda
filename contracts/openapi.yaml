@@ -232,9 +232,50 @@ paths:
       - $ref: '#/components/parameters/Id'
     post:
       summary: Open or focus the shortcut panel in the local workspace
+      description: >-
+        `profile` names one of the app's profiles (the default when left out). A window of the same app
+        in another profile is left alone, and the app's default profile never changes.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string }
+                profile: { type: string }
       responses:
         '200': { description: Opened or focused window }
-        '404': { description: Shortcut not found }
+        '400': { description: 'profile_not_in_app: the app does not hold that profile' }
+        '404': { description: 'shortcut_not_found or profile_not_found' }
+  /shortcuts/{id}/profiles:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      summary: Give an app another profile
+      description: Send `name` to create a new profile for the app, or `profile` to attach an existing one. Exactly one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                profile: { type: string }
+      responses:
+        '201': { description: The updated shortcut; `profileIds` lists the profiles it holds }
+        '400': { description: invalid_request or invalid_profile }
+        '404': { description: shortcut_not_found or profile_not_found }
+  /shortcuts/{id}/profiles/{profileId}:
+    delete:
+      summary: Take a profile off an app (the profile and its data stay)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: profileId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: The updated shortcut; removing its default makes the next profile the default }
+        '404': { description: 'shortcut_not_found or profile_not_in_app' }
+        '409': { description: 'last_app_profile: an app keeps at least one profile' }
   /connect:
     post:
       summary: Ask the user to connect a site or app (no bearer token)

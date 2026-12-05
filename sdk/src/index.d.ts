@@ -37,7 +37,10 @@ export interface Shortcut {
   url: string;
   kind: "web" | "native";
   native?: NativeTarget;
+  /** The app's default profile: what opens when no other is chosen. */
   profileId: string;
+  /** Every profile the app holds (always includes `profileId`). Choose one with `shortcuts.open(id, { profile })`. */
+  profileIds: string[];
   fullscreen: boolean;
   iconId: string | null;
   dashboard: boolean;
@@ -339,7 +342,15 @@ export declare class DockPandaClient {
     create(shortcut: ShortcutInput): Promise<Shortcut>;
     update(id: string, shortcut: ShortcutUpdate): Promise<Shortcut>;
     remove(id: string): Promise<void>;
-    open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
+    /**
+     * Opens the app. `profile` is the name of one of the app's profiles (the default when left out); an app open in
+     * another profile stays as it is. Rejects with `profile_not_in_app` (400) or `profile_not_found` (404).
+     */
+    open(id: string, options?: { url?: string; profile?: string }): Promise<OpenedWindow>;
+    /** Gives the app another profile: a new one by `name`, or an existing one by `profile`. Resolves with the updated shortcut. */
+    addProfile(id: string, profile: { name: string } | { profile: string }): Promise<Shortcut>;
+    /** Takes a profile off the app (its data stays). Rejects with `last_app_profile` (409) for the last one. */
+    removeProfile(id: string, profileId: string): Promise<Shortcut>;
     /** Writes the OS shortcut that starts the app (desktop only). Resolves with the file's path. */
     createDesktopShortcut(id: string): Promise<{ path: string }>;
     /** Creates a shortcut from a built-in template. `overrides` is a merge patch on the template's manifest and must supply a `url`. */

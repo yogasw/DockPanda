@@ -512,3 +512,21 @@ test("connect asks again when the saved grant lacks a requested scope", async ()
   const reused = await DockPanda.connect({ name: "Acme", scopes: ["apps.launch"], fetch: again.fetch, scope: browserScope(), storage, ...fast });
   assert.equal(reused.token, "upgraded", "a grant that has the scope is reused");
 });
+
+test("shortcut profiles: add, remove and open with a chosen profile", async () => {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify({ id: "s1" }), { status: 200 });
+  }});
+  await client.shortcuts.addProfile("s1", { name: "work" });
+  await client.shortcuts.addProfile("s1", { profile: "personal" });
+  await client.shortcuts.removeProfile("s1", "p 1");
+  await client.shortcuts.open("s1", { profile: "work" });
+  assert.deepEqual(requests, [
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles", method: "POST", body: { name: "work" } },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles", method: "POST", body: { profile: "personal" } },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/profiles/p%201", method: "DELETE", body: undefined },
+    { url: "http://127.0.0.1:19340/v1/shortcuts/s1/open", method: "POST", body: { profile: "work" } },
+  ]);
+});
