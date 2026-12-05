@@ -78,6 +78,14 @@ async function open({ viewport = "desktop", scheme = "light", reducedMotion = "n
   await page.waitForTimeout(150);
   return { page, context, problems, close: () => context.close() };
 }
+/** Opens the three-dot menu with the pointer. Inside an app the panel icons are hidden until the header is revealed, so rest the pointer on it first. */
+async function openMenu(page) {
+  if (await page.evaluate(() => document.body.classList.contains("panel-icons-hidden"))) {
+    await page.mouse.move(150, 26);
+    await page.waitForFunction(() => !document.body.classList.contains("panel-icons-hidden"));
+  }
+  await page.click("#menu-button");
+}
 const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
 
 /** Describes the focused element, and whether the keyboard focus is visible on it. */
@@ -159,13 +167,13 @@ for (const viewport of Object.keys(VIEWPORTS)) {
           return !labelled;
         }).map((node) => node.outerHTML.slice(0, 100)));
       assert.deepEqual(await unnamed(), [], "start page");
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.deepEqual(await unnamed(), [], "menu");
       await page.keyboard.press("Escape");
       await page.click("#rail-add");
       assert.deepEqual(await unnamed(), [], "Add server dialog");
       await page.click("#server-cancel");
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.click("#api-settings");
       assert.deepEqual(await unnamed(), [], "Local API dialog");
     } finally { await close(); }
@@ -230,7 +238,7 @@ test("reduced motion removes animation and transitions", async () => {
     const { page, close } = await open({ reducedMotion, hash: "#seed" });
     try {
       await page.evaluate(() => document.body.classList.add("is-loading"));
-      await page.click("#menu-button");
+      await openMenu(page);
       return await page.evaluate(() => ({
         progress: getComputedStyle(document.querySelector("#progress"), "::before").animationName,
         popover: getComputedStyle(document.querySelector("#menu")).animationName,
@@ -261,7 +269,7 @@ for (const viewport of Object.keys(VIEWPORTS)) {
       };
       await check("start page");
       await shot(page, `start-seeded-light-${viewport}`);
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400); // measure after the popover animation
       await check("menu");
       const box = await page.locator("#menu").boundingBox();
@@ -354,7 +362,7 @@ for (const scheme of SCHEMES) {
       const start = await page.evaluate(measureContrast);
       assert.ok(start.checked > 15, `measured ${start.checked} text nodes on the start page`);
       assert.deepEqual(start.failures, [], "start page");
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400); // let the popover animation finish: text is measured at full opacity
       const menu = await page.evaluate(measureContrast);
       assert.deepEqual(menu.failures, [], "menu");
@@ -384,7 +392,7 @@ const themeState = (page) => page.evaluate(() => ({
 }));
 const hostTheme = (page, theme) => page.evaluate((payload) => window.__previewEmit("theme-changed", payload), theme);
 const menuTheme = async (page, label) => {
-  await page.click("#menu-button");
+  await openMenu(page);
   await page.click(label);
   await page.waitForSelector("#menu", { state: "hidden" });
   // The host answers asynchronously; the shell applies the theme it returns.
@@ -409,7 +417,7 @@ for (const viewport of ["desktop", "mobile"]) {
   test(`the Theme menu row switches System, Light and Dark without leaving the page (${viewport})`, async () => {
     const { page, close, problems } = await open({ viewport, scheme: "light", hash: "#seed" });
     try {
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.equal(await page.locator("#menu-theme-label").textContent(), "Theme");
       const fits = await page.evaluate(() => {
         const label = document.querySelector("#menu-theme-label");
@@ -426,7 +434,7 @@ for (const viewport of ["desktop", "mobile"]) {
       assert.deepEqual([state.attribute, state.bg, state.scheme], ["dark", DARK_BG, "dark"], "Dark wins over a light OS");
       assert.equal(await page.locator("#stage").getAttribute("data-view"), "start", "the menu does not switch the page");
 
-      await page.click("#menu-button");
+      await openMenu(page);
       assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "Dark");
       assert.equal(await page.locator("#theme-reset").isDisabled(), false);
       await page.waitForTimeout(300);
@@ -494,7 +502,7 @@ test("Reset web app theme removes mode, tokens and css, and is only enabled when
   const { page, close } = await open({ scheme: "light" });
   try {
     await hostTheme(page, { mode: "dark", tokens: { "--accent": "#ff6600" }, css: "body { outline: 0; }" });
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.locator("#theme-reset").isDisabled(), false);
     await page.click("#theme-reset");
     await page.waitForFunction(() => !document.getElementById("custom-theme"));
@@ -502,7 +510,7 @@ test("Reset web app theme removes mode, tokens and css, and is only enabled when
     assert.deepEqual([state.attribute, state.inline, state.styles, state.bg], [null, "", [], LIGHT_BG]);
     assert.ok(await page.evaluate(() => window.__calls.includes("reset_theme")));
     assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.theme")), null, "the cached copy is dropped too");
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.locator("#theme-reset").isDisabled(), true);
     // Also after a reload: the host stores nothing.
     await page.keyboard.press("Escape");
@@ -538,7 +546,7 @@ for (const scheme of SCHEMES) {
   test(`the Theme menu keeps body text contrast above 4.5:1 (${scheme})`, async () => {
     const { page, close } = await open({ scheme, hash: "#seed" });
     try {
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForTimeout(400);
       assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu with the Theme row");
       await shot(page, `theme-menu-${scheme}-desktop`);
@@ -560,7 +568,7 @@ for (const preset of ["ocean", "midnight"]) {
         const start = await page.evaluate(measureContrast);
         assert.ok(start.checked > 15);
         assert.deepEqual(start.failures, [], "start page");
-        await page.click("#menu-button");
+        await openMenu(page);
         await page.waitForTimeout(400);
         assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu");
         await shot(page, `theme-${preset}-${viewport}`);
@@ -599,11 +607,11 @@ const surfaces = (page) => page.evaluate(() => {
 test("applying the ocean example re-tones the header, menu, rail, cards and inputs independently", async () => {
   const { page, close, problems } = await open({ scheme: "light", hash: "#seed" });
   try {
-    await page.click("#menu-button"); // the menu has to be visible to be measured
+    await openMenu(page); // the menu has to be visible to be measured
     const before = await surfaces(page);
     await page.keyboard.press("Escape");
     await hostTheme(page, oceanTheme());
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForTimeout(400);
     const after = await surfaces(page);
     for (const part of ["header", "rail", "menu", "card", "input"]) {
@@ -753,7 +761,7 @@ test("edge reveal: an open menu keeps the revealed header until it closes", asyn
     await addKiosk(page);
     await page.mouse.move(700, 2);
     await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForSelector("#menu:not([hidden])");
     await page.mouse.move(700, 600);
     await page.waitForTimeout(1500);
@@ -897,7 +905,7 @@ test("Edit manifest in the menu changes the app, rejects problems and the menu s
   try {
     await page.click('.rail-btn[data-label="Docs"]');
     await page.waitForFunction(() => document.body.dataset.mode === "app");
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.evaluate(() => document.querySelector("#menu").getAttribute("role")), "menu");
     await page.click("#menu-manifest");
     await page.waitForSelector("#manifest-dialog[open]");
@@ -937,7 +945,7 @@ test("a manifest page works in a narrow dark window without horizontal scrolling
   const { page, close } = await open({ viewport: "mobile", scheme: "dark", hash: "#seed" });
   try {
     await page.click('.rail-btn[data-label="Docs"]');
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.click("#menu-manifest");
     await page.waitForSelector("#manifest-dialog[open]");
     await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
@@ -951,7 +959,7 @@ test("a manifest page works in a narrow dark window without horizontal scrolling
 async function openEdit(page, label = "Docs") {
   await page.click(`.rail-btn[data-label="${label}"]`);
   await page.waitForFunction(() => document.body.dataset.mode === "app");
-  await page.click("#menu-button");
+  await openMenu(page);
   await page.click("#menu-manifest");
   await page.waitForSelector("#manifest-dialog[open]");
   await page.waitForFunction(() => document.querySelector("#manifest-edit-json").value.includes("schema"));
@@ -1035,7 +1043,9 @@ test("chrome and zoom keys are in the generated form with help text, and default
       assert.equal(await page.isChecked(`#sf-edit-${path.replace(".", "-")}`), on, `${path} is on by default`);
     }
     assert.doesNotMatch(await page.textContent(field("display.revealOnEdge")), /later release/);
-    for (const path of ["display.hideWindowControls", "display.hidePanelIcons"]) assert.match(await page.textContent(field(path)), /Applied by the shell in a later release/);
+    assert.match(await page.textContent(field("display.hideWindowControls")), /custom title bar/);
+    assert.match(await page.textContent(field("display.hidePanelIcons")), /Alt\+F/);
+    for (const path of ["display.hideWindowControls", "display.hidePanelIcons"]) assert.doesNotMatch(await page.textContent(field(path)), /later release/);
     assert.match(await page.textContent(field("window.pinchZoom")), /Ctrl\+0/);
     assert.equal(await page.isChecked("#sf-edit-display-autoHideSidebar"), false, "an explicit false is kept");
     assert.equal(await page.isChecked("#sf-edit-display-autoHideHeader"), false, "an explicit false is kept");
@@ -1062,13 +1072,13 @@ test("the menu offers Reset zoom (Ctrl+0) only while the page is zoomed", async 
       await page.click('.rail-btn[data-label="Docs"]');
       await page.waitForFunction(() => document.body.dataset.mode === "app");
       const menuRow = "#menu-reset-zoom";
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForSelector("#menu:not([hidden])");
       assert.equal(await page.isHidden(menuRow), true, "no row at 100%");
       await page.keyboard.press("Escape");
 
       await page.evaluate(() => { window.__previewZoom = 1.25; });
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForSelector(`${menuRow}:not([hidden])`);
       assert.match(await page.textContent(menuRow), /Reset zoom/);
       assert.match(await page.textContent(menuRow), /Ctrl\+0/);
@@ -1079,7 +1089,7 @@ test("the menu offers Reset zoom (Ctrl+0) only while the page is zoomed", async 
       await page.waitForFunction(() => window.__calls.includes("reset_active_zoom") && window.__previewZoom === 1);
       await page.waitForSelector("#menu", { state: "hidden" });
 
-      await page.click("#menu-button");
+      await openMenu(page);
       await page.waitForSelector("#menu:not([hidden])");
       await page.waitForFunction(() => window.__calls.filter((call) => call === "active_panel_zoom").length >= 3);
       await page.waitForTimeout(100);
@@ -1095,7 +1105,7 @@ test("Reset zoom fits a narrow window without horizontal scrolling", async () =>
     await page.click('.rail-btn[data-label="Docs"]');
     await page.waitForFunction(() => document.body.dataset.mode === "app");
     await page.evaluate(() => { window.__previewZoom = 0.8; });
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForSelector("#menu-reset-zoom:not([hidden])");
     assert.equal(await page.getAttribute("#menu-reset-zoom", "title"), "The page is zoomed to 80%", "a zoom below 100% shows the row too");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -1207,7 +1217,7 @@ test("the menu shrinks the app page instead of hiding it, and closing restores i
   try {
     await openApp(page);
     const before = await callCount(page);
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
     const opened = await panelCalls(page, before);
     assert.deepEqual(opened.map((call) => call.command), ["inset_active_panel"], "opening the menu only insets the panel");
@@ -1233,7 +1243,7 @@ test("switching from the menu to the profile popover keeps the page shrunk witho
   const { page, close } = await open({ hash: "#seed" });
   try {
     await openApp(page);
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForTimeout(300);
     const before = await callCount(page);
     await page.click("#menu-profile-switch");
@@ -1256,7 +1266,7 @@ test("a window too narrow for the menu falls back to hiding the page", async () 
     await page.setViewportSize({ width: 420, height: 700 });
     await page.waitForTimeout(150);
     const before = await callCount(page);
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
     const opened = await panelCalls(page, before);
     assert.deepEqual(opened.map((call) => call.command), ["hide_active_panel"], "a narrow window hides the page, as before");
@@ -1273,7 +1283,7 @@ test("resizing with the menu open recomputes the inset, and widening restores th
   try {
     await openApp(page);
     const before = await callCount(page);
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "inset_active_panel"), before);
     await page.setViewportSize({ width: 420, height: 700 });
     await page.waitForFunction((start) => window.__callArgs.slice(start).some((call) => call.command === "hide_active_panel"), before);
@@ -1289,7 +1299,7 @@ test("a dialog opened from the menu still hides the page, and closing it shows i
   const { page, close } = await open({ hash: "#seed" });
   try {
     await openApp(page);
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForTimeout(150);
     const before = await callCount(page);
     await page.click("#api-settings");
@@ -1308,7 +1318,7 @@ test("a dialog opened from the menu still hides the page, and closing it shows i
 test("the menu has one Profile row with the current name, and the profile popover ends with Manage profiles", async () => {
   const { page, close } = await open({ hash: "#seed" });
   try {
-    await page.click("#menu-button");
+    await openMenu(page);
     assert.equal(await page.locator("#menu-profiles").count(), 0, "the separate Profiles row is gone");
     const row = page.locator("#menu-profile-switch");
     assert.equal((await row.locator("#menu-profile-label").textContent()).trim(), "Profile");
@@ -1329,7 +1339,7 @@ test("the menu has one Profile row with the current name, and the profile popove
 test("the menu keeps Profile reachable by keyboard: Enter opens the popover, Escape returns to the menu button", async () => {
   const { page, close } = await open({ hash: "#seed" });
   try {
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.focus("#menu-profile-switch");
     await page.keyboard.press("Enter");
     await page.waitForSelector("#profile-pop:not([hidden])");
@@ -1347,7 +1357,7 @@ test("menu order: Home, Add server, Profile | app | Window with Fullscreen | The
     await page.keyboard.press("Enter");
     await page.waitForSelector("#stage[data-view=panel]");
     await page.waitForTimeout(200);
-    await page.click("#menu-button");
+    await openMenu(page);
     const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
       .filter((node) => node.offsetParent !== null)
       .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
@@ -1363,7 +1373,7 @@ test("a short window keeps the whole menu reachable by scrolling it", async () =
   try {
     await openApp(page);
     await page.setViewportSize({ width: 800, height: 360 });
-    await page.click("#menu-button");
+    await openMenu(page);
     await page.waitForTimeout(300);
     const fit = await page.evaluate(() => {
       const menu = document.querySelector("#menu");
@@ -1375,5 +1385,165 @@ test("a short window keeps the whole menu reachable by scrolling it", async () =
     assert.equal(fit.overflowX, false, "no sideways scrolling");
     await page.focus("#menu-about");
     assert.ok(await page.evaluate(() => { const item = document.querySelector("#menu-about").getBoundingClientRect(); return item.bottom <= innerHeight + 1; }), "keyboard focus scrolls the last row into view");
+  } finally { await close(); }
+});
+
+/* ---------- custom title bar, window controls and panel icons ---------- */
+
+const hiddenParts = async (page) => (await bodyClasses(page)).filter((name) => /hidden$|^autohide|^reveal/.test(name));
+const frameCalls = (page, action) => page.evaluate((wanted) => window.__callArgs.filter((item) => item.command === "shell_window" && item.args?.action === wanted).length, action);
+
+test("custom title bar: window controls, drag, double click and the system title bar switch", async () => {
+  const { page, close, problems } = await open({ hash: "#frameless" });
+  try {
+    await addKiosk(page);
+    await page.waitForFunction(() => document.body.classList.contains("custom-titlebar"));
+    assert.equal(await page.locator("#window-controls").isHidden(), false, "the header carries the window controls");
+    // The manifest default hides the controls and the panel icons until the header is revealed.
+    await page.waitForFunction(() => ["#wc-close", "#menu-button"].every((id) => getComputedStyle(document.querySelector(id)).visibility === "hidden"));
+    await page.mouse.move(150, 2);
+    await page.waitForFunction(() => !document.body.classList.contains("window-controls-hidden") && !document.body.classList.contains("panel-icons-hidden"));
+    for (const id of ["#wc-minimize", "#wc-maximize", "#wc-close", "#back", "#forward", "#reload", "#menu-button"]) assert.equal(await page.locator(id).isVisible(), true, `${id} is back with the header`);
+    assert.equal(await toolbarHeight(page), 58, "the header has finished sliding in");
+    const close_ = await page.locator("#wc-close").boundingBox();
+    const bar = await page.locator("#toolbar").boundingBox();
+    assert.ok(Math.abs(close_.x + close_.width - 1440) < 1.5, "the controls sit flush against the right edge");
+    assert.ok(Math.abs(close_.height - bar.height) < 1.5, "and are as tall as the header");
+    await shot(page, "titlebar-frameless-light");
+
+    await page.click("#wc-maximize");
+    await page.waitForFunction(() => document.querySelector("#wc-maximize").getAttribute("aria-label") === "Restore");
+    assert.equal(await frameCalls(page, "toggleMaximize"), 1);
+    await page.click("#wc-minimize");
+    assert.equal(await frameCalls(page, "minimize"), 1);
+
+    // An empty part of the header drags the window; a double click toggles maximize; a button never drags.
+    const spacer = await page.locator("#toolbar-spacer").boundingBox();
+    await page.mouse.move(spacer.x + spacer.width / 2, spacer.y + spacer.height / 2);
+    await page.mouse.down(); await page.mouse.up();
+    assert.equal(await frameCalls(page, "drag"), 1);
+    await page.mouse.dblclick(spacer.x + spacer.width / 2, spacer.y + spacer.height / 2);
+    await page.waitForFunction(() => document.querySelector("#wc-maximize").getAttribute("aria-label") === "Maximize");
+    assert.equal(await frameCalls(page, "toggleMaximize"), 2);
+    const drags = await frameCalls(page, "drag");
+    await page.click("#reload");
+    assert.equal(await frameCalls(page, "drag"), drags, "pressing a button does not move the window");
+
+    // Use system title bar: stored now, applied by the host on the next start.
+    await openMenu(page);
+    assert.equal(await page.locator("#setting-titlebar").isVisible(), true);
+    await page.click("#setting-titlebar");
+    await page.waitForFunction(() => /Restart DockPanda/.test(document.querySelector("#toast").textContent));
+    assert.equal(await page.getAttribute("#setting-titlebar", "aria-checked"), "true");
+    await page.reload();
+    await page.waitForFunction(() => window.__calls?.includes("shell_window"));
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator("#window-controls").isHidden(), true, "with the system title bar the shell draws no controls");
+    assert.equal(await page.evaluate(() => document.body.classList.contains("custom-titlebar")), false);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("custom title bar: no window controls without a frameless window", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    assert.equal(await page.locator("#window-controls").isHidden(), true);
+    assert.equal(await page.locator("#setting-titlebar").isHidden(), true, "the option only exists where the host starts frameless");
+    assert.equal(await frameCalls(page, "state") >= 1, true);
+  } finally { await close(); }
+});
+
+for (const [viewport, scheme] of [["desktop", "light"], ["desktop", "dark"], ["mobile", "light"], ["mobile", "dark"]]) {
+  test(`hidden panel icons and window controls come back with the header, F11 and Alt+F always work (${viewport}, ${scheme})`, async () => {
+    const { page, close, problems } = await open({ viewport, scheme, hash: "#frameless" });
+    try {
+      await addKiosk(page);
+      const expectHidden = ["autohide-header", "autohide-sidebar", "panel-icons-hidden", "window-controls-hidden"];
+      assert.equal(await page.evaluate(() => document.body.classList.contains("custom-titlebar")), true);
+      assert.deepEqual((await hiddenParts(page)).sort(), expectHidden.sort());
+      // The first time anything is hidden the user is told how to get it back, once.
+      assert.equal(await page.textContent("#toast"), "Press F11 to show the bars");
+      assert.equal(await page.evaluate(() => localStorage.getItem("dockpanda.barsHintShown")), "1");
+      await shot(page, `titlebar-hidden-${scheme}-${viewport}`);
+
+      // The pointer on the header brings the controls (and the icons) back with it, and they go away together.
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 2);
+      await page.waitForFunction(() => document.body.classList.contains("reveal-header") && !document.body.classList.contains("window-controls-hidden"));
+      assert.equal(await page.locator("#wc-close").isVisible(), true);
+      assert.equal(await page.locator("#menu-button").isVisible(), true);
+      await shot(page, `titlebar-revealed-${scheme}-${viewport}`);
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 450);
+      await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+
+      // Alt+F opens the menu although its button is hidden.
+      await page.keyboard.press("Alt+F");
+      await page.waitForSelector("#menu:not([hidden])");
+      assert.equal(await page.locator("#menu-button").isVisible(), true, "the header reveal brought the button back");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#menu", { state: "hidden" });
+      // Focus is back on the menu button, which keeps the header open for the keyboard; let go of it.
+      await page.evaluate(() => document.activeElement.blur());
+      await page.mouse.move(viewport === "mobile" ? 200 : 700, 450);
+      await page.waitForFunction(() => document.body.classList.contains("autohide-header") && !document.body.classList.contains("reveal-header"));
+
+      // F11 restores every hidden part, for good; the next press hides them again.
+      await page.keyboard.press("F11");
+      await page.waitForFunction(() => !document.body.classList.contains("autohide-header"));
+      assert.deepEqual(await hiddenParts(page), [], "nothing is hidden after F11");
+      assert.equal(await toolbarHeight(page), 58);
+      if (viewport !== "mobile") assert.equal(await railWidth(page), 64);
+      assert.equal(await page.locator("#wc-close").isVisible(), true);
+      assert.equal(await page.locator("#menu-button").isVisible(), true);
+      await page.keyboard.press("F11");
+      await page.waitForFunction(() => document.body.classList.contains("autohide-header"));
+      assert.deepEqual((await hiddenParts(page)).sort(), expectHidden.sort());
+      assert.deepEqual(problems, []);
+    } finally { await close(); }
+  });
+}
+
+test("with Reveal on edge off only the keyboard brings the title bar parts back, and the notice is shown once", async () => {
+  const { page, close, problems } = await open({ scheme: "dark", hash: "#frameless" });
+  try {
+    await page.click("#rail-add");
+    await typeAddress(page, "https://wall.example.com");
+    await page.click("#manifest-advanced > summary");
+    await page.selectOption("#manifest-template", "kiosk");
+    await page.click('#manifest-advanced .me-tab[data-tab="json"]');
+    const draft = JSON.parse(await page.inputValue("#manifest-json"));
+    draft.display = { ...draft.display, revealOnEdge: false };
+    await page.fill("#manifest-json", JSON.stringify(draft));
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+    await page.mouse.move(700, 2);
+    await page.waitForTimeout(600);
+    assert.deepEqual((await hiddenParts(page)).filter((name) => /reveal|-hidden/.test(name)).sort(), ["panel-icons-hidden", "window-controls-hidden"], "the pointer reveals nothing");
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => !document.body.classList.contains("window-controls-hidden"));
+    assert.deepEqual(await hiddenParts(page), []);
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => document.body.classList.contains("window-controls-hidden"));
+    await page.keyboard.press("Alt+F");
+    await page.waitForSelector("#menu:not([hidden])");
+    await page.keyboard.press("Escape");
+
+    // Remembered: a new session does not repeat the notice.
+    await page.reload();
+    await page.waitForSelector("#rail-apps button");
+    await page.click("#rail-apps button");
+    await page.waitForFunction(() => document.body.dataset.mode === "app" && document.body.classList.contains("window-controls-hidden"));
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("#toast").isHidden(), true, "the one-time notice is not shown again");
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("F11 is plain fullscreen when nothing can be hidden", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    assert.equal(await calls(page, "shell_fullscreen"), 0);
+    await page.keyboard.press("F11");
+    await page.waitForFunction(() => document.querySelector("#fullscreen").getAttribute("aria-checked") === "true");
   } finally { await close(); }
 });

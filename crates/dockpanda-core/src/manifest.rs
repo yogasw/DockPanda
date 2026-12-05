@@ -90,8 +90,7 @@ pub struct Problem {
 /// `display`. The chrome keys (`auto_hide_*`, `reveal_on_edge`,
 /// `hide_window_controls`, `hide_panel_icons`) default to `true`: a key that
 /// is missing from a manifest is on, while a stored manifest always carries
-/// its explicit values. `reveal_on_edge`, `hide_window_controls` and
-/// `hide_panel_icons` are stored only for now; the shell does not act on them.
+/// its explicit values. The built-in shell applies all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
     /// Opens the page as an installed app (no browser chrome where supported).

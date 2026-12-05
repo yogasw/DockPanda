@@ -233,6 +233,22 @@ button { cursor: pointer; }
 }
 
 /* ---------- Header ---------- */
+/* Custom title bar (Windows, frameless window): the header is the title bar. The empty parts of it drag the
+   window (main.js); the window controls sit flush against the right edge, as tall as the header. */
+body.custom-titlebar .toolbar { padding-right: 0; user-select: none; -webkit-user-select: none; }
+.window-controls { display: flex; align-self: stretch; flex: none; margin-left: var(--space-2); }
+.window-controls[hidden] { display: none; }
+.wc-btn {
+  width: 46px; height: 100%; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 0; background: transparent; color: var(--header-muted);
+}
+.wc-btn:hover { background: var(--header-hover-bg); color: var(--header-fg); }
+.wc-btn:active { filter: brightness(.94); }
+.wc-btn:focus-visible { outline-offset: -3px; }
+.wc-btn.wc-close:hover, .wc-btn.wc-close:active { background: #c42b1c; color: #fff; }
+/* display.hidePanelIcons / hideWindowControls: out of sight and out of reach until the header is revealed. */
+.panel-icon, .window-controls { transition: opacity var(--edge-reveal-duration) ease, visibility 0s; }
+body.panel-icons-hidden .panel-icon, body.window-controls-hidden .window-controls { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--edge-reveal-duration) ease, visibility 0s linear var(--edge-reveal-duration); }
 .toolbar {
   position: sticky; top: 0; z-index: 20;
   height: calc(var(--toolbar-h) + var(--safe-top));

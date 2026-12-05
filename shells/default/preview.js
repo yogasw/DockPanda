@@ -173,12 +173,20 @@ export async function previewInvoke(command, args = {}) {
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
     case "install_update": return previewInstall(Boolean(args.reinstall));
-    case "get_settings": return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
+    case "get_settings": return previewSettings(data);
     case "set_settings": {
       if (args.closeToTray != null) data.closeToTray = args.closeToTray;
       if (args.startMinimized != null) data.startMinimized = args.startMinimized;
+      if (args.systemTitleBar != null) data.systemTitleBar = args.systemTitleBar;
       previewSave();
-      return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
+      return previewSettings(data);
+    }
+    // The window frame: #frameless in the address stands in for the Windows host (a custom title bar). The
+    // window itself is not real, so maximize and minimize only flip the state the shell reads back.
+    case "shell_window": {
+      const hosted = location.hash.includes("frameless");
+      if (args.action === "toggleMaximize") data.maximized = !data.maximized;
+      return { frameless: hosted && !data.systemTitleBar, maximized: Boolean(data.maximized), canCustomize: hosted };
     }
     // Page zoom of the active panel: a test sets window.__previewZoom to a factor; a real host reports null when it cannot tell.
     case "active_panel_zoom": return typeof window.__previewZoom === "number" ? window.__previewZoom : null;
@@ -204,6 +212,7 @@ export async function previewInvoke(command, args = {}) {
     default: return null; // hide/show/inset panel, navigation, set_chrome_layout
   }
 }
+function previewSettings(data) { return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized), systemTitleBar: Boolean(data.systemTitleBar) }; }
 /** #connect shows a pairing card for a site, #connect-local for a local script, #connect-long for a long name. */
 let previewConnectDone = false;
 function previewConnect() {

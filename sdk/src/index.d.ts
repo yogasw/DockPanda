@@ -60,9 +60,9 @@ export interface ManifestDisplay {
   autoHideHeader: boolean;
   /** Brings an auto-hidden rail or header back when the pointer rests on its edge. Off: only the keyboard does. */
   revealOnEdge: boolean;
-  /** Hides the window buttons until they are needed. Stored; the shell applies it in a later release. */
+  /** Hides the custom title bar's window buttons until the header is revealed (fullscreen hides them too). F11 brings them back. */
   hideWindowControls: boolean;
-  /** Hides the icons of the other panels until they are needed. Stored; the shell applies it in a later release. */
+  /** Hides the back, forward, reload and menu buttons until the header is revealed. Alt+F opens the menu, F11 brings them back. */
   hidePanelIcons: boolean;
   startMinimized: boolean;
 }

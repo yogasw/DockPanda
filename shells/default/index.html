@@ -17,6 +17,9 @@
       <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></symbol>
       <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-wc-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-wc-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1"/></symbol>
+      <symbol id="i-wc-restore" viewBox="0 0 24 24"><path d="M9 8.5V5.5h9.5V15H15.5"/><rect x="5.5" y="8.5" width="10" height="10" rx="1"/></symbol>
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
       <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
@@ -67,12 +70,17 @@
         <input id="address" type="text" inputmode="url" enterkeyhint="go" placeholder="Search or enter a web address" autocomplete="url" autocapitalize="off" autocorrect="off" spellcheck="false">
       </form>
       <span class="toolbar-spacer" id="toolbar-spacer"></span>
-      <div class="nav-group" role="group" aria-label="Navigation" id="nav-group">
+      <div class="nav-group panel-icon" role="group" aria-label="Navigation" id="nav-group">
         <button class="icon-btn" id="back" type="button" aria-label="Go back" title="Back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
         <button class="icon-btn nav-forward" id="forward" type="button" aria-label="Go forward" title="Forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
         <button class="icon-btn" id="reload" type="button" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg></button>
       </div>
-      <button class="icon-btn" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="update-dot" id="menu-button-dot" hidden></span></button>
+      <button class="icon-btn panel-icon" id="menu-button" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" aria-keyshortcuts="Alt+F" title="Menu (Alt+F)"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg><span class="update-dot" id="menu-button-dot" hidden></span></button>
+      <div class="window-controls" id="window-controls" role="group" aria-label="Window controls" hidden>
+        <button class="wc-btn" id="wc-minimize" type="button" aria-label="Minimize" title="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-wc-min"/></svg></button>
+        <button class="wc-btn" id="wc-maximize" type="button" aria-label="Maximize" title="Maximize"><svg class="icon" aria-hidden="true"><use href="#i-wc-max"/></svg></button>
+        <button class="wc-btn wc-close" id="wc-close" type="button" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
       <div class="progress" id="progress" aria-hidden="true"></div>
     </header>
 
@@ -94,6 +102,7 @@
         <p class="menu-label">Window</p>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-tray"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Close to tray</span><span class="menu-state" id="setting-tray-state">Off</span></button>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-minimized"><svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Start minimized</span><span class="menu-state" id="setting-minimized-state">Off</span></button>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-titlebar" title="Takes effect the next time DockPanda starts" hidden><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Use system title bar</span><span class="menu-state" id="setting-titlebar-state">Off</span></button>
       <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="fullscreen"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Fullscreen</span><span class="menu-state" id="fullscreen-state">Off</span></button>
       </div>
       <div id="menu-theme-group">
