@@ -6,6 +6,7 @@ pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
 mod installed;
 mod manifest;
+pub mod offline;
 mod panels;
 pub mod probe;
 mod theme;

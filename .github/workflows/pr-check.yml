@@ -155,7 +155,7 @@ jobs:
         env:
           SHELL_UX_SCREENSHOTS: ${{ github.workspace }}/tests/.out/shell-ux
         run: |
-          node --test tests/notification-shim.test.mjs
+          node --test tests/notification-shim.test.mjs tests/offline-report.test.mjs
           npm --prefix tests install --no-audit --no-fund --no-package-lock
           npm --prefix tests exec -- playwright install --with-deps chromium
           PLAYWRIGHT_MODULE="$PWD/tests/node_modules/playwright/index.mjs" node --test tests/shell-ux.spec.mjs
