@@ -671,8 +671,21 @@ test("the stored theme is on the page before the first paint, without waiting fo
 /* ---------- app manifest: editor, templates, auto-hide and shortcut keys ---------- */
 
 const bodyClasses = (page) => page.evaluate(() => [...document.body.classList].sort());
-const railWidth = (page) => page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().width));
-const toolbarHeight = (page) => page.evaluate(() => Math.round(document.querySelector("#toolbar").getBoundingClientRect().height));
+/** The size of a bar once its slide has finished (it animates when an auto-hidden bar comes or goes). */
+const settledSize = (page, selector, axis) => page.evaluate(({ selector, axis }) => new Promise((resolve) => {
+  const read = () => Math.round(document.querySelector(selector).getBoundingClientRect()[axis]);
+  let last = read();
+  let since = performance.now();
+  const tick = () => {
+    const now = read();
+    if (now !== last) { last = now; since = performance.now(); }
+    if (performance.now() - since >= 300) resolve(now); else requestAnimationFrame(tick);
+  };
+  tick();
+}), { selector, axis });
+const railWidth = (page) => settledSize(page, "#rail", "width");
+const toolbarHeight = (page) => settledSize(page, "#toolbar", "height");
+const lastChrome = (page) => page.evaluate(() => window.__callArgs.filter((item) => item.command === "set_chrome_layout").at(-1)?.args);
 const calls = (page, name) => page.evaluate((command) => window.__calls.filter((item) => item === command).length, name);
 
 /** Types the address and waits for the site check to finish, so the dialog stops moving under the pointer. */
@@ -691,6 +704,95 @@ async function addKiosk(page) {
   await page.click("#server-save-open");
   await page.waitForFunction(() => document.body.dataset.mode === "app");
 }
+
+const revealed = (page, part) => page.evaluate((name) => document.body.classList.contains(`reveal-${name}`), part);
+
+test("edge reveal: hover intent, hot zones, hide delay and the thin strip", async () => {
+  const { page, close, problems } = await open({ scheme: "dark" });
+  try {
+    await addKiosk(page);
+    assert.equal(await railWidth(page), 6);
+
+    // A pointer that only grazes the strip never reveals the rail.
+    await page.mouse.move(2, 400);
+    await page.waitForTimeout(40);
+    await page.mouse.move(700, 450);
+    await page.waitForTimeout(500);
+    assert.equal(await revealed(page, "sidebar"), false, "the pointer must rest for the hover intent");
+
+    // The left 16px and the top 24px are hot zones, wider than the 6px strip.
+    await page.mouse.move(12, 400);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
+    assert.equal(await railWidth(page), 64);
+    assert.deepEqual(await lastChrome(page), { rail: 64, toolbar: 6, bar: 56, scale: 1 }, "the panel is inset by the real rail width (the bottom bar size only counts on narrow windows)");
+
+    // The rail stays while the pointer is on it, goes about 600ms after the pointer leaves.
+    await page.mouse.move(30, 400);
+    await page.waitForTimeout(900);
+    assert.equal(await revealed(page, "sidebar"), true);
+    await page.mouse.move(700, 450);
+    await page.waitForTimeout(300);
+    assert.equal(await revealed(page, "sidebar"), true, "still there before the hide delay is over");
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));
+    assert.equal(await railWidth(page), 6, "the strip is left");
+    assert.deepEqual(await lastChrome(page), { rail: 6, toolbar: 6, bar: 6, scale: 1 }, "and the panel gets the room back");
+
+    await page.mouse.move(700, 20);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
+    assert.equal(await toolbarHeight(page), 58);
+    assert.equal((await lastChrome(page)).toolbar, 58, "the panel is inset by the real header height");
+    await page.mouse.move(700, 450);
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-header"));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("edge reveal: an open menu keeps the revealed header until it closes", async () => {
+  const { page, close, problems } = await open({ scheme: "light" });
+  try {
+    await addKiosk(page);
+    await page.mouse.move(700, 2);
+    await page.waitForFunction(() => document.body.classList.contains("reveal-header"));
+    await page.click("#menu-button");
+    await page.waitForSelector("#menu:not([hidden])");
+    await page.mouse.move(700, 600);
+    await page.waitForTimeout(1500);
+    assert.equal(await revealed(page, "header"), true, "nothing hides while a menu is open");
+    await page.mouse.click(700, 620); // a click outside closes the menu; the header goes once nothing holds it
+    await page.waitForSelector("#menu", { state: "hidden" });
+    await page.waitForFunction(() => !document.body.classList.contains("reveal-header"));
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
+
+test("edge reveal: with Reveal on edge off the pointer reveals nothing, only the keyboard does", async () => {
+  const { page, close, problems } = await open({ scheme: "dark" });
+  try {
+    await page.click("#rail-add");
+    await typeAddress(page, "https://wall.example.com");
+    await page.click("#manifest-advanced > summary");
+    await page.selectOption("#manifest-template", "kiosk");
+    await page.click('#manifest-advanced .me-tab[data-tab="json"]');
+    const draft = JSON.parse(await page.inputValue("#manifest-json"));
+    draft.display = { ...draft.display, revealOnEdge: false };
+    await page.fill("#manifest-json", JSON.stringify(draft));
+    await page.click("#server-save-open");
+    await page.waitForFunction(() => document.body.dataset.mode === "app");
+    await page.waitForFunction(() => document.body.classList.contains("autohide-sidebar"));
+    await page.mouse.move(2, 400);
+    await page.waitForTimeout(600);
+    await page.mouse.move(700, 2);
+    await page.waitForTimeout(600);
+    assert.deepEqual((await bodyClasses(page)).filter((name) => /reveal/.test(name)), [], "touching the edges does nothing");
+    assert.equal(await railWidth(page), 6);
+    assert.equal(await toolbarHeight(page), 6);
+    // The kiosk template's shortcut key shows the header for good, so the keyboard still gets it back.
+    await page.keyboard.press("Control+Shift+H");
+    await page.waitForFunction(() => !document.body.classList.contains("autohide-header"));
+    assert.equal(await toolbarHeight(page), 58);
+    assert.deepEqual(problems, []);
+  } finally { await close(); }
+});
 
 test("Advanced: manifest stays in sync with the simple fields and validates live", async () => {
   const { page, close, problems } = await open({ scheme: "dark" });
@@ -737,12 +839,14 @@ for (const scheme of SCHEMES) {
       assert.equal(await railWidth(page), 6, "only a thin strip of the rail is left");
       assert.equal(await toolbarHeight(page), 6, "only a thin strip of the header is left");
       assert.equal(await page.evaluate(() => document.querySelector("#rail-apps").getBoundingClientRect().width > 0 && getComputedStyle(document.querySelector("#rail-apps")).visibility), "hidden");
-      assert.ok(await calls(page, "set_chrome_collapsed") >= 1, "the host is told to give the room to the page");
+      assert.ok(await calls(page, "set_chrome_layout") >= 1, "the host is told how big the chrome really is");
+      assert.deepEqual(await lastChrome(page), { rail: 6, toolbar: 6, bar: 6, scale: 1 }, "it reports the thin strips, so the panel never covers them");
       await shot(page, `manifest-kiosk-${scheme}-desktop`);
 
       await page.mouse.move(2, 400);
       await page.waitForFunction(() => document.body.classList.contains("reveal-sidebar"));
       assert.equal(await railWidth(page), 64, "touching the left edge brings the rail back");
+      assert.equal((await lastChrome(page)).rail, 64, "the panel is inset by exactly the rail's real width");
       await shot(page, `manifest-kiosk-${scheme}-revealed`);
       await page.mouse.move(700, 450);
       await page.waitForFunction(() => !document.body.classList.contains("reveal-sidebar"));
@@ -782,7 +886,7 @@ test("the kiosk strip works on a phone-sized window too", async () => {
     await page.selectOption("#manifest-template", "kiosk");
     await page.click("#server-save-open");
     await page.waitForFunction(() => document.body.dataset.mode === "app");
-    const bar = await page.evaluate(() => Math.round(document.querySelector("#rail").getBoundingClientRect().height));
+    const bar = await settledSize(page, "#rail", "height");
     assert.ok(bar <= 6 + 1, `the bottom bar is a strip (${bar}px)`);
     await shot(page, "manifest-kiosk-dark-mobile");
   } finally { await close(); }
@@ -930,7 +1034,8 @@ test("chrome and zoom keys are in the generated form with help text, and default
       assert.match(await page.textContent(field(path)), new RegExp(title));
       assert.equal(await page.isChecked(`#sf-edit-${path.replace(".", "-")}`), on, `${path} is on by default`);
     }
-    for (const path of ["display.revealOnEdge", "display.hideWindowControls", "display.hidePanelIcons"]) assert.match(await page.textContent(field(path)), /Applied by the shell in a later release/);
+    assert.doesNotMatch(await page.textContent(field("display.revealOnEdge")), /later release/);
+    for (const path of ["display.hideWindowControls", "display.hidePanelIcons"]) assert.match(await page.textContent(field(path)), /Applied by the shell in a later release/);
     assert.match(await page.textContent(field("window.pinchZoom")), /Ctrl\+0/);
     assert.equal(await page.isChecked("#sf-edit-display-autoHideSidebar"), false, "an explicit false is kept");
     assert.equal(await page.isChecked("#sf-edit-display-autoHideHeader"), false, "an explicit false is kept");

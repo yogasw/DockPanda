@@ -102,7 +102,7 @@ pub fn run() {
             validate_manifest,
             list_templates,
             get_manifest_schema,
-            set_chrome_collapsed,
+            set_chrome_layout,
             set_settings,
             get_api_info,
             rotate_api_token,
@@ -160,7 +160,7 @@ fn open_profile_window(
     dashboard: bool,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
-    use tauri::{Emitter, LogicalPosition, LogicalSize, WebviewBuilder, WindowEvent};
+    use tauri::{Emitter, WebviewBuilder, WindowEvent};
     let parsed = validate_web_url(url).map_err(|e| e.to_string())?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = Store::new(root.join("state.json"));
@@ -181,12 +181,8 @@ fn open_profile_window(
     let main = app
         .get_window("main")
         .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
-    let scale = main.scale_factor().map_err(|e| e.to_string())?;
-    let inner = main.inner_size().map_err(|e| e.to_string())?;
-    let full_width = f64::from(inner.width) / scale;
-    let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
-    let window_width = (full_width - inset_left).max(1.0);
-    let window_height = (f64::from(inner.height) / scale - inset_top - inset_bottom).max(1.0);
+    let area = page_area_for(&main)?;
+    let (window_width, window_height) = (area.width, area.height);
     // A placed panel belongs to a dashboard that arranges panels itself: it
     // opens where it was asked to and never hides its siblings.
     let geometry = placement.and_then(|placement| placement.geometry());
@@ -241,12 +237,9 @@ fn open_profile_window(
         _ => builder,
     };
     let builder = extensions::configure(builder, &root, profile.id)?;
+    let first = area_bounds(&area, x, y, width, height);
     let webview = main
-        .add_child(
-            builder,
-            LogicalPosition::new(x + inset_left, y + inset_top),
-            LogicalSize::new(width, height),
-        )
+        .add_child(builder, first.position, first.size)
         .map_err(|e| e.to_string())?;
     #[cfg(windows)]
     apply_page_settings(&webview, pinch_zoom);
@@ -257,12 +250,11 @@ fn open_profile_window(
     let parent = main.clone();
     main.on_window_event(move |event| {
         if let WindowEvent::Resized(size) = event {
-            let scale = parent.scale_factor().unwrap_or(1.0);
-            let full_width = f64::from(size.width) / scale;
-            let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
-            let default_width = (full_width - inset_left).max(1.0);
-            let default_height =
-                (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
+            let area = chrome_layout().page_area(
+                size.width,
+                size.height,
+                parent.scale_factor().unwrap_or(1.0),
+            );
             let item = resize_app
                 .try_state::<PanelRegistry>()
                 .and_then(|registry| {
@@ -276,16 +268,12 @@ fn open_profile_window(
             let (x, y, width, height) = match item {
                 Some(item) => (item.x, item.y, item.width, item.height),
                 None => {
-                    let (x, width) = inset_area(&resize_app, &resize_label, default_width);
-                    (x, 0.0, width, default_height)
+                    let (x, width) = inset_area(&resize_app, &resize_label, area.width);
+                    (x, 0.0, width, area.height)
                 }
             };
             if let Ok(webview) = resize_handle.lock() {
-                let bounds = tauri::Rect {
-                    position: LogicalPosition::new(x + inset_left, y + inset_top).into(),
-                    size: LogicalSize::new(width, height).into(),
-                };
-                let _ = webview.set_bounds(bounds);
+                let _ = webview.set_bounds(area_bounds(&area, x, y, width, height));
             }
         }
     });
@@ -427,111 +415,117 @@ async fn reset_active_zoom(app: tauri::AppHandle, window: tauri::Webview) -> Res
         .map_err(|e| e.to_string())
 }
 
-// Space the built-in shell reserves around the page area, in logical pixels.
-// Keep in sync with --toolbar-h, --rail-w and --bar-h in shells/default/style.css:
-// the app rail sits on the left, and at 640px or narrower it becomes a bottom bar.
-const TOOLBAR_H: f64 = 58.0;
-const RAIL_W: f64 = 64.0;
-const BAR_H: f64 = 56.0;
-const NARROW_MAX: f64 = 640.0;
+// The shell reports the sizes of its own chrome (the rail, the header, the narrow bottom bar) and the
+// pixel ratio it renders at; panels are placed from those, never from constants, so a panel always
+// starts exactly where the chrome ends (see `dockpanda_core::chrome`). Until the first report the
+// defaults equal --rail-w, --toolbar-h and --bar-h in shells/default/style.css.
+static CHROME: std::sync::Mutex<dockpanda_core::chrome::ChromeLayout> =
+    std::sync::Mutex::new(dockpanda_core::chrome::ChromeLayout::DEFAULT);
 
-/// Which parts of the shell chrome an app has auto-hidden: bit 0 is the rail
-/// (the bottom bar on narrow windows), bit 1 is the header. A hidden part
-/// leaves a thin strip so the pointer can reach it and bring it back.
-static CHROME_COLLAPSED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// Keep in sync with the collapsed sizes in shells/default/style.css.
-const EDGE_PEEK: f64 = 6.0;
+fn chrome_layout() -> dockpanda_core::chrome::ChromeLayout {
+    CHROME.lock().map(|layout| *layout).unwrap_or_default()
+}
 
-/// `(left, top, bottom)` the shell reserves in a window `width` logical pixels wide.
-fn chrome_insets(width: f64) -> (f64, f64, f64) {
-    let collapsed = CHROME_COLLAPSED.load(std::sync::atomic::Ordering::Relaxed);
-    let rail = if collapsed & 1 != 0 {
-        EDGE_PEEK
-    } else {
-        RAIL_W
-    };
-    let bar = if collapsed & 1 != 0 { EDGE_PEEK } else { BAR_H };
-    let top = if collapsed & 2 != 0 {
-        EDGE_PEEK
-    } else {
-        TOOLBAR_H
-    };
-    if width <= NARROW_MAX {
-        (0.0, top, bar)
-    } else {
-        (rail, top, 0.0)
+/// The page area of `window` under the chrome as it is now.
+fn page_area_for(window: &tauri::Window) -> Result<dockpanda_core::chrome::PageArea, String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let inner = window.inner_size().map_err(|e| e.to_string())?;
+    Ok(chrome_layout().page_area(inner.width, inner.height, scale))
+}
+
+/// The page area of the main window.
+fn main_page_area(app: &tauri::AppHandle) -> Result<dockpanda_core::chrome::PageArea, String> {
+    page_area_for(
+        &app.get_window("main")
+            .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?,
+    )
+}
+
+/// Like `main_page_area`, for callers that only need the offsets: a wide window when it is gone.
+fn main_area(app: &tauri::AppHandle) -> dockpanda_core::chrome::PageArea {
+    main_page_area(app).unwrap_or_else(|_| chrome_layout().page_area(4096, 4096, 1.0))
+}
+
+/// A rectangle inside the page area (logical pixels) as window bounds in physical pixels.
+fn area_bounds(
+    area: &dockpanda_core::chrome::PageArea,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> tauri::Rect {
+    let rect = area.client_rect(x, y, width, height);
+    tauri::Rect {
+        position: tauri::PhysicalPosition::new(rect.x, rect.y).into(),
+        size: tauri::PhysicalSize::new(rect.width.max(1) as u32, rect.height.max(1) as u32).into(),
     }
 }
 
-/// The shell hides or shows the rail and the header (an app's auto-hide
-/// options, or the pointer touching an edge). Page panels move to fill the room.
+/// The shell tells the host how big its chrome really is and at what pixel ratio it draws it
+/// (after an auto-hide, a reveal, a resize or a zoom). Panels move to fit it.
 #[tauri::command]
-fn set_chrome_collapsed(
+fn set_chrome_layout(
     app: tauri::AppHandle,
     window: tauri::Webview,
-    sidebar: bool,
-    header: bool,
+    rail: f64,
+    toolbar: f64,
+    bar: f64,
+    scale: Option<f64>,
 ) -> Result<(), String> {
     ensure_trusted_shell(&window)?;
-    CHROME_COLLAPSED.store(
-        u8::from(sidebar) | (u8::from(header) << 1),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    let layout = dockpanda_core::chrome::ChromeLayout::from_report(rail, toolbar, bar, scale);
+    if let Ok(mut current) = CHROME.lock() {
+        *current = layout;
+    }
     reposition_panels(&app);
     Ok(())
 }
 
 /// Puts every page panel where the current chrome insets say it belongs.
 fn reposition_panels(app: &tauri::AppHandle) {
-    let Some(main) = app.get_window("main") else {
+    let Ok(area) = main_page_area(app) else {
         return;
     };
-    let (Ok(scale), Ok(size)) = (main.scale_factor(), main.inner_size()) else {
-        return;
-    };
-    let full_width = f64::from(size.width) / scale;
-    let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
-    let default_width = (full_width - inset_left).max(1.0);
-    let default_height = (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
-    let Some(registry) = app.try_state::<PanelRegistry>() else {
-        return;
-    };
-    let Ok(state) = registry.state.lock() else {
-        return;
-    };
-    for (label, webview) in app.webviews() {
-        if !state.panels.contains_key(&label) {
-            continue;
-        }
-        let item = state
-            .placed
-            .contains(&label)
-            .then(|| state.layout.get(&label).cloned())
-            .flatten();
-        let (x, y, width, height) = match item {
-            Some(item) => (item.x, item.y, item.width, item.height),
-            None => {
-                let (x, width) = inset_area(app, &label, default_width);
-                (x, 0.0, width, default_height)
+    if let Some(registry) = app.try_state::<PanelRegistry>() {
+        if let Ok(state) = registry.state.lock() {
+            for (label, webview) in app.webviews() {
+                if !state.panels.contains_key(&label) {
+                    continue;
+                }
+                let item = state
+                    .placed
+                    .contains(&label)
+                    .then(|| state.layout.get(&label).cloned())
+                    .flatten();
+                let (x, y, width, height) = match item {
+                    Some(item) => (item.x, item.y, item.width, item.height),
+                    None => {
+                        let (x, width) = inset_area(app, &label, area.width);
+                        (x, 0.0, width, area.height)
+                    }
+                };
+                let _ = webview.set_bounds(area_bounds(&area, x, y, width, height));
             }
-        };
-        let _ = webview.set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(x + inset_left, y + inset_top).into(),
-            size: tauri::LogicalSize::new(width, height).into(),
-        });
+        }
     }
-}
-
-fn main_insets(app: &tauri::AppHandle) -> (f64, f64, f64) {
-    let width = app
-        .get_window("main")
-        .and_then(|window| {
-            let scale = window.scale_factor().ok()?;
-            let size = window.inner_size().ok()?;
-            Some(f64::from(size.width) / scale)
-        })
-        .unwrap_or(f64::MAX);
-    chrome_insets(width)
+    // The active native panel is not a webview: it follows the chrome too.
+    let active = app
+        .state::<ActivePanel>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|active| active.clone());
+    if let Some(label) = active.filter(|label| native_panels::is_native(app, label)) {
+        let movable = app.try_state::<PanelRegistry>().is_some_and(|registry| {
+            registry.state.lock().is_ok_and(|state| {
+                !state.placed.contains(&label)
+                    && state.panels.get(&label).is_some_and(|panel| panel.visible)
+            })
+        });
+        if movable {
+            let _ = native_panels::refit(app, &label);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -881,14 +875,10 @@ fn inset_active_panel(
     let webview = app
         .get_webview(&label)
         .ok_or_else(|| "Active page was closed".to_owned())?;
-    let (width, height) = native_panels::page_area(&app)?;
-    let (x, width) = inset_area(&app, &label, width);
-    let (inset_left, inset_top, _) = main_insets(&app);
+    let area = native_panels::page_area(&app)?;
+    let (x, width) = inset_area(&app, &label, area.width);
     webview
-        .set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(x + inset_left, inset_top).into(),
-            size: tauri::LogicalSize::new(width, height).into(),
-        })
+        .set_bounds(area_bounds(&area, x, 0.0, width, area.height))
         .map_err(|e| e.to_string())
 }
 
@@ -1961,11 +1951,7 @@ fn place_panel(
 }
 
 fn layout_bounds(app: &tauri::AppHandle, item: &dockpanda_api::PanelLayoutItem) -> tauri::Rect {
-    let (inset_left, inset_top, _) = main_insets(app);
-    tauri::Rect {
-        position: tauri::LogicalPosition::new(item.x + inset_left, item.y + inset_top).into(),
-        size: tauri::LogicalSize::new(item.width, item.height).into(),
-    }
+    area_bounds(&main_area(app), item.x, item.y, item.width, item.height)
 }
 
 fn apply_panel_action(
@@ -2010,19 +1996,11 @@ fn apply_panel_action(
             let window = app
                 .get_window("main")
                 .ok_or_else(|| "Main DockPanda window is unavailable".to_owned())?;
-            let scale = window.scale_factor().map_err(|e| e.to_string())?;
-            let size = window.inner_size().map_err(|e| e.to_string())?;
-            let (inset_left, inset_top, inset_bottom) =
-                chrome_insets(f64::from(size.width) / scale);
-            let width = (f64::from(size.width) / scale - inset_left).max(1.0);
-            let height = (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
+            let area = page_area_for(&window)?;
             webview
-                .set_bounds(tauri::Rect {
-                    position: tauri::LogicalPosition::new(inset_left, inset_top).into(),
-                    size: tauri::LogicalSize::new(width, height).into(),
-                })
+                .set_bounds(area_bounds(&area, 0.0, 0.0, area.width, area.height))
                 .map_err(|e| e.to_string())?;
-            maximized_geometry = Some((width, height));
+            maximized_geometry = Some((area.width, area.height));
             descriptor.visible = true;
         }
         dockpanda_api::PanelAction::Back => {

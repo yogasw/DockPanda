@@ -56,9 +56,9 @@ The manifest without its icon is limited to 64 KB.
 | `standalone` | `false` | Opens the page as an installed app: no browser chrome where the host supports it. |
 | `addressBar` | `false` | Shows the address bar for this app. |
 | `fullscreen` | `false` | Opens the app in fullscreen. Press Esc to leave. |
-| `autoHideSidebar` | `true` | Hides the app rail. Move the pointer to the left edge (the bottom edge on narrow windows) to reveal it; it hides again when the pointer leaves. |
+| `autoHideSidebar` | `true` | Hides the app rail. Rest the pointer on the left edge (the bottom edge on narrow windows) to reveal it; it hides again shortly after the pointer leaves. |
 | `autoHideHeader` | `true` | Hides the header. Move the pointer to the top edge to reveal it. Like Office's full mode. |
-| `revealOnEdge` | `true` | Brings a hidden part of the window back when the pointer touches its edge. Stored; the shell applies it in a later release. |
+| `revealOnEdge` | `true` | Brings an auto-hidden rail or header back when the pointer rests on its edge (about 120 ms, within 16 px of the left edge or 24 px of the top edge, or on the thin strip). Off: only the keyboard brings it back. A revealed bar hides again about 600 ms after the pointer leaves it, never while a menu or dialog is open. |
 | `hideWindowControls` | `true` | Hides the window buttons (minimize, maximize, close) until they are needed. Stored; the shell applies it in a later release. |
 | `hidePanelIcons` | `true` | Hides the icons of the other panels until they are needed. Stored; the shell applies it in a later release. |
 | `startMinimized` | `false` | Declared for hosts that can start the app minimized. The built-in shell stores it but does not act on it yet. |
