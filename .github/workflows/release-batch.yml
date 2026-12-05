@@ -22,7 +22,8 @@ permissions:
 jobs:
   promote:
     # Manual VERSION bumps are handled by the approved reusable call only.
-    if: inputs.candidate_sha != '' || !contains(github.event.head_commit.message, 'Manual-Release: true')
+    if: >-
+      ${{ inputs.candidate_sha != '' || !contains(github.event.head_commit.message, 'Manual-Release: true') }}
     concurrency:
       group: dockpanda-release-batch
       cancel-in-progress: false
