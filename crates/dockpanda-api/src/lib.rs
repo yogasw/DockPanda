@@ -4,12 +4,14 @@ mod connect;
 mod events;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
 mod inspect;
+mod installed;
 mod manifest;
 mod panels;
 mod theme;
 pub mod update;
 mod window;
 pub use connect::{ConnectPrompt, GrantView};
+pub use dockpanda_core::apps::{AppKind, AppsError, InstalledApp};
 pub use dockpanda_core::{NativeApp, NativeRect, NativeTarget, NativeWindow, Theme, ThemeMode};
 pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
@@ -125,6 +127,19 @@ pub trait WindowOpener: Send + Sync + 'static {
         Err("desktop_shortcut_unsupported".into())
     }
 
+    /// True when this backend can list and start the OS apps installed here.
+    fn supports_installed_apps(&self) -> bool {
+        dockpanda_core::apps::is_supported()
+    }
+    /// The launchable apps. The default scans this machine (cached briefly).
+    fn list_installed_apps(&self) -> Result<Vec<InstalledApp>, String> {
+        Ok(system_catalog().list())
+    }
+    /// Starts an app by catalog id. Only ids from the scanned catalog work.
+    fn launch_installed_app(&self, id: &str) -> Result<InstalledApp, AppsError> {
+        system_catalog().launch(id)
+    }
+
     /// `None` when this backend can embed desktop app windows, otherwise why
     /// not (shown to clients as the capability reason).
     fn native_unavailable_reason(&self) -> Option<&'static str> {
@@ -156,6 +171,11 @@ pub trait WindowOpener: Send + Sync + 'static {
     ) -> Result<PanelDescriptor, String> {
         Err("Native app panels are unavailable".into())
     }
+}
+
+fn system_catalog() -> &'static dockpanda_core::apps::AppCatalog {
+    static CATALOG: OnceLock<dockpanda_core::apps::AppCatalog> = OnceLock::new();
+    CATALOG.get_or_init(Default::default)
 }
 
 #[derive(Clone)]
@@ -336,6 +356,8 @@ impl ApiServer {
                 "/v1/shortcuts/{id}/desktop-shortcut",
                 post(window::create_desktop_shortcut),
             )
+            .route("/v1/installed-apps", get(installed::list))
+            .route("/v1/installed-apps/{id}/launch", post(installed::launch))
             .route("/v1/apps/inspect", post(inspect_site))
             .route("/v1/apps", get(panels::list_apps))
             .route("/v1/apps/{id}/windows", get(panels::list_app_windows))
@@ -489,6 +511,35 @@ fn authorized(headers: &HeaderMap, state: &ApiState) -> bool {
     caller(headers, state).is_some()
 }
 
+/// Refuses a caller whose grant lacks `scope`. The master token has every
+/// scope. Call after [`authorized`].
+fn scope_rejection(headers: &HeaderMap, state: &ApiState, scope: &str) -> Option<Response> {
+    let token = bearer(headers)?;
+    if state
+        .token
+        .read()
+        .is_ok_and(|master| !master.is_empty() && token == master.as_str())
+    {
+        return None;
+    }
+    let allowed = state
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.load().ok())
+        .is_some_and(|data| {
+            data.grant_for_token(token, request_origin(headers))
+                .is_some_and(|grant| grant.has_scope(scope))
+        });
+    (!allowed).then(|| {
+        error(
+            StatusCode::FORBIDDEN,
+            "scope_required",
+            format!("This app was not allowed the {scope} permission. Connect again (POST /v1/connect) asking for it in scopes, and the user will be asked"),
+        )
+    })
+}
+
 /// Managing grants takes the master token, and never from a browser page:
 /// a page that was handed the bridge token still cannot revoke other apps.
 fn authorized_master(headers: &HeaderMap, state: &ApiState) -> bool {
@@ -543,6 +594,15 @@ async fn get_capabilities(State(state): State<ApiState>, headers: HeaderMap) -> 
             },
         );
     }
+    let installed = state.opener.supports_installed_apps();
+    features.insert(
+        "installedApps",
+        Capability {
+            available: installed,
+            reason: (!installed)
+                .then_some("Launching installed apps is unavailable on this system"),
+        },
+    );
     let native = state.opener.native_unavailable_reason();
     for name in ["apps", "nativeWindows"] {
         features.insert(

@@ -246,9 +246,10 @@ impl EventBus {
     }
 
     /// A pairing request is waiting for the user (`connect.requested`).
-    pub fn connect_requested(&self, request_id: &str, origin: &str, name: &str) {
-        let payload =
-            serde_json::json!({ "requestId": request_id, "origin": origin, "name": name });
+    pub fn connect_requested(&self, request_id: &str, origin: &str, name: &str, scopes: &[String]) {
+        let payload = serde_json::json!({
+            "requestId": request_id, "origin": origin, "name": name, "scopes": scopes
+        });
         self.emit("", Uuid::nil(), "connect.requested", payload);
     }
 
