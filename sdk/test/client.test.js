@@ -398,3 +398,65 @@ test("window.state events reach subscribers", async () => {
   assert.equal(events[0].type, "window.state");
   assert.equal(events[0].payload.minimized, true);
 });
+
+test("theme.get, set and reset use /theme and pass the theme through", async () => {
+  const requests = [];
+  const client = new DockPandaClient({ token: "t", fetch: async (url, init) => {
+    requests.push({ url, method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.parse(init.body) });
+    return new Response(JSON.stringify({ mode: "dark", tokens: { "--accent": "#ff6600" } }), { status: 200 });
+  } });
+  const theme = { mode: "dark", tokens: { "--accent": "#ff6600" } };
+  assert.deepEqual(await client.theme.set(theme), theme);
+  await client.theme.get();
+  await client.theme.reset();
+  await client.theme.set();
+  const base = "http://127.0.0.1:19340/v1";
+  assert.deepEqual(requests, [
+    { url: `${base}/theme`, method: "PUT", body: theme },
+    { url: `${base}/theme`, method: "GET", body: undefined },
+    { url: `${base}/theme`, method: "DELETE", body: undefined },
+    { url: `${base}/theme`, method: "PUT", body: {} },
+  ]);
+});
+
+test("theme.changed events carry the stored theme", async () => {
+  const frame = { id: "e1", type: "theme.changed", timestamp: 1, payload: { mode: "light", tokens: {}, css: "a{}" } };
+  const client = new DockPandaClient({ token: "t", fetch: async () => new Response(`data: ${JSON.stringify(frame)}\n\n`) });
+  const events = [];
+  for await (const event of client.events.subscribe()) events.push(event);
+  assert.deepEqual(events, [frame]);
+});
+
+test("manifest calls hit the manifest endpoints and invalid_manifest keeps its pointers", async () => {
+  const seen = [];
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const client = new DockPandaClient({
+    token: "secret",
+    baseUrl: "http://127.0.0.1:19340/v1",
+    fetch: async (url, init) => {
+      seen.push([init.method ?? "GET", url.replace("http://127.0.0.1:19340", ""), init.body && JSON.parse(init.body)]);
+      return url.endsWith("/validate") ? reply(200, { valid: true, errors: [], warnings: [] })
+        : init.method === "PUT" ? reply(400, { error: { code: "invalid_manifest", message: "/url: bad", details: [{ pointer: "/url", message: "bad" }] } })
+        : reply(200, {});
+    },
+  });
+  await client.manifest.get("a b");
+  await client.manifest.patch("id1", { display: { autoHideSidebar: true } });
+  await client.manifest.validate({ name: "x" });
+  await client.templates.list();
+  await client.manifest.schema();
+  await client.shortcuts.createFromTemplate("kiosk");
+  await client.shortcuts.createFromTemplate("kiosk", { url: "https://x.example.com" });
+  assert.deepEqual(seen, [
+    ["GET", "/v1/shortcuts/a%20b/manifest", undefined],
+    ["PATCH", "/v1/shortcuts/id1/manifest", { display: { autoHideSidebar: true } }],
+    ["POST", "/v1/manifests/validate", { name: "x" }],
+    ["GET", "/v1/templates", undefined],
+    ["GET", "/v1/manifest/schema", undefined],
+    ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk" }],
+    ["POST", "/v1/shortcuts/from-template", { templateId: "kiosk", overrides: { url: "https://x.example.com" } }],
+  ]);
+  const failure = await client.manifest.set("id1", { name: "x" }).catch((error) => error);
+  assert.equal(failure.code, "invalid_manifest");
+  assert.deepEqual(failure.details, [{ pointer: "/url", message: "bad" }]);
+});
