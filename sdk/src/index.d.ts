@@ -118,6 +118,28 @@ export type PanelNavigatedEvent = EventBase<"panel.navigated", { url: string }>;
 export type PanelTitleEvent = EventBase<"panel.title", { title: string }>;
 /** A page asked for a new window; open it as a tab. DockPanda has already denied the native popup. */
 export type PanelNewWindowEvent = EventBase<"panel.newWindow", { url: string; disposition: "tab" }>;
+/** The launcher window. Sizes and positions are logical pixels. */
+export interface WindowState {
+  fullscreen: boolean;
+  maximized: boolean;
+  minimized: boolean;
+  visible: boolean;
+  focused: boolean;
+  alwaysOnTop: boolean;
+  size: { width: number; height: number };
+  position: { x: number; y: number };
+}
+export type WindowAction = "minimize" | "maximize" | "unmaximize" | "restore" | "hide" | "show" | "focus" | "close" | "quit";
+/** The window changed (resized, moved, focused, minimized, hidden). It belongs to no panel: `panelId` is empty. */
+export type WindowStateEvent = EventBase<"window.state", WindowState>;
+/** Desktop behavior of the launcher. Both options need the system tray icon. */
+export interface Settings {
+  /** Closing the main window hides it to the tray instead of quitting. */
+  closeToTray: boolean;
+  /** The window stays in the tray when DockPanda starts. */
+  startMinimized: boolean;
+}
+
 /** A panel's unread count changed. Taken from a title like `(3) Inbox` or `[3] Inbox`; 0 when the prefix is gone. Sent on change only. */
 export type PanelBadgeEvent = EventBase<"panel.badge", { count: number }>;
 /** A page in a panel showed a web `Notification`. The page still receives its own notification. */
@@ -127,6 +149,7 @@ export type WindowFullscreenEvent = GlobalEventBase<"window.fullscreen", { enabl
 /** The feature set changed; call `capabilities.get()` again. */
 export type CapabilitiesChangedEvent = GlobalEventBase<"capabilities.changed", { reason: string }>;
 export type DockPandaEvent =
+  | WindowStateEvent
   | PanelChangedEvent
   | PanelClosedEvent
   | PanelNavigatedEvent
@@ -190,7 +213,11 @@ export declare class DockPandaClient {
     update(id: string, shortcut: ShortcutUpdate): Promise<Shortcut>;
     remove(id: string): Promise<void>;
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
+    /** Writes the OS shortcut that starts the app (desktop only). Resolves with the file's path. */
+    createDesktopShortcut(id: string): Promise<{ path: string }>;
   };
+  /** Desktop only: `unsupported_capability` on mobile. Keys you leave out keep their value. */
+  settings: { get(): Promise<Settings>; set(settings: Partial<Settings>): Promise<Settings> };
   /** Connected apps. Needs the master token; a connected app cannot manage grants. */
   grants: { list(): Promise<{ grants: Grant[] }>; revoke(origin: string): Promise<void> };
   apps: {
@@ -219,7 +246,26 @@ export declare class DockPandaClient {
     maximize(id: string): Promise<Panel>;
     close(id: string): Promise<Panel>;
   };
-  window: { setFullscreen(enabled: boolean): Promise<{ enabled: boolean }> };
+  /** Control of the launcher's own window. Desktop only: `unsupported_capability` on mobile. */
+  window: {
+    get(): Promise<WindowState>;
+    minimize(): Promise<WindowState>;
+    maximize(): Promise<WindowState>;
+    unmaximize(): Promise<WindowState>;
+    /** Shows the window again if it is hidden or minimized, and focuses it. */
+    restore(): Promise<WindowState>;
+    hide(): Promise<WindowState>;
+    show(): Promise<WindowState>;
+    focus(): Promise<WindowState>;
+    /** Like the user clicking close: hides to the tray when `closeToTray` is on. */
+    close(): Promise<WindowState>;
+    /** Exits DockPanda. */
+    quit(): Promise<WindowState>;
+    setAlwaysOnTop(enabled: boolean): Promise<WindowState>;
+    setSize(width: number, height: number): Promise<WindowState>;
+    setPosition(x: number, y: number): Promise<WindowState>;
+    setFullscreen(enabled: boolean): Promise<{ enabled: boolean }>;
+  };
   notifications: {
     getPermission(id: string): Promise<{ permission: NotificationPermission }>;
     requestPermission(id: string): Promise<{ permission: NotificationPermission }>;

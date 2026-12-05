@@ -126,6 +126,13 @@ export async function previewInvoke(command, args = {}) {
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
     case "install_update": return previewInstall(Boolean(args.reinstall));
+    case "get_settings": return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
+    case "set_settings": {
+      if (args.closeToTray != null) data.closeToTray = args.closeToTray;
+      if (args.startMinimized != null) data.startMinimized = args.startMinimized;
+      previewSave();
+      return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized) };
+    }
     case "shell_fullscreen": data.fullscreen = args.enabled == null ? !data.fullscreen : args.enabled; return data.fullscreen;
     default: return null; // hide/show panel, navigation
   }

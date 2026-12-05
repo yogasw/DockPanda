@@ -237,6 +237,29 @@ async function setFullscreen(enabled) {
 }
 $("#fullscreen").addEventListener("click", () => { closePopovers(false); void setFullscreen(null); });
 
+/* Settings: window behavior that needs the desktop host and its tray icon. */
+const settingRows = { closeToTray: ["#setting-tray", "#setting-tray-state"], startMinimized: ["#setting-minimized", "#setting-minimized-state"] };
+function showSettings(settings) {
+  for (const [key, [button, label]] of Object.entries(settingRows)) {
+    $(button).setAttribute("aria-checked", String(Boolean(settings[key])));
+    $(label).textContent = settings[key] ? "On" : "Off";
+  }
+}
+async function loadSettings() {
+  $("#menu-settings-group").hidden = state.mobile;
+  if (state.mobile) return;
+  try { showSettings(await invoke("get_settings")); } catch { $("#menu-settings-group").hidden = true; }
+}
+async function toggleSetting(key) {
+  const [button] = settingRows[key];
+  const next = $(button).getAttribute("aria-checked") !== "true";
+  try {
+    showSettings(await invoke("set_settings", { closeToTray: key === "closeToTray" ? next : undefined, startMinimized: key === "startMinimized" ? next : undefined }));
+  } catch (error) { toast(messageOf(error)); }
+}
+for (const key of Object.keys(settingRows)) $(settingRows[key][0]).addEventListener("click", () => { void toggleSetting(key); });
+void loadSettings();
+
 listen("panel-opened", ({ payload }) => {
   state.hadPanel = true;
   address.value = payload.url ?? "";

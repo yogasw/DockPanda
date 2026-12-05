@@ -31,6 +31,8 @@
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
       <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-tray" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h5l1 2h6l1-2h5"/></symbol>
+      <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M6 18h12M12 5v9M8 10l4 4 4-4"/></symbol>
       <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
       <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
@@ -81,6 +83,12 @@
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-address"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Show address bar</span><span class="menu-state" id="menu-address-state"></span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-desktop"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Create desktop shortcut</span></button>
         <button class="menu-item narrow-only" role="menuitem" type="button" id="menu-forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
+      </div>
+      <div id="menu-settings-group" hidden>
+        <hr class="menu-sep">
+        <p class="menu-label">Window</p>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-tray"><svg class="icon" aria-hidden="true"><use href="#i-tray"/></svg><span>Close to tray</span><span class="menu-state" id="setting-tray-state">Off</span></button>
+        <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="setting-minimized"><svg class="icon" aria-hidden="true"><use href="#i-minimize"/></svg><span>Start minimized</span><span class="menu-state" id="setting-minimized-state">Off</span></button>
       </div>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>

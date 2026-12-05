@@ -129,6 +129,19 @@ pub struct PersistedState {
     /// Sites and apps the user allowed to use the local API, one per origin.
     #[serde(default)]
     pub grants: Vec<Grant>,
+    /// Desktop window behavior the user (or a connected app) chose.
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// App-wide window behavior. Both options only matter on the desktop host.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Closing the main window hides it to the system tray instead of quitting.
+    pub close_to_tray: bool,
+    /// The main window stays hidden (in the tray) when the app starts.
+    pub start_minimized: bool,
 }
 
 impl Default for PersistedState {
@@ -144,6 +157,7 @@ impl Default for PersistedState {
             shortcuts: BTreeMap::new(),
             allowed_origins: Vec::new(),
             grants: Vec::new(),
+            settings: Settings::default(),
         }
     }
 }
@@ -746,6 +760,19 @@ mod tests {
             state.create_profile("office"),
             Err(DomainError::DuplicateProfile)
         );
+    }
+
+    #[test]
+    fn settings_default_to_off_and_old_state_files_still_load() {
+        let state = PersistedState::default();
+        assert_eq!(state.settings, Settings::default());
+        assert!(!state.settings.close_to_tray && !state.settings.start_minimized);
+        let mut json = serde_json::to_value(&state).unwrap();
+        json.as_object_mut().unwrap().remove("settings");
+        let old: PersistedState = serde_json::from_value(json).unwrap();
+        assert_eq!(old.settings, Settings::default());
+        let partial: Settings = serde_json::from_str(r#"{"closeToTray":true}"#).unwrap();
+        assert!(partial.close_to_tray && !partial.start_minimized);
     }
 
     #[test]
