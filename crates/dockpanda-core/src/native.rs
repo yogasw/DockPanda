@@ -108,7 +108,13 @@ pub fn physical_rect(x: f64, y: f64, width: f64, height: f64, scale: f64) -> Nat
 /// logical pixels free, for a popover drawn over the page. Bad insets (negative, not a number) count
 /// as zero, and the panel never shrinks below one pixel.
 pub fn inset_span(x: f64, width: f64, left: f64, right: f64) -> (f64, f64) {
-    let clean = |value: f64| if value.is_finite() && value > 0.0 { value } else { 0.0 };
+    let clean = |value: f64| {
+        if value.is_finite() && value > 0.0 {
+            value
+        } else {
+            0.0
+        }
+    };
     let left = clean(left).min((width - 1.0).max(0.0));
     let right = clean(right).min((width - left - 1.0).max(0.0));
     (x + left, (width - left - right).max(1.0))
