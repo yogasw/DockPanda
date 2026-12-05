@@ -29,6 +29,10 @@ export class DockPandaClient {
       update: (id, shortcut) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "PATCH", body: shortcut }),
       remove: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}`, { method: "DELETE" }),
       open: (id, options) => this.#request(`/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: options }),
+      // Profiles of one app, like a browser's: `addProfile(id, { name })` makes a new one, `{ profile }` attaches an existing one.
+      // `open(id, { profile })` opens with one of them (the default when left out) and never changes the default.
+      addProfile: (id, profile) => this.#request(`/shortcuts/${encodeURIComponent(id)}/profiles`, { method: "POST", body: profile }),
+      removeProfile: (id, profileId) => this.#request(`/shortcuts/${encodeURIComponent(id)}/profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" }),
       createFromTemplate: (templateId, overrides) => this.#request("/shortcuts/from-template", { method: "POST", body: overrides === undefined ? { templateId } : { templateId, overrides } }),
       createDesktopShortcut: (id) => this.#request(`/shortcuts/${encodeURIComponent(id)}/desktop-shortcut`, { method: "POST" }),
     };
@@ -60,6 +64,12 @@ export class DockPandaClient {
     this.apps = {
       list: () => this.#request("/apps"),
       inspect: (url) => this.#request("/apps/inspect", { method: "POST", body: { url } }),
+    };
+    // The OS apps installed on this computer. Both calls need the `apps.launch` scope: ask for it with
+    // `DockPanda.connect({ scopes: ["apps.launch"] })`. A launch names a catalog id from `list`, never a path.
+    this.installedApps = {
+      list: () => this.#request("/installed-apps"),
+      launch: (id) => this.#request(`/installed-apps/${encodeURIComponent(id)}/launch`, { method: "POST" }),
     };
     this.windows = {
       listNative: (appId) => this.#request(`/apps/${encodeURIComponent(appId)}/windows`),
@@ -184,11 +194,13 @@ export class DockPandaClient {
  *    forgotten);
  * 3. else it asks: `POST /connect`, then polls until the user answers in
  *    DockPanda. It rejects with `error.code` `denied`, `timeout`, `busy`,
- *    `unavailable` or `aborted`.
+ *    `unavailable` or `aborted`. `scopes` asks for extra permissions (for example
+ *    `apps.launch`); a saved grant that lacks one is not reused, so the user is asked.
  */
 export class DockPanda {
   static async connect({
     name,
+    scopes = [],
     baseUrl = DEFAULT_BASE_URL,
     fetch: fetchImpl = (...args) => globalThis.fetch(...args),
     scope = globalThis,
@@ -203,7 +215,10 @@ export class DockPanda {
     const base = baseUrl.replace(/\/$/, "");
     const store = storage ?? browserStorage(scope);
 
-    const saved = readGrant(store);
+    if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) throw new TypeError("connect() scopes must be a list of strings");
+    const wanted = [...new Set(scopes)];
+    // A saved grant is reused only when it already carries every scope this app asks for.
+    const saved = readGrant(store, wanted);
     if (saved) {
       const client = new DockPandaClient({ baseUrl: base, token: saved, fetch: fetchImpl });
       try {
@@ -215,8 +230,8 @@ export class DockPanda {
       }
     }
 
-    const token = await requestGrant({ base, name: name.trim(), fetchImpl, scope, timeoutMs, pollDelayMs, signal });
-    try { store?.setItem(GRANT_KEY, JSON.stringify({ token })); } catch { /* storage may be blocked: the app asks again next time */ }
+    const token = await requestGrant({ base, name: name.trim(), scopes: wanted, fetchImpl, scope, timeoutMs, pollDelayMs, signal });
+    try { store?.setItem(GRANT_KEY, JSON.stringify({ token, scopes: wanted })); } catch { /* storage may be blocked: the app asks again next time */ }
     return new DockPandaClient({ baseUrl: base, token, fetch: fetchImpl });
   }
 }
@@ -224,8 +239,12 @@ export class DockPanda {
 function browserStorage(scope) {
   try { return scope?.localStorage ?? undefined; } catch { return undefined; }
 }
-function readGrant(store) {
-  try { return JSON.parse(store?.getItem(GRANT_KEY) ?? "null")?.token || undefined; } catch { return undefined; }
+function readGrant(store, wanted = []) {
+  try {
+    const saved = JSON.parse(store?.getItem(GRANT_KEY) ?? "null");
+    const have = Array.isArray(saved?.scopes) ? saved.scopes : [];
+    return wanted.every((scope) => have.includes(scope)) ? saved?.token || undefined : undefined;
+  } catch { return undefined; }
 }
 function forgetGrant(store) {
   try { store?.removeItem(GRANT_KEY); } catch { /* nothing to forget */ }
@@ -240,7 +259,7 @@ function codeError(code, message) {
   return error;
 }
 
-async function requestGrant({ base, name, fetchImpl, scope, timeoutMs, pollDelayMs, signal }) {
+async function requestGrant({ base, name, scopes, fetchImpl, scope, timeoutMs, pollDelayMs, signal }) {
   const call = async (path, init) => {
     try {
       return await fetchImpl(`${base}${path}`, { ...init, signal });
@@ -254,7 +273,7 @@ async function requestGrant({ base, name, fetchImpl, scope, timeoutMs, pollDelay
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // A browser page is identified by its Origin header; a script says it is local.
-    body: JSON.stringify(inBrowser ? { name } : { name, kind: "local" }),
+    body: JSON.stringify({ name, ...(inBrowser ? {} : { kind: "local" }), ...(scopes.length ? { scopes } : {}) }),
   });
   if (!asked.ok) {
     const error = await responseError(asked);

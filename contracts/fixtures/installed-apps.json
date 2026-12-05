@@ -1,0 +1,25 @@
+{
+  "description": "List the launchable apps, launch one by id, and the stable errors for a bad or unknown id.",
+  "steps": [
+    {
+      "sdk": { "call": "installedApps.list", "args": [] },
+      "request": { "method": "GET", "path": "/v1/installed-apps" },
+      "response": { "status": 200, "body": { "apps": [{ "id": "app_0123456789abcdef", "name": "Notes", "kind": "bundle" }] } }
+    },
+    {
+      "sdk": { "call": "installedApps.launch", "args": ["app_0123456789abcdef"] },
+      "request": { "method": "POST", "path": "/v1/installed-apps/app_0123456789abcdef/launch" },
+      "response": { "status": 202, "body": { "launched": true, "app": { "id": "app_0123456789abcdef", "name": "Notes", "kind": "bundle" } } }
+    },
+    {
+      "sdk": { "call": "installedApps.launch", "args": ["notepad.exe"] },
+      "request": { "method": "POST", "path": "/v1/installed-apps/notepad.exe/launch" },
+      "response": { "status": 400, "body": { "error": { "code": "invalid_app_id", "message": "$string" } } }
+    },
+    {
+      "sdk": { "call": "installedApps.launch", "args": ["app_fedcba9876543210"] },
+      "request": { "method": "POST", "path": "/v1/installed-apps/app_fedcba9876543210/launch" },
+      "response": { "status": 404, "body": { "error": { "code": "app_not_found", "message": "$string" } } }
+    }
+  ]
+}

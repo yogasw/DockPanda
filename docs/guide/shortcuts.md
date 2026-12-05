@@ -9,7 +9,8 @@ A shortcut is a saved server or app: a name, a URL, a profile, and display prefe
 | `id` | Stable UUID. |
 | `name` | Display name, up to 128 characters. |
 | `url` | Absolute HTTP or HTTPS URL. |
-| `profileId` | The profile the shortcut opens in. Defaults to `default`. |
+| `profileId` | The app's default profile: what it opens in when you do not pick another. Defaults to `default`. |
+| `profileIds` | Every profile the app holds (the default included). See [Profiles of an app](#profiles-of-an-app). |
 | `fullscreen` | Open fullscreen by default. |
 | `iconId` | Optional custom icon reference chosen by the user. |
 | `icon` | Optional site icon as a `data:` URL, shown on the start page. |
@@ -25,9 +26,13 @@ Clicking an app focuses it. Its page is never opened twice: the same panel comes
 
 The header shows the app you are in, its **profile**, back and reload, and the **⋮ menu**. An app has no address bar by default. The address field appears only when you browse to a website, or when **Show address bar** is on for that app.
 
-### Profile of an app
+### Profiles of an app
 
-The profile chip next to the app's name opens a list of profiles with **New profile…** at the bottom. Choosing one saves it on the app and opens the app again in that profile, so history and sign-ins stay apart. Apps can also get a profile of their own from code (`isolated: true`, below).
+Like a browser, each app holds its own profiles. Click the person button on an app's card (or **Profiles of this app…** in the ⋮ menu while you are in it) to choose which profile to open it with: the app opens in a window of its own for that profile, and the same app in another profile stays open next to it. Nothing is reloaded or switched behind your back, and the app's default profile does not change when you open it with another.
+
+**Profiles of this app…** also adds a profile to the app, makes one the default, or removes one (the profile's sign-ins stay; an app keeps at least one). Apps can also get a profile of their own from code (`isolated: true`, below), and [the API](../reference/api#app-profiles) does the same.
+
+The **Profile** row in the ⋮ menu is the main window's profile, used for websites you open by address. It never changes an app.
 
 ### The ⋮ menu
 
@@ -57,7 +62,7 @@ An app's manifest can hide the header, the rail, the window buttons and the pane
 
 The first time something is hidden, DockPanda says "Press F11 to show the bars". Keys reach the shell while it has the focus: after clicking into a page, click the thin edge strip first.
 
-While the menu or the profile list is open, the page stays visible and makes room beside the popover (in a very narrow window it hides instead). A dialog hides the page until you close it. The keyboard works too: arrow keys move, Esc closes. The menu has a single **Profile** row that shows the current profile and opens the list. The list ends with **Manage profiles…**, which opens the profile manager.
+While the menu or the profile list is open, the page stays visible and makes room beside the popover (in a very narrow window it hides instead). A dialog hides the page until you close it. The keyboard works too: arrow keys move, Esc closes. The menu has a single **Profile** row that shows the main window's profile (for websites opened by address) and opens the list. The list ends with **Manage profiles…**, which opens the profile manager.
 
 ## Add a server
 

@@ -200,6 +200,7 @@
           "name": "Board",
           "url": "https://board.example.com/",
           "profileId": "$uuid",
+          "profileIds": ["$uuid"],
           "fullscreen": false,
           "iconId": null,
           "dashboard": false,
