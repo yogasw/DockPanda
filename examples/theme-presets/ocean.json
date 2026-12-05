@@ -1,0 +1,19 @@
+{
+  "mode": "light",
+  "tokens": {
+    "--bg": "#eaf6f8",
+    "--surface": "#ffffff",
+    "--surface-2": "#d9eef2",
+    "--border": "#b9dbe2",
+    "--text": "#0b2b33",
+    "--muted": "#3f6670",
+    "--accent": "#0b7285",
+    "--accent-contrast": "#ffffff",
+    "--accent-soft": "#d0edf2",
+    "--danger": "#b42318",
+    "--danger-soft": "#fde8e6",
+    "--radius-md": "14px",
+    "--radius-lg": "20px"
+  },
+  "css": "[data-part=\"card\"] { border-radius: 20px; }\n[data-part=\"rail\"] { border-right: 2px solid var(--accent); }"
+}

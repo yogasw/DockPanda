@@ -398,6 +398,12 @@ for (const viewport of ["desktop", "mobile"]) {
     try {
       await page.click("#menu-button");
       assert.equal(await page.locator("#menu-theme-label").textContent(), "Theme");
+      const fits = await page.evaluate(() => {
+        const label = document.querySelector("#menu-theme-label");
+        const group = document.querySelector(".menu-theme");
+        return label.scrollWidth <= label.clientWidth && group.scrollWidth <= group.clientWidth;
+      });
+      assert.ok(fits, "the Theme label and its three buttons fit in the menu");
       assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "System");
       assert.equal(await page.locator("#theme-reset").isDisabled(), true, "nothing to reset yet");
       await page.keyboard.press("Escape");
@@ -410,6 +416,7 @@ for (const viewport of ["desktop", "mobile"]) {
       await page.click("#menu-button");
       assert.equal(await page.locator("#theme-modes [aria-checked=true]").textContent(), "Dark");
       assert.equal(await page.locator("#theme-reset").isDisabled(), false);
+      await page.waitForTimeout(300);
       await shot(page, `theme-menu-dark-${viewport}`);
       await page.keyboard.press("Escape");
 
@@ -523,4 +530,32 @@ for (const scheme of SCHEMES) {
       await shot(page, `theme-menu-${scheme}-desktop`);
     } finally { await close(); }
   });
+}
+
+for (const preset of ["ocean", "midnight"]) {
+  for (const viewport of ["desktop", "mobile"]) {
+    test(`the ${preset} example theme keeps text readable and applies every token (${viewport})`, async () => {
+      const theme = JSON.parse(readFileSync(new URL(`../examples/theme-presets/${preset}.json`, import.meta.url), "utf8"));
+      const { page, close, problems } = await open({ viewport, scheme: preset === "ocean" ? "dark" : "light", hash: "#seed" });
+      try {
+        await hostTheme(page, theme);
+        const state = await themeState(page);
+        assert.equal(state.attribute, theme.mode);
+        for (const [name, value] of Object.entries(theme.tokens)) assert.ok(state.inline.includes(`${name}: ${value}`), `${name} applied`);
+        assert.deepEqual(state.styles, [theme.css]);
+        const start = await page.evaluate(measureContrast);
+        assert.ok(start.checked > 15);
+        assert.deepEqual(start.failures, [], "start page");
+        await page.click("#menu-button");
+        await page.waitForTimeout(400);
+        assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "menu");
+        await shot(page, `theme-${preset}-${viewport}`);
+        await page.keyboard.press("Escape");
+        await page.click("#rail-add");
+        await page.waitForTimeout(400);
+        assert.deepEqual((await page.evaluate(measureContrast)).failures, [], "Add server dialog");
+        assert.deepEqual(problems, []);
+      } finally { await close(); }
+    });
+  }
 }

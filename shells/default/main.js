@@ -515,7 +515,7 @@ function renderShortcuts() {
       tileFor(item),
       el("span", { class: "card-text" }, el("span", { class: "card-name", text: item.name }), el("span", { class: "card-meta" }, ...badges)));
     const remove = el("button", { class: "icon-btn card-remove", type: "button", "aria-label": `Remove ${item.name}`, title: "Remove", onclick: () => removeShortcut(item) }, icon("trash"));
-    return el("li", { class: "card" }, open, remove);
+    return el("li", { class: "card", "data-part": "card" }, open, remove);
   });
   const add = el("button", { class: "card-open", type: "button", onclick: (event) => openServerDialog(event.currentTarget) }, icon("plus"), el("span", { text: "Add server" }));
   grid.replaceChildren(...cards, el("li", { class: "card card-add" }, add));

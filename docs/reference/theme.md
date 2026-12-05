@@ -87,6 +87,9 @@ These are the custom properties the default shell defines in `shells/default/sty
 | `--danger`, `--danger-soft` | Destructive actions and error states. |
 | `--shadow`, `--shadow-lg` | Elevation of cards and of menus and dialogs. |
 | `--backdrop` | The dimmed layer behind a dialog. |
+| `--tile-fg` | Letter on a generated app tile or avatar. |
+| `--tile-sat`, `--tile-light` | Saturation and lightness of the generated tile colors (the hue is per app). |
+| `--knob` | The knob of a switch. |
 
 Keep `--text` on `--bg` and `--surface`, and `--accent-contrast` on `--accent`, at a contrast ratio of at least 4.5:1.
 
@@ -103,3 +106,12 @@ Keep `--text` on `--bg` and `--surface`, and `--accent-contrast` on `--accent`, 
 ### Layout
 
 `--toolbar-h`, `--rail-w` and `--bar-h` must stay equal to the offsets DockPanda uses to place page panels (58px, 64px and 56px). Do not override them; a different value makes the shell and the panels overlap. The `--safe-*` tokens come from the device's safe area and should not be set either.
+
+## Parts
+
+For a stylesheet in `css`, the main areas of the shell carry a stable `data-part` attribute, so you do not depend on class names: `shell`, `rail`, `toolbar`, `menu`, `profile-menu`, `stage`, `app-grid`, `card` and `dialog`.
+
+```css
+[data-part="rail"] { border-right: 2px solid var(--accent); }
+[data-part="card"] { border-radius: 24px; }
+```

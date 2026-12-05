@@ -1,0 +1,19 @@
+{
+  "mode": "dark",
+  "tokens": {
+    "--bg": "#0b0b14",
+    "--surface": "#14142a",
+    "--surface-2": "#1e1e3a",
+    "--border": "#2e2e55",
+    "--text": "#ece9ff",
+    "--muted": "#a9a6d0",
+    "--accent": "#a78bfa",
+    "--accent-contrast": "#14052e",
+    "--accent-soft": "#2a2250",
+    "--danger": "#ff9aa5",
+    "--danger-soft": "#3a1f2a",
+    "--shadow-lg": "0 24px 64px rgb(0 0 0 / 70%)",
+    "--backdrop": "rgb(5 5 12 / 70%)"
+  },
+  "css": "[data-part=\"toolbar\"] { border-bottom: 1px solid var(--accent); }"
+}
