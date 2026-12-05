@@ -1371,7 +1371,7 @@ test("menu order: Home, Add server, Profile | app (address bar, its profiles, de
     const order = (await page.evaluate(() => [...document.querySelectorAll("#menu hr, #menu button.menu-item")]
       .filter((node) => node.offsetParent !== null)
       .map((node) => (node.matches("hr") ? "|" : node.id)))).join(" ");
-    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | menu-update | menu-exit menu-about");
+    assert.equal(order, "menu-home menu-add-server menu-profile-switch | menu-address menu-app-profiles menu-desktop menu-clear-offline menu-manifest | setting-tray setting-minimized fullscreen | theme-reset | menu-update | menu-exit menu-about");
     assert.ok(!/^\||\|$|\|\s\|/.test(order), "separators never lead, trail or double up");
     const colors = await page.evaluate(() => ["#menu-exit", "#menu-about"].map((id) => getComputedStyle(document.querySelector(id)).color));
     assert.equal(colors[0], colors[1], "Exit is styled like any other row, not as an alarm");
