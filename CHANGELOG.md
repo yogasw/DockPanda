@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- The software version has been bumped to 0.4.4 for the next release, which includes macOS ad-hoc signing. ([#93](https://github.com/yogasw/DockPanda/pull/93))
-- fix(macos): sign the app bundle ad hoc so Apple Silicon does not call it damaged ([#92](https://github.com/yogasw/DockPanda/pull/92))
+- Every release body now ends with ([#97](https://github.com/yogasw/DockPanda/pull/97))
+- The version is updated to 0.4.4 for the next release, which includes macOS ad-hoc signing while Office-side fixes are handled separately. ([#93](https://github.com/yogasw/DockPanda/pull/93))
+- The macOS app bundle now uses ad-hoc signing to prevent Apple Silicon from labeling downloaded apps as damaged, and the install guide and CI tests have been updated accordingly. ([#92](https://github.com/yogasw/DockPanda/pull/92))
 
 ## v0.4.3 (2026-12-05)
 
