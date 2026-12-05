@@ -384,6 +384,11 @@ impl ApiServer {
                 axum::routing::patch(update_shortcut).delete(delete_shortcut),
             )
             .route("/v1/shortcuts/{id}/open", post(open_shortcut))
+            .route("/v1/shortcuts/{id}/profiles", post(add_app_profile))
+            .route(
+                "/v1/shortcuts/{id}/profiles/{profile_id}",
+                axum::routing::delete(remove_app_profile),
+            )
             .route(
                 "/v1/shortcuts/{id}/manifest",
                 get(manifest::get_manifest)
@@ -1380,13 +1385,31 @@ async fn open_shortcut(
             "The shortcut does not exist",
         );
     };
-    let Some(profile) = data.profiles.get(&shortcut.profile_id) else {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "state_error",
-            "Shortcut references a missing profile",
-        );
-    };
+    // The app's default profile, or the one the caller picked from the app's own list.
+    // Opening never changes the default and never touches a window open in another profile.
+    let profile =
+        match data.profile_for_open(id, overrides.profile.as_deref()) {
+            Ok(profile) => profile,
+            Err(DomainError::ProfileNotInApp) => return error(
+                StatusCode::BAD_REQUEST,
+                "profile_not_in_app",
+                "The app does not hold that profile. Add it with POST /v1/shortcuts/{id}/profiles",
+            ),
+            Err(DomainError::ProfileNotFound) if overrides.profile.is_some() => {
+                return error(
+                    StatusCode::NOT_FOUND,
+                    "profile_not_found",
+                    "The requested profile does not exist",
+                )
+            }
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "state_error",
+                    "Shortcut references a missing profile",
+                )
+            }
+        };
     if shortcut.kind == dockpanda_core::ShortcutKind::Native {
         let Some(target) = shortcut.native.as_ref() else {
             return error(
@@ -1453,6 +1476,130 @@ async fn open_shortcut(
 #[derive(Deserialize, Default)]
 struct OpenOptions {
     url: Option<String>,
+    /// Name of one of the app's profiles; the default profile when left out.
+    profile: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AddAppProfile {
+    /// Creates a new profile with this name for the app.
+    name: Option<String>,
+    /// Attaches a profile that already exists, by name.
+    profile: Option<String>,
+}
+
+/// `POST /v1/shortcuts/{id}/profiles`: gives an app another profile (a new one by `name`, or an
+/// existing one by `profile`). Answers the updated shortcut.
+async fn add_app_profile(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers, &state) {
+        return unauthorized_response();
+    }
+    let Ok(input) = serde_json::from_slice::<AddAppProfile>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Body must be {\"name\": \"work\"} or {\"profile\": \"existing\"}",
+        );
+    };
+    if input.name.is_some() == input.profile.is_some() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Give either name (a new profile) or profile (an existing one), not both",
+        );
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let result = data
+        .add_shortcut_profile(id, input.name.as_deref(), input.profile.as_deref())
+        .cloned();
+    match result {
+        Ok(shortcut) => match store.save(&data) {
+            Ok(()) => (StatusCode::CREATED, Json(shortcut)).into_response(),
+            Err(e) => store_error(e),
+        },
+        Err(e) => app_profile_error(e),
+    }
+}
+
+/// `DELETE /v1/shortcuts/{id}/profiles/{profileId}`: takes a profile off an app (its data stays).
+async fn remove_app_profile(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path((id, profile_id)): Path<(Uuid, Uuid)>,
+) -> Response {
+    if !authorized(&headers, &state) {
+        return unauthorized_response();
+    }
+    let store = match state.store.lock() {
+        Ok(store) => store,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "state_error",
+                "State lock poisoned",
+            )
+        }
+    };
+    let mut data = match store.load() {
+        Ok(data) => data,
+        Err(e) => return store_error(e),
+    };
+    let result = data.remove_shortcut_profile(id, profile_id).cloned();
+    match result {
+        Ok(shortcut) => match store.save(&data) {
+            Ok(()) => Json(shortcut).into_response(),
+            Err(e) => store_error(e),
+        },
+        Err(e) => app_profile_error(e),
+    }
+}
+
+fn app_profile_error(e: DomainError) -> Response {
+    match e {
+        DomainError::ShortcutNotFound => error(
+            StatusCode::NOT_FOUND,
+            "shortcut_not_found",
+            "The shortcut does not exist",
+        ),
+        DomainError::ProfileNotFound => error(
+            StatusCode::NOT_FOUND,
+            "profile_not_found",
+            "The requested profile does not exist",
+        ),
+        DomainError::ProfileNotInApp => error(
+            StatusCode::NOT_FOUND,
+            "profile_not_in_app",
+            "The app does not hold that profile",
+        ),
+        DomainError::LastAppProfile => error(
+            StatusCode::CONFLICT,
+            "last_app_profile",
+            "An app keeps at least one profile",
+        ),
+        other => error(
+            StatusCode::BAD_REQUEST,
+            "invalid_profile",
+            other.to_string(),
+        ),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -4034,5 +4181,188 @@ mod tests {
             schema["properties"]["display"]["properties"]["autoHideSidebar"]["x-widget"],
             "toggle"
         );
+    }
+
+    #[tokio::test]
+    async fn apps_hold_several_profiles_and_open_with_a_chosen_one() {
+        let auth = ("authorization", "Bearer secret");
+        let (router, _dir) = native_router().await;
+        let created = call(
+            &router,
+            "POST",
+            "/v1/shortcuts",
+            &[auth],
+            r#"{"name":"Acme Mail","url":"https://mail.example.com"}"#,
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let shortcut = json_of(created).await;
+        let id = shortcut["id"].as_str().unwrap().to_owned();
+        assert_eq!(shortcut["profileIds"].as_array().unwrap().len(), 1);
+
+        let added = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/profiles"),
+            &[auth],
+            r#"{"name":"work"}"#,
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+        let after = json_of(added).await;
+        assert_eq!(after["profileIds"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            after["profileId"], shortcut["profileId"],
+            "the default does not move"
+        );
+        let work_id = after["profileIds"][1].as_str().unwrap().to_owned();
+
+        let default_open = json_of(
+            call(
+                &router,
+                "POST",
+                &format!("/v1/shortcuts/{id}/open"),
+                &[auth],
+                "",
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(default_open["profile"], "default");
+        let work_open = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/open"),
+            &[auth],
+            r#"{"profile":"work"}"#,
+        )
+        .await;
+        assert_eq!(work_open.status(), StatusCode::OK);
+        assert_eq!(json_of(work_open).await["profile"], "work");
+        let again = json_of(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        assert_eq!(
+            again[0]["profileId"], shortcut["profileId"],
+            "opening never changes the default"
+        );
+
+        // A profile the app does not hold is refused; an unknown one is not found.
+        call(
+            &router,
+            "POST",
+            "/v1/profiles",
+            &[auth],
+            r#"{"name":"other"}"#,
+        )
+        .await;
+        let refused = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/open"),
+            &[auth],
+            r#"{"profile":"other"}"#,
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json_of(refused).await["error"]["code"],
+            "profile_not_in_app"
+        );
+        let unknown = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/open"),
+            &[auth],
+            r#"{"profile":"zzz"}"#,
+        )
+        .await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+        // Attach an existing profile, then remove one; the last one cannot go.
+        let attached = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/profiles"),
+            &[auth],
+            r#"{"profile":"other"}"#,
+        )
+        .await;
+        assert_eq!(
+            json_of(attached).await["profileIds"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let both = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/profiles"),
+            &[auth],
+            r#"{"name":"a","profile":"b"}"#,
+        )
+        .await;
+        assert_eq!(both.status(), StatusCode::BAD_REQUEST);
+        let removed = call(
+            &router,
+            "DELETE",
+            &format!("/v1/shortcuts/{id}/profiles/{work_id}"),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        assert_eq!(
+            json_of(removed).await["profileIds"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let again = call(
+            &router,
+            "DELETE",
+            &format!("/v1/shortcuts/{id}/profiles/{work_id}"),
+            &[auth],
+            "",
+        )
+        .await;
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
+        let state = json_of(call(&router, "GET", "/v1/shortcuts", &[auth], "").await).await;
+        let ids: Vec<String> = state[0]["profileIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        for pid in &ids[..1] {
+            let last = call(
+                &router,
+                "DELETE",
+                &format!("/v1/shortcuts/{id}/profiles/{}", ids[1]),
+                &[auth],
+                "",
+            )
+            .await;
+            assert_eq!(last.status(), StatusCode::OK);
+            let blocked = call(
+                &router,
+                "DELETE",
+                &format!("/v1/shortcuts/{id}/profiles/{pid}"),
+                &[auth],
+                "",
+            )
+            .await;
+            assert_eq!(blocked.status(), StatusCode::CONFLICT);
+            assert_eq!(json_of(blocked).await["error"]["code"], "last_app_profile");
+        }
+        let unauth = call(
+            &router,
+            "POST",
+            &format!("/v1/shortcuts/{id}/profiles"),
+            &[],
+            r#"{"name":"x"}"#,
+        )
+        .await;
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
     }
 }
