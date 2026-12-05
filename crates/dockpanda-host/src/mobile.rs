@@ -68,12 +68,6 @@ impl WindowOpener for MobileOpener {
     }
 }
 
-#[derive(serde::Serialize)]
-struct ApiInfo {
-    endpoint: &'static str,
-    token: String,
-}
-
 #[tauri::command]
 fn open_web_window(
     app: tauri::AppHandle,
@@ -258,75 +252,54 @@ fn open_shortcut(
     navigate(&app, &shortcut.url)
 }
 
+/// Mobile pages open in the one webview and do not get the in-page SDK, so the permission
+/// list stays empty here; the shell still asks for these commands.
 #[tauri::command]
-fn get_api_info(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
+fn pending_ask(window: tauri::Webview) -> Result<Option<dockpanda_api::ScopePrompt>, String> {
     ensure_trusted_shell(&window)?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token: api.token(),
-    })
+    Ok(None)
 }
 
 #[tauri::command]
-fn rotate_api_token(
-    app: tauri::AppHandle,
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
+fn resolve_ask(window: tauri::Webview, request_id: String, allow: bool) -> Result<(), String> {
     ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let token = crate::new_token();
-    crate::save_token(&root, &token).map_err(|e| e.to_string())?;
-    api.replace_token(token.clone())?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token,
-    })
-}
-
-/// The pairing request waiting for the user, if any (the shell asks on load).
-#[tauri::command]
-fn pending_connect(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
-    ensure_trusted_shell(&window)?;
-    Ok(api.pending_connect())
-}
-
-/// Allow or Deny from the connect card.
-#[tauri::command]
-fn resolve_connect(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-    request_id: String,
-    allow: bool,
-) -> Result<dockpanda_api::ConnectPrompt, String> {
-    ensure_trusted_shell(&window)?;
-    api.resolve_connect(&request_id, allow)
-}
-
-/// Connected apps, for the shell's Connected apps dialog.
-#[tauri::command]
-fn list_grants(
-    api: tauri::State<'_, ApiServer>,
-    window: tauri::Webview,
-) -> Result<Vec<dockpanda_api::GrantView>, String> {
-    ensure_trusted_shell(&window)?;
-    api.list_grants()
+    let _ = (request_id, allow);
+    Err("unknown request".into())
 }
 
 #[tauri::command]
-fn revoke_grant(
+fn list_origins(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+) -> Result<Vec<dockpanda_core::OriginPermission>, String> {
+    ensure_trusted_shell(&window)?;
+    api.list_origins()
+}
+
+#[tauri::command]
+fn set_origin_policy(
+    api: tauri::State<'_, ApiServer>,
+    window: tauri::Webview,
+    origin: String,
+    block: bool,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    let policy = if block {
+        dockpanda_core::Policy::Block
+    } else {
+        dockpanda_core::Policy::Allow
+    };
+    api.set_origin_policy(&origin, policy)
+}
+
+#[tauri::command]
+fn revoke_origin(
     api: tauri::State<'_, ApiServer>,
     window: tauri::Webview,
     origin: String,
 ) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
-    api.revoke_grant(&origin)
+    api.revoke_origin(&origin)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the
@@ -486,14 +459,9 @@ pub fn run() {
             std::fs::create_dir_all(&root)?;
             let store = Store::new(root.join("state.json"));
             store.load()?;
-            let api = ApiServer::new(crate::load_or_create_token(&root)?);
+            let api = ApiServer::new(crate::new_token());
             app.manage(api.clone());
-            // A pairing request asks the shell to show its Allow / Deny card.
             use tauri::Emitter;
-            let notify_handle = app.handle().clone();
-            api.set_connect_notifier(move |prompt| {
-                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
-            });
             // A theme set through the API reaches the shell as an event.
             let theme_handle = app.handle().clone();
             api.set_theme_notifier(move |theme| {
@@ -507,11 +475,8 @@ pub fn run() {
             let opener = std::sync::Arc::new(MobileOpener {
                 app: app.handle().clone(),
             });
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = api.serve(19_340, store, opener).await {
-                    eprintln!("DockPanda local API failed to start: {error}");
-                }
-            });
+            // No server: the API is reached only in-process.
+            api.attach(store, opener);
             app.manage(crate::updater::UpdateState::default());
             crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
@@ -540,12 +505,11 @@ pub fn run() {
             install_update,
             delete_shortcut,
             open_shortcut,
-            get_api_info,
-            rotate_api_token,
-            pending_connect,
-            resolve_connect,
-            list_grants,
-            revoke_grant,
+            pending_ask,
+            resolve_ask,
+            list_origins,
+            set_origin_policy,
+            revoke_origin,
             get_theme,
             set_theme_mode,
             reset_theme,

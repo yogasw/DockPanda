@@ -119,7 +119,7 @@
         <button class="menu-item" role="menuitem" type="button" id="theme-reset" disabled><svg class="icon" aria-hidden="true"><use href="#i-reload"/></svg><span>Reset web app theme</span></button>
       </div>
       <hr class="menu-sep">
-      <button class="menu-item" role="menuitem" type="button" id="api-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Connected apps</span></button>
+      <button class="menu-item" role="menuitem" type="button" id="sites-settings"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Site permissions</span></button>
       <button class="menu-item" role="menuitem" type="button" id="menu-update"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="menu-update-label">Updates</span><span class="update-dot" id="menu-update-dot" hidden></span></button>
       <hr class="menu-sep">
       <button class="menu-item" role="menuitem" type="button" id="menu-exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Exit</span></button>
@@ -295,48 +295,34 @@
     </div>
   </dialog>
 
-  <!-- Connected apps -->
-  <dialog data-part="dialog" id="api-dialog" aria-labelledby="api-title">
+  <!-- Site permissions: pages inside DockPanda may use the SDK; the user can block a site or reset it -->
+  <dialog data-part="dialog" id="sites-dialog" aria-labelledby="sites-title">
     <div class="dlg">
-      <div class="dlg-head"><h2 id="api-title">Connected apps</h2><button class="icon-btn" id="api-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-      <p class="muted">Sites and apps you allowed to open pages and manage panels and shortcuts. Disconnect one to take its access back.</p>
-      <ul class="grant-list" id="grant-list" aria-label="Connected apps"></ul>
-      <p class="muted empty" id="grant-empty" hidden>No apps are connected. An app that uses the DockPanda SDK asks for your permission the first time.</p>
-      <p class="form-status" id="api-status" role="status" aria-live="polite"></p>
-      <hr class="sep">
-      <details class="advanced" id="api-advanced">
-        <summary>Advanced (for developers)</summary>
-        <p class="muted">Scripts on this device can call the loopback API directly with this token. Keep it private. Apps should use the SDK and ask for permission instead.</p>
-        <div class="field"><label for="api-endpoint">Endpoint</label>
-          <div class="input-row"><input id="api-endpoint" readonly><button class="icon-btn bordered" id="copy-endpoint" type="button" aria-label="Copy endpoint" title="Copy endpoint"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-        <div class="field"><label for="api-token">Master token</label>
-          <div class="input-row"><input id="api-token" type="password" readonly autocomplete="off"><button class="icon-btn bordered" id="toggle-token" type="button" aria-label="Show token" aria-pressed="false" title="Show token"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button><button class="icon-btn bordered" id="copy-token" type="button" aria-label="Copy token" title="Copy token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div></div>
-        <div class="dlg-actions align-start"><button class="btn btn-danger" id="rotate-token" type="button">Revoke and replace</button></div>
-      </details>
+      <div class="dlg-head"><h2 id="sites-title">Site permissions</h2><button class="icon-btn" id="sites-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted">Pages open inside DockPanda can use its SDK to open pages and manage panels and shortcuts. Every site is allowed by default. Block a site to refuse all its calls, or reset it to forget what you decided.</p>
+      <ul class="grant-list" id="sites-list" aria-label="Sites that use the SDK"></ul>
+      <p class="muted empty" id="sites-empty" hidden>No site has used the SDK yet.</p>
+      <p class="form-status" id="sites-status" role="status" aria-live="polite"></p>
     </div>
   </dialog>
 
-  <!-- Connect request: an app asks, the user answers -->
-  <dialog data-part="dialog" id="connect-dialog" aria-labelledby="connect-title" aria-describedby="connect-origin">
+  <!-- Permission card: a page asks for a sensitive capability, the user answers once -->
+  <dialog data-part="dialog" id="ask-dialog" aria-labelledby="ask-title" aria-describedby="ask-origin">
     <div class="dlg connect-card">
       <div class="connect-head">
-        <span class="connect-icon" id="connect-icon" aria-hidden="true"></span>
+        <span class="connect-icon" id="ask-icon" aria-hidden="true"></span>
         <div>
-          <h2 id="connect-title">An app wants to connect</h2>
-          <p class="connect-origin" id="connect-origin"></p>
+          <h2 id="ask-title">A site asks for a permission</h2>
+          <p class="connect-origin" id="ask-origin"></p>
         </div>
       </div>
-      <p class="muted" id="connect-lead">If you allow it, it will be able to:</p>
-      <ul class="connect-can">
-        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Open pages in DockPanda</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Manage panels: show, hide, move and close them</li>
-        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Create and change shortcuts</li>
-      </ul>
-      <p class="muted">You can disconnect it any time in Connected apps.</p>
-      <p class="form-status" id="connect-status" role="status" aria-live="polite"></p>
+      <p class="muted">If you allow it, this site will be able to:</p>
+      <ul class="connect-can" id="ask-can"></ul>
+      <p class="muted">You can change this any time in Site permissions.</p>
+      <p class="form-status" id="ask-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions">
-        <button class="btn" id="connect-deny" type="button">Deny</button>
-        <button class="btn btn-primary" id="connect-allow" type="button">Allow</button>
+        <button class="btn" id="ask-deny" type="button">Deny</button>
+        <button class="btn btn-primary" id="ask-allow" type="button">Allow</button>
       </div>
     </div>
   </dialog>

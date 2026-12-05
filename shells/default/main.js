@@ -29,7 +29,7 @@ const invoke = preview ? mock.previewInvoke : (command, args) => tauri.core.invo
 const listen = preview ? mock.previewListen : (name, handler) => tauri.event.listen(name, handler);
 
 const state = {
-  profiles: [], shortcuts: [], grants: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
+  profiles: [], shortcuts: [], origins: [], view: "start", fullscreen: false, retry: null, hadPanel: false,
   preset: false, nameEdited: false, inspection: null, inspecting: null,
   app: null, // the focused app (a saved shortcut), or null on Home and when browsing
   browseProfile: "default", opening: false, unread: new Set(), profileTarget: null,
@@ -572,7 +572,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
     else menuButton.focus();
   });
   // Tapping the backdrop closes the dialog (useful for bottom sheets).
-  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "connect-dialog") dialog.close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && dialog.id !== "ask-dialog") dialog.close(); });
 }
 
 /* profiles dialog: list and create; from the profile popover a new profile is also applied */
@@ -917,59 +917,60 @@ $("#server-form").addEventListener("submit", async (event) => {
   finally { buttons.forEach((button) => { button.disabled = false; }); }
 });
 
-/* ---------- local API dialog ---------- */
+/* ---------- site permissions ---------- */
 
-const apiDialog = $("#api-dialog");
-const apiToken = $("#api-token");
-const apiStatus = $("#api-status");
-
-async function refreshApiInfo(command = "get_api_info") {
-  const info = await invoke(command);
-  $("#api-endpoint").value = info.endpoint;
-  apiToken.value = info.token;
-}
+const sitesDialog = $("#sites-dialog");
+const sitesStatus = $("#sites-status");
 const agoText = (seconds) => {
-  if (!seconds) return "never used";
+  if (!seconds) return "not used yet";
   const diff = Math.max(0, Date.now() / 1000 - seconds);
   if (diff < 90) return "used just now";
   if (diff < 5400) return `used ${Math.round(diff / 60)} min ago`;
   if (diff < 129600) return `used ${Math.round(diff / 3600)} h ago`;
   return `used ${Math.round(diff / 86400)} days ago`;
 };
-const grantWhere = (grant) => (grant.local ? "A program on this computer" : grant.origin);
-function renderGrants() {
-  $("#grant-empty").hidden = state.grants.length > 0;
-  $("#grant-list").replaceChildren(...state.grants.map((grant) => el("li", {},
-    el("span", { class: "avatar", style: `--tile-h:${hueOf(grant.origin)}`, text: initialOf(grant.name) }),
-    el("span", { class: "grant-info" },
-      el("strong", { text: grant.name }),
-      el("small", { text: grantWhere(grant), title: grant.origin }),
-      el("small", { text: grant.hasToken ? agoText(grant.lastUsedAt) : "asks again next time" }),
-      ...(grant.scopes?.length ? [el("small", { text: scopeSummary(grant.scopes) })] : [])),
-    el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Disconnect ${grant.name}`, onclick: () => revokeGrant(grant) }, "Disconnect"))));
+const siteHost = (origin) => { try { return new URL(origin).host; } catch { return origin; } };
+function renderOrigins() {
+  $("#sites-empty").hidden = state.origins.length > 0;
+  $("#sites-list").replaceChildren(...state.origins.map((site) => {
+    const blocked = site.policy === "block";
+    const scopes = Object.entries(site.scopes ?? {});
+    const decided = scopes.map(([scope, answer]) => `${answer === "allowed" ? "Allowed" : "Denied"}: ${scopeSummary([scope]).toLowerCase() || scope}`);
+    return el("li", { "data-origin": site.origin },
+      el("span", { class: "avatar", style: `--tile-h:${hueOf(site.origin)}`, text: initialOf(siteHost(site.origin)) }),
+      el("span", { class: "grant-info" },
+        el("strong", { text: siteHost(site.origin), title: site.origin }),
+        el("small", { text: agoText(site.lastUsedAt) }),
+        ...(decided.length ? [el("small", { text: decided.join(", ") })] : [])),
+      el("button", { class: "btn", type: "button", role: "switch", "aria-checked": String(!blocked), "aria-label": `${blocked ? "Blocked" : "Allowed"}: ${siteHost(site.origin)}`, onclick: () => setSitePolicy(site, !blocked) }, blocked ? "Blocked" : "Allowed"),
+      el("button", { class: "btn btn-quiet-danger", type: "button", "aria-label": `Reset ${siteHost(site.origin)}`, onclick: () => resetSite(site) }, "Reset"));
+  }));
 }
-async function revokeGrant(grant) {
+async function reloadOrigins() {
+  state.origins = await invoke("list_origins");
+  renderOrigins();
+}
+async function setSitePolicy(site, block) {
   try {
-    await invoke("revoke_grant", { origin: grant.origin });
-    state.grants = await invoke("list_grants");
-    renderGrants();
-    setStatus(apiStatus, `${grant.name} disconnected.`);
-  } catch (error) { setStatus(apiStatus, messageOf(error), true); }
+    await invoke("set_origin_policy", { origin: site.origin, block });
+    await reloadOrigins();
+    setStatus(sitesStatus, `${siteHost(site.origin)} is now ${block ? "blocked" : "allowed"}.`);
+  } catch (error) { setStatus(sitesStatus, messageOf(error), true); }
 }
-$("#api-settings").addEventListener("click", async () => {
+async function resetSite(site) {
+  try {
+    await invoke("revoke_origin", { origin: site.origin });
+    await reloadOrigins();
+    setStatus(sitesStatus, `${siteHost(site.origin)} was reset. It is allowed again and will be asked again for sensitive permissions.`);
+  } catch (error) { setStatus(sitesStatus, messageOf(error), true); }
+}
+$("#sites-settings").addEventListener("click", async () => {
   closeMenu();
-  try {
-    await refreshApiInfo();
-    state.grants = await invoke("list_grants");
-  } catch (error) { toast(`Connected apps are unavailable: ${messageOf(error)}`); return; }
-  renderGrants();
-  setStatus(apiStatus, "");
-  apiToken.type = "password";
-  $("#toggle-token").setAttribute("aria-pressed", "false");
-  $("#toggle-token").setAttribute("aria-label", "Show token");
-  $("#api-advanced").open = false;
-  await openDialog(apiDialog, menuButton, $("#api-close"));
+  try { await reloadOrigins(); } catch (error) { toast(`Site permissions are unavailable: ${messageOf(error)}`); return; }
+  setStatus(sitesStatus, "");
+  await openDialog(sitesDialog, menuButton, $("#sites-close"));
 });
+$("#sites-close").addEventListener("click", () => sitesDialog.close());
 let toastTimer;
 function toast(text, kind = "error") {
   const node = $("#toast");
@@ -979,84 +980,61 @@ function toast(text, kind = "error") {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { node.hidden = true; }, 6000);
 }
-$("#api-close").addEventListener("click", () => apiDialog.close());
-async function copy(text, label) {
-  try { await navigator.clipboard.writeText(text); setStatus(apiStatus, `${label} copied to clipboard.`); }
-  catch { setStatus(apiStatus, `Could not copy automatically. Select the ${label.toLowerCase()} and copy it by hand.`, true); }
-}
-$("#copy-token").addEventListener("click", () => copy(apiToken.value, "Token"));
-$("#copy-endpoint").addEventListener("click", () => copy($("#api-endpoint").value, "Endpoint"));
-$("#toggle-token").addEventListener("click", (event) => {
-  const show = apiToken.type === "password";
-  apiToken.type = show ? "text" : "password";
-  event.currentTarget.setAttribute("aria-pressed", String(show));
-  event.currentTarget.setAttribute("aria-label", show ? "Hide token" : "Show token");
-});
-$("#rotate-token").addEventListener("click", async () => {
-  try { await refreshApiInfo("rotate_api_token"); setStatus(apiStatus, "Previous token revoked. Update apps that used it."); }
-  catch (error) { setStatus(apiStatus, `Could not replace token: ${messageOf(error)}`, true); }
-});
 
-/* ---------- connect request: Allow or Deny ---------- */
+/* ---------- permission card: Allow or Deny once ---------- */
 
-const connectDialog = $("#connect-dialog");
-const connectStatus = $("#connect-status");
-let connectRequest = null;
-let connectTimer;
-/** The extra permissions an app asks for show as additional lines of the "it will be able to" list. */
-function renderConnectScopes(scopes) {
-  const list = $("#connect-dialog .connect-can");
-  list.querySelectorAll(".connect-scope").forEach((item) => item.remove());
-  const check = list.querySelector("li svg");
-  list.append(...scopeAsks(scopes).map((text) => el("li", { class: "connect-scope", "data-part": "connect-scope" }, check.cloneNode(true), text)));
-}
-function showConnect(prompt) {
-  if (!prompt || (connectRequest && connectRequest.requestId === prompt.requestId)) return;
-  connectRequest = prompt;
-  const icon = $("#connect-icon");
-  icon.textContent = initialOf(prompt.name);
+const askDialog = $("#ask-dialog");
+const askStatus = $("#ask-status");
+let askRequest = null;
+let askTimer;
+function showAsk(prompt) {
+  if (!prompt || (askRequest && askRequest.requestId === prompt.requestId)) return;
+  askRequest = prompt;
+  const host = siteHost(prompt.origin);
+  const icon = $("#ask-icon");
+  icon.textContent = initialOf(host);
   icon.style.setProperty("--tile-h", hueOf(prompt.origin));
-  $("#connect-title").textContent = `${prompt.name} wants to connect`;
-  $("#connect-origin").textContent = prompt.local ? "A program on this computer" : prompt.origin;
-  renderConnectScopes(prompt.scopes);
-  setStatus(connectStatus, "");
-  $("#connect-allow").disabled = false;
-  $("#connect-deny").disabled = false;
-  void openDialog(connectDialog, document.activeElement, $("#connect-deny"));
-  // The request expires on its own; close the card when it is no longer waiting.
-  clearInterval(connectTimer);
-  connectTimer = setInterval(async () => {
-    const current = await safe("pending_connect");
-    if (!current || current.requestId !== connectRequest?.requestId) closeConnect();
+  $("#ask-title").textContent = `${host} asks for a permission`;
+  $("#ask-origin").textContent = prompt.origin;
+  $("#ask-can").replaceChildren(...scopeAsks([prompt.scope]).map((text) => el("li", { "data-part": "connect-scope" }, text)));
+  setStatus(askStatus, "");
+  $("#ask-allow").disabled = false;
+  $("#ask-deny").disabled = false;
+  void openDialog(askDialog, document.activeElement, $("#ask-deny"));
+  // The card expires on its own; close it when it is no longer waiting.
+  clearInterval(askTimer);
+  askTimer = setInterval(async () => {
+    const current = await safe("pending_ask");
+    if (!current || current.requestId !== askRequest?.requestId) closeAsk();
   }, 3000);
-  announce(`${prompt.name} wants to connect. Choose Allow or Deny.`);
+  announce(`${host} asks for a permission. Choose Allow or Deny.`);
 }
-function closeConnect() {
-  clearInterval(connectTimer);
-  connectRequest = null;
-  if (connectDialog.open) connectDialog.close();
+function closeAsk() {
+  clearInterval(askTimer);
+  askRequest = null;
+  if (askDialog.open) askDialog.close();
 }
-async function answerConnect(allow) {
-  if (!connectRequest) return;
-  const { name } = connectRequest;
-  $("#connect-allow").disabled = true;
-  $("#connect-deny").disabled = true;
+async function answerAsk(allow) {
+  if (!askRequest) return;
+  const host = siteHost(askRequest.origin);
+  $("#ask-allow").disabled = true;
+  $("#ask-deny").disabled = true;
   try {
-    await invoke("resolve_connect", { requestId: connectRequest.requestId, allow });
-    closeConnect();
-    toast(allow ? `${name} is connected.` : `${name} was denied.`, allow ? "ok" : "error");
+    await invoke("resolve_ask", { requestId: askRequest.requestId, allow });
+    closeAsk();
+    toast(allow ? `${host} was allowed.` : `${host} was denied.`, allow ? "ok" : "error");
   } catch (error) {
-    $("#connect-allow").disabled = false;
-    $("#connect-deny").disabled = false;
-    setStatus(connectStatus, messageOf(error), true);
-    if (/no longer waiting/.test(messageOf(error))) setTimeout(closeConnect, 1500);
+    $("#ask-allow").disabled = false;
+    $("#ask-deny").disabled = false;
+    setStatus(askStatus, messageOf(error), true);
+    if (/unknown request/.test(messageOf(error))) setTimeout(closeAsk, 1500);
   }
 }
-$("#connect-allow").addEventListener("click", () => answerConnect(true));
-$("#connect-deny").addEventListener("click", () => answerConnect(false));
+$("#ask-allow").addEventListener("click", () => answerAsk(true));
+$("#ask-deny").addEventListener("click", () => answerAsk(false));
 // The card needs an answer: Escape and the backdrop do not dismiss it.
-connectDialog.addEventListener("cancel", (event) => event.preventDefault());
-listen("connect-requested", ({ payload }) => showConnect(payload));
+askDialog.addEventListener("cancel", (event) => event.preventDefault());
+listen("permission-requested", ({ payload }) => showAsk(payload));
 
 /* ---------- About and updates ---------- */
 
@@ -1202,7 +1180,7 @@ listen("update-progress", ({ payload }) => {
 });
 listen("update-available", ({ payload }) => showUpdateDot(payload));
 void safe("pending_update").then((info) => { if (info) showUpdateDot(info); });
-void safe("pending_connect").then((prompt) => { if (prompt) showConnect(prompt); });
+void safe("pending_ask").then((prompt) => { if (prompt) showAsk(prompt); });
 
 /* ---------- global keys ---------- */
 

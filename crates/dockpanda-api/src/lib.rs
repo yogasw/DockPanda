@@ -1,4 +1,4 @@
-//! Loopback HTTP v1 adapter. The desktop host supplies the native window opener.
+//! The operations behind `window.dockpanda`, run in-process. The desktop host supplies the native window opener.
 
 mod bridge;
 mod connect;
@@ -297,21 +297,10 @@ impl ApiServer {
         Ok(())
     }
 
-    /// Bind only to IPv4 loopback, so the API cannot be reached from the LAN.
-    pub async fn serve(
-        self,
-        port: u16,
-        store: Store,
-        opener: Arc<dyn WindowOpener>,
-    ) -> std::io::Result<()> {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        axum::serve(
-            listener,
-            self.router(store, opener)
-                .into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
+    /// Builds the handlers for the in-process bridge. There is no listener:
+    /// nothing outside this process can reach them.
+    pub fn attach(&self, store: Store, opener: Arc<dyn WindowOpener>) {
+        let _ = self.router(store, opener);
     }
 
     fn router(&self, store: Store, opener: Arc<dyn WindowOpener>) -> Router {

@@ -1,6 +1,6 @@
 //! DockPanda app. Desktop (Windows, macOS, Linux) runs the multi-panel
 //! workspace; Android and iOS run the same shell in single-page mode.
-//! Both start the loopback API and accept `dockpanda://open?url=…` links.
+//! Both accept `dockpanda://open?url=…` links.
 
 #[cfg(desktop)]
 mod desktop;
@@ -132,39 +132,11 @@ pub(crate) async fn inspect_site(url: String) -> Result<dockpanda_api::AppInspec
         .map_err(|e| e.to_string())
 }
 
+/// A random per-run secret for the API's internal handlers. It never leaves the process.
 pub(crate) fn new_token() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     )
-}
-
-pub(crate) fn load_or_create_token(root: &std::path::Path) -> std::io::Result<String> {
-    let path = root.join("api-token");
-    if path.exists() {
-        return std::fs::read_to_string(path).map(|value| value.trim().to_owned());
-    }
-    let token = new_token();
-    save_token(root, &token)?;
-    Ok(token)
-}
-
-pub(crate) fn save_token(root: &std::path::Path, token: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let tmp = root.join("api-token.tmp");
-    let path = root.join("api-token");
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&tmp)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(token.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(tmp, path)
 }

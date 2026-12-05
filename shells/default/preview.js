@@ -39,11 +39,11 @@ async function previewInstall(reinstall) {
 
 export function previewStore() {
   try { const saved = JSON.parse(localStorage.getItem("dockpanda-preview")); if (saved) return saved; } catch { /* fall through */ }
-  const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], grants: [], token: "dp_preview_" + "0123456789abcdef".repeat(2) };
+  const seed = { profiles: [{ id: "p1", name: "default" }, { id: "p2", name: "work" }], shortcuts: [], origins: [] };
   if (location.hash.includes("seed")) {
     const names = ["Wick", "Docs", "Mail", "Calendar", "Slack — support workspace with a very long name", "Grafana", "Notes", "Board", "Wiki", "Status", "Files", "Chat", "Tracker", "Analytics", "Admin", "Billing", "Logs", "Metrics", "Builds", "Reports"];
     seed.shortcuts = names.map((name, i) => ({ id: `s${i}`, name, url: `https://${name.split(/\W/)[0].toLowerCase()}.example.com`, profileId: i % 3 === 0 ? "p2" : "p1", fullscreen: i % 5 === 0, iconId: null, savedChrome: true }));
-    seed.grants = [{ origin: "https://wick.example.com", name: "Wick", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 3, lastUsedAt: Math.floor(Date.now() / 1000) - 600, hasToken: true }, { origin: "https://board.example.com", name: "Team board", local: false, createdAt: Math.floor(Date.now() / 1000) - 86400 * 9, lastUsedAt: null, hasToken: false }, { origin: "local:backup-script", name: "Backup script", local: true, createdAt: Math.floor(Date.now() / 1000) - 7200, lastUsedAt: Math.floor(Date.now() / 1000) - 86400 * 2, hasToken: true }];
+    seed.origins = [{ origin: "https://wick.example.com", policy: "allow", scopes: { "apps.launch": "allowed" }, firstSeenAt: Math.floor(Date.now() / 1000) - 86400 * 3, lastUsedAt: Math.floor(Date.now() / 1000) - 600 }, { origin: "https://board.example.com", policy: "block", firstSeenAt: Math.floor(Date.now() / 1000) - 86400 * 9, lastUsedAt: null }];
     seed.shortcuts[0] = { ...seed.shortcuts[0], icon: previewIcon("W", "#7c3aed"), themeColor: "#7c3aed", standalone: true, profileId: "p2" };
     seed.shortcuts[1] = { ...seed.shortcuts[1], icon: previewIcon("D", "#2f5fe3"), themeColor: "#2f5fe3", standalone: true, showAddressBar: true };
     seed.shortcuts[2] = { ...seed.shortcuts[2], icon: previewIcon("M", "#e8710a"), themeColor: "#e8710a", standalone: true };
@@ -183,18 +183,19 @@ export async function previewInvoke(command, args = {}) {
     case "delete_shortcut": data.shortcuts = data.shortcuts.filter((item) => item.id !== args.id); previewSave(); return null;
     case "open_shortcut": { const found = data.shortcuts.find((item) => item.id === args.id); return previewOpen(found.url || found.name); }
     case "open_web_window": return previewOpen(args.url);
-    case "get_api_info": return { endpoint: "http://127.0.0.1:19340", token: data.token };
-    case "rotate_api_token": data.token = "dp_preview_" + Math.random().toString(16).slice(2).padEnd(32, "0"); previewSave(); return { endpoint: "http://127.0.0.1:19340", token: data.token };
-    case "pending_connect": return previewConnect();
-    case "resolve_connect": {
-      const prompt = previewConnect();
-      if (!prompt || prompt.requestId !== args.requestId) throw new Error("this request is no longer waiting");
-      previewConnectDone = true;
-      if (args.allow) { data.grants = [{ origin: prompt.origin, name: prompt.name, local: prompt.local, createdAt: Math.floor(Date.now() / 1000), lastUsedAt: null, hasToken: true }, ...data.grants.filter((g) => g.origin !== prompt.origin)]; previewSave(); }
+    case "pending_ask": return previewAsk();
+    case "resolve_ask": {
+      const prompt = previewAsk();
+      if (!prompt || prompt.requestId !== args.requestId) throw new Error("unknown request");
+      previewAskDone = true;
+      const entry = data.origins.find((o) => o.origin === prompt.origin) ?? (data.origins.push({ origin: prompt.origin, policy: "allow", firstSeenAt: Math.floor(Date.now() / 1000), lastUsedAt: null }), data.origins.at(-1));
+      entry.scopes = { ...(entry.scopes ?? {}), [prompt.scope]: args.allow ? "allowed" : "denied" };
+      previewSave();
       return prompt;
     }
-    case "list_grants": return [...data.grants];
-    case "revoke_grant": { const before = data.grants.length; data.grants = data.grants.filter((g) => g.origin !== args.origin); previewSave(); return data.grants.length !== before; }
+    case "list_origins": return [...data.origins].sort((a, b) => a.origin.localeCompare(b.origin));
+    case "set_origin_policy": { const entry = data.origins.find((o) => o.origin === args.origin); if (entry) entry.policy = args.block ? "block" : "allow"; else data.origins.push({ origin: args.origin, policy: args.block ? "block" : "allow", firstSeenAt: Math.floor(Date.now() / 1000), lastUsedAt: null }); previewSave(); return null; }
+    case "revoke_origin": { const before = data.origins.length; data.origins = data.origins.filter((o) => o.origin !== args.origin); previewSave(); return data.origins.length !== before; }
     case "check_update": return previewUpdateInfo();
     case "pending_update": return location.hash.includes("update-seen") ? previewUpdateInfo() : null;
     case "install_update": return previewInstall(Boolean(args.reinstall));
@@ -238,14 +239,13 @@ export async function previewInvoke(command, args = {}) {
   }
 }
 function previewSettings(data) { return { closeToTray: Boolean(data.closeToTray), startMinimized: Boolean(data.startMinimized), systemTitleBar: Boolean(data.systemTitleBar) }; }
-/** #connect shows a pairing card for a site, #connect-local for a local script, #connect-long for a long name. */
-let previewConnectDone = false;
-function previewConnect() {
-  if (previewConnectDone) return null;
+/** #ask shows a permission card for a site; #ask-long uses a long host name. */
+let previewAskDone = false;
+function previewAsk() {
+  if (previewAskDone) return null;
   const hash = location.hash;
-  if (hash.includes("connect-local")) return { requestId: "r1", origin: "local:backup-script", name: "Backup script", local: true };
-  if (hash.includes("connect-long")) return { requestId: "r1", origin: "https://a-very-long-subdomain-name.internal-tools.example.com", name: "Quarterly planning and capacity dashboard", local: false };
-  if (hash.includes("connect")) return { requestId: "r1", origin: "https://wick.example.com", name: "Wick", local: false };
+  if (hash.includes("ask-long")) return { requestId: "r1", origin: "https://a-very-long-subdomain-name.internal-tools.example.com", scope: "apps.launch" };
+  if (hash.includes("ask")) return { requestId: "r1", origin: "https://wick.example.com", scope: "apps.launch" };
   return null;
 }
 function previewOpen(url) {

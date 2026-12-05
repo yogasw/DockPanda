@@ -8,7 +8,7 @@ mod native_panels;
 #[path = "window_control.rs"]
 mod window_control;
 
-use crate::{load_or_create_token, new_token, save_token};
+use crate::new_token;
 
 pub fn run() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
@@ -47,14 +47,9 @@ pub fn run() {
             app.manage(PanelRegistry::default());
             app.manage(BridgeNonces::default());
             app.manage(native_panels::NativeHost::default());
-            let api = dockpanda_api::ApiServer::new(load_or_create_token(&root)?);
+            let api = dockpanda_api::ApiServer::new(new_token());
             app.manage(api.clone());
-            // A pairing request asks the shell to show its Allow / Deny card.
             use tauri::Emitter;
-            let notify_handle = app.handle().clone();
-            api.set_connect_notifier(move |prompt| {
-                let _ = notify_handle.emit_to("main", "connect-requested", &prompt);
-            });
             // A theme set through the API reaches the shell as an event.
             let theme_handle = app.handle().clone();
             api.set_theme_notifier(move |theme| {
@@ -74,11 +69,8 @@ pub fn run() {
             // The shell's open_shortcut command shares this opener so a saved
             // shortcut re-activates its panel instead of opening a duplicate.
             app.manage(opener.clone());
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = api.serve(19_340, store, opener).await {
-                    eprintln!("DockPanda local API failed to start: {error}");
-                }
-            });
+            // No server: pages reach the API through the in-process bridge only.
+            api.attach(store, opener);
             app.manage(crate::updater::UpdateState::default());
             crate::updater::spawn_startup_check(app.handle());
             crate::listen_for_links(app.handle());
@@ -126,17 +118,11 @@ pub fn run() {
             get_manifest_schema,
             set_chrome_layout,
             set_settings,
-            get_api_info,
-            rotate_api_token,
-            pending_connect,
-            resolve_connect,
             pending_ask,
             resolve_ask,
             list_origins,
             set_origin_policy,
             revoke_origin,
-            list_grants,
-            revoke_grant,
             list_native_apps,
             list_native_windows,
             create_native_shortcut
@@ -1355,28 +1341,6 @@ async fn open_shortcut(
     )
 }
 
-/// The pairing request waiting for the user, if any (the shell asks on load).
-#[tauri::command]
-fn pending_connect(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<Option<dockpanda_api::ConnectPrompt>, String> {
-    ensure_trusted_shell(&window)?;
-    Ok(api.pending_connect())
-}
-
-/// Allow or Deny from the connect card.
-#[tauri::command]
-fn resolve_connect(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-    request_id: String,
-    allow: bool,
-) -> Result<dockpanda_api::ConnectPrompt, String> {
-    ensure_trusted_shell(&window)?;
-    api.resolve_connect(&request_id, allow)
-}
-
 /// The permission card waiting for the user, if any (the shell asks on load).
 #[tauri::command]
 fn pending_ask(
@@ -1435,26 +1399,6 @@ fn revoke_origin(
 ) -> Result<bool, String> {
     ensure_trusted_shell(&window)?;
     api.revoke_origin(&origin)
-}
-
-/// Connected apps, for the shell's Connected apps dialog.
-#[tauri::command]
-fn list_grants(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<Vec<dockpanda_api::GrantView>, String> {
-    ensure_trusted_shell(&window)?;
-    api.list_grants()
-}
-
-#[tauri::command]
-fn revoke_grant(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-    origin: String,
-) -> Result<bool, String> {
-    ensure_trusted_shell(&window)?;
-    api.revoke_grant(&origin)
 }
 
 /// The shell theme: system mode with nothing set until a connected app (or the
@@ -2308,41 +2252,6 @@ fn navigate_panel(
         }
     }
     Ok(descriptor)
-}
-
-#[derive(serde::Serialize)]
-struct ApiInfo {
-    endpoint: &'static str,
-    token: String,
-}
-
-#[tauri::command]
-fn get_api_info(
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
-    ensure_trusted_shell(&window)?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token: api.token(),
-    })
-}
-
-#[tauri::command]
-fn rotate_api_token(
-    app: tauri::AppHandle,
-    api: tauri::State<'_, dockpanda_api::ApiServer>,
-    window: tauri::Webview,
-) -> Result<ApiInfo, String> {
-    ensure_trusted_shell(&window)?;
-    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let token = new_token();
-    save_token(&root, &token).map_err(|e| e.to_string())?;
-    api.replace_token(token.clone())?;
-    Ok(ApiInfo {
-        endpoint: "http://127.0.0.1:19340/v1",
-        token,
-    })
 }
 
 fn ensure_trusted_shell(window: &tauri::Webview) -> Result<(), String> {
