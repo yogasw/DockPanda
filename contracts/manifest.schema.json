@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dockpanda.dev/schemas/manifest/v1.json",
+  "title": "DockPanda app manifest",
+  "description": "dockpanda.manifest/v1: every per-server setting in one document. Unknown top-level keys are allowed and kept. This file is the single source for the docs, the shell's forms and editor autocomplete (GET /v1/manifest/schema). A new per-app setting is added here first.",
+  "type": "object",
+  "required": ["name"],
+  "oneOf": [{ "required": ["url"] }, { "required": ["native"] }],
+  "additionalProperties": true,
+  "x-groups": [
+    { "id": "general", "title": "General" },
+    { "id": "display", "title": "Display" },
+    { "id": "keys", "title": "Shortcut keys" },
+    { "id": "window", "title": "Window" },
+    { "id": "look", "title": "Look" },
+    { "id": "advanced", "title": "Advanced" }
+  ],
+  "properties": {
+    "schema": { "const": "dockpanda.manifest/v1", "title": "Schema marker", "description": "Optional marker; when present it must be this value.", "x-widget": "hidden" },
+    "name": { "type": "string", "title": "Name", "description": "Name shown in the rail and the header.", "minLength": 1, "maxLength": 128, "x-widget": "text", "x-group": "general" },
+    "url": { "type": "string", "title": "Address", "description": "Start page. An absolute http or https URL.", "pattern": "^https?://", "x-widget": "text", "x-group": "general" },
+    "native": {
+      "type": "object",
+      "title": "Desktop app",
+      "description": "A desktop app to embed instead of a website (Windows only). Excludes url, profile, isolated and dashboard.",
+      "required": ["exePath"],
+      "additionalProperties": false,
+      "x-widget": "json",
+      "x-group": "advanced",
+      "properties": {
+        "exePath": { "type": "string", "title": "Program", "minLength": 1, "maxLength": 1024, "description": "Path of the program." },
+        "windowTitle": { "type": "string", "title": "Window title", "minLength": 1, "maxLength": 1024, "description": "Part of the window title that tells its windows apart." }
+      }
+    },
+    "description": { "type": "string", "title": "Description", "description": "Free text about the app.", "minLength": 1, "maxLength": 512, "x-widget": "text", "x-group": "general" },
+    "icon": { "type": "string", "title": "Icon", "description": "An http(s) URL (at most 2048 characters) or a base64 data: URL of a png, svg, webp or ico image (at most 256 KB).", "maxLength": 262144, "x-widget": "icon", "x-group": "general" },
+    "iconId": { "type": "string", "title": "Icon id", "description": "Identifier of a built-in icon.", "minLength": 1, "maxLength": 256, "x-widget": "text", "x-group": "advanced" },
+    "themeColor": { "type": "string", "title": "Accent color", "description": "Accent of the app: #rgb or #rrggbb.", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", "x-widget": "color", "x-group": "look" },
+    "profile": { "type": "string", "title": "Profile", "description": "Name of an existing profile. Default: the current one, else default.", "minLength": 1, "maxLength": 64, "x-widget": "text", "x-group": "general" },
+    "isolated": { "type": "boolean", "title": "Separate profile", "description": "On write: create a profile of its own (app-<name>) and use it. Cannot be combined with profile. A stored manifest names the resulting profile instead.", "default": false, "x-widget": "toggle", "x-group": "general" },
+    "dashboard": { "type": "boolean", "title": "Dashboard bridge", "description": "Open the page with the dashboard bridge when its origin is connected.", "default": false, "x-widget": "toggle", "x-group": "advanced" },
+    "display": {
+      "type": "object",
+      "title": "Display",
+      "description": "How the app is presented in the built-in shell.",
+      "additionalProperties": false,
+      "x-group": "display",
+      "properties": {
+        "standalone": { "type": "boolean", "title": "Standalone", "description": "Opens the page as an installed app: no browser chrome where the host supports it.", "default": false, "x-widget": "toggle" },
+        "addressBar": { "type": "boolean", "title": "Show address bar", "description": "Shows the address bar for this app.", "default": false, "x-widget": "toggle" },
+        "fullscreen": { "type": "boolean", "title": "Open in fullscreen", "description": "Opens the app in fullscreen. Press Esc to leave.", "default": false, "x-widget": "toggle" },
+        "autoHideSidebar": { "type": "boolean", "title": "Auto-hide sidebar", "description": "Hides the app rail. Touch the left edge (the bottom edge on narrow windows) to reveal it.", "default": false, "x-widget": "toggle" },
+        "autoHideHeader": { "type": "boolean", "title": "Auto-hide header", "description": "Hides the header. Touch the top edge to reveal it, like Office's full mode.", "default": false, "x-widget": "toggle" },
+        "startMinimized": { "type": "boolean", "title": "Start minimized", "description": "Declared for hosts that can start the app minimized. Stored; the built-in shell does not act on it yet.", "default": false, "x-widget": "toggle" }
+      }
+    },
+    "shortcuts": {
+      "type": "array",
+      "title": "Shortcut keys",
+      "description": "Key chords bound to actions while the shell has the keyboard focus. A key may be bound once.",
+      "maxItems": 32,
+      "x-widget": "key-binding",
+      "x-group": "keys",
+      "items": {
+        "type": "object",
+        "required": ["key", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "title": "Key", "description": "A key chord such as Ctrl+Shift+R, Alt+Left, F11 or Mod+K. A printable key needs a modifier.", "examples": ["Ctrl+R", "Alt+Left", "F11", "Mod+K", "Ctrl+Shift+H"] },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "What the key does. navigate:<path> opens a path on the app's own origin.",
+            "pattern": "^(reload|back|forward|fullscreen|toggleSidebar|toggleHeader|focusAddress|openDevtools|navigate:/[^/\\\\\\s][^\\\\\\s]{0,510}|navigate:/)$",
+            "examples": ["reload", "back", "forward", "fullscreen", "toggleSidebar", "toggleHeader", "focusAddress", "openDevtools", "navigate:/"]
+          }
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "title": "Window",
+      "description": "Per-app window preferences. Stored for hosts that apply them.",
+      "additionalProperties": false,
+      "x-group": "window",
+      "properties": {
+        "width": { "type": "integer", "title": "Width", "description": "Preferred window width.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
+        "height": { "type": "integer", "title": "Height", "description": "Preferred window height.", "minimum": 200, "maximum": 10000, "x-widget": "number" },
+        "closeToTray": { "type": "boolean", "title": "Close to tray", "description": "Closing the window hides it to the tray.", "default": false, "x-widget": "toggle" }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "title": "Theme",
+      "description": "Same shape and limits as PUT /v1/theme. Applied only while this app is focused.",
+      "additionalProperties": false,
+      "x-widget": "json",
+      "x-group": "look",
+      "properties": {
+        "mode": { "enum": ["light", "dark", "system"], "title": "Mode", "description": "Color scheme while this app is focused.", "default": "system" },
+        "tokens": {
+          "type": "object",
+          "title": "Tokens",
+          "description": "CSS custom properties of the shell, such as --accent.",
+          "maxProperties": 128,
+          "propertyNames": { "pattern": "^--[a-z0-9-]{1,48}$" },
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "css": { "type": "string", "title": "Stylesheet", "description": "Extra stylesheet, at most 32 KB. No @import or external url().", "maxLength": 32768 }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "title": "Permissions",
+      "description": "Grants the app asks for when it connects. A request only: the user still answers Allow or Deny.",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "x-widget": "list",
+      "x-group": "advanced",
+      "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9._:-]{0,47}$", "examples": ["windows", "panels", "theme", "notifications"] }
+    },
+    "extensions": { "type": "object", "title": "Extensions", "description": "Free-form settings for future features. At most 16 KB serialized. Stored and exposed through the SDK.", "x-widget": "json", "x-group": "advanced" }
+  }
+}

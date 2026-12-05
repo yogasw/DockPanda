@@ -45,6 +45,11 @@ pub fn run() {
             api.set_theme_notifier(move |theme| {
                 let _ = theme_handle.emit_to("main", "theme-changed", theme);
             });
+            // A manifest changed through the API reaches the shell as an event.
+            let manifest_handle = app.handle().clone();
+            api.set_manifest_notifier(move |id| {
+                let _ = manifest_handle.emit_to("main", "manifest-changed", id.to_string());
+            });
             let opener = std::sync::Arc::new(AppWindowOpener::new(app.handle().clone()));
             // The shell's open_shortcut command shares this opener so a saved
             // shortcut re-activates its panel instead of opening a duplicate.
@@ -87,6 +92,13 @@ pub fn run() {
             get_theme,
             set_theme_mode,
             reset_theme,
+            get_manifest,
+            set_manifest,
+            create_from_manifest,
+            validate_manifest,
+            list_templates,
+            get_manifest_schema,
+            set_chrome_collapsed,
             set_settings,
             get_api_info,
             rotate_api_token,
@@ -369,12 +381,86 @@ const RAIL_W: f64 = 64.0;
 const BAR_H: f64 = 56.0;
 const NARROW_MAX: f64 = 640.0;
 
+/// Which parts of the shell chrome an app has auto-hidden: bit 0 is the rail
+/// (the bottom bar on narrow windows), bit 1 is the header. A hidden part
+/// leaves a thin strip so the pointer can reach it and bring it back.
+static CHROME_COLLAPSED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Keep in sync with the collapsed sizes in shells/default/style.css.
+const EDGE_PEEK: f64 = 6.0;
+
 /// `(left, top, bottom)` the shell reserves in a window `width` logical pixels wide.
 fn chrome_insets(width: f64) -> (f64, f64, f64) {
-    if width <= NARROW_MAX {
-        (0.0, TOOLBAR_H, BAR_H)
+    let collapsed = CHROME_COLLAPSED.load(std::sync::atomic::Ordering::Relaxed);
+    let rail = if collapsed & 1 != 0 {
+        EDGE_PEEK
     } else {
-        (RAIL_W, TOOLBAR_H, 0.0)
+        RAIL_W
+    };
+    let bar = if collapsed & 1 != 0 { EDGE_PEEK } else { BAR_H };
+    let top = if collapsed & 2 != 0 {
+        EDGE_PEEK
+    } else {
+        TOOLBAR_H
+    };
+    if width <= NARROW_MAX {
+        (0.0, top, bar)
+    } else {
+        (rail, top, 0.0)
+    }
+}
+
+/// The shell hides or shows the rail and the header (an app's auto-hide
+/// options, or the pointer touching an edge). Page panels move to fill the room.
+#[tauri::command]
+fn set_chrome_collapsed(
+    app: tauri::AppHandle,
+    window: tauri::Webview,
+    sidebar: bool,
+    header: bool,
+) -> Result<(), String> {
+    ensure_trusted_shell(&window)?;
+    CHROME_COLLAPSED.store(
+        u8::from(sidebar) | (u8::from(header) << 1),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    reposition_panels(&app);
+    Ok(())
+}
+
+/// Puts every page panel where the current chrome insets say it belongs.
+fn reposition_panels(app: &tauri::AppHandle) {
+    let Some(main) = app.get_window("main") else {
+        return;
+    };
+    let (Ok(scale), Ok(size)) = (main.scale_factor(), main.inner_size()) else {
+        return;
+    };
+    let full_width = f64::from(size.width) / scale;
+    let (inset_left, inset_top, inset_bottom) = chrome_insets(full_width);
+    let default_width = (full_width - inset_left).max(1.0);
+    let default_height = (f64::from(size.height) / scale - inset_top - inset_bottom).max(1.0);
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    let Ok(state) = registry.state.lock() else {
+        return;
+    };
+    for (label, webview) in app.webviews() {
+        if !state.panels.contains_key(&label) {
+            continue;
+        }
+        let item = state
+            .placed
+            .contains(&label)
+            .then(|| state.layout.get(&label).cloned())
+            .flatten();
+        let (x, y, width, height) = item
+            .map(|item| (item.x, item.y, item.width, item.height))
+            .unwrap_or((0.0, 0.0, default_width, default_height));
+        let _ = webview.set_bounds(tauri::Rect {
+            position: tauri::LogicalPosition::new(x + inset_left, y + inset_top).into(),
+            size: tauri::LogicalSize::new(width, height).into(),
+        });
     }
 }
 
@@ -1089,6 +1175,74 @@ fn reset_theme(
 ) -> Result<dockpanda_api::Theme, String> {
     ensure_trusted_shell(&window)?;
     api.reset_theme()
+}
+
+/// The app manifest of a shortcut (`dockpanda.manifest/v1`).
+#[tauri::command]
+fn get_manifest(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    api.manifest(uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+}
+
+/// Replaces a shortcut's manifest; the error lists every problem with its JSON pointer.
+#[tauri::command]
+fn set_manifest(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    id: String,
+    manifest: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    api.set_manifest(
+        uuid::Uuid::parse_str(&id).map_err(|e| e.to_string())?,
+        &manifest,
+    )
+}
+
+/// Creates a shortcut from a manifest and returns its id.
+#[tauri::command]
+fn create_from_manifest(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    manifest: serde_json::Value,
+) -> Result<String, String> {
+    ensure_trusted_shell(&window)?;
+    api.create_from_manifest(&manifest).map(|id| id.to_string())
+}
+
+/// Dry run for the manifest editor's live validation.
+#[tauri::command]
+fn validate_manifest(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+    manifest: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.validate_manifest(&manifest))
+}
+
+/// The manifest JSON Schema the shell renders its form and autocomplete from.
+#[tauri::command]
+fn get_manifest_schema(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.manifest_schema())
+}
+
+/// The built-in templates of the manifest editor.
+#[tauri::command]
+fn list_templates(
+    api: tauri::State<'_, dockpanda_api::ApiServer>,
+    window: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+    ensure_trusted_shell(&window)?;
+    Ok(api.manifest_templates())
 }
 
 struct AppWindowOpener {

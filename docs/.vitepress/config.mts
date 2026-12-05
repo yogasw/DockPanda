@@ -65,6 +65,7 @@ export default defineConfig({
             { text: 'Local API', link: '/reference/api' },
             { text: 'SDK', link: '/reference/sdk' },
             { text: 'Events (SSE)', link: '/reference/events' },
+            { text: 'App manifest', link: '/reference/manifest' },
             { text: 'Theme', link: '/reference/theme' },
             { text: 'Capabilities', link: '/reference/capabilities' },
             { text: 'launcher.toml', link: '/reference/launcher-toml' }

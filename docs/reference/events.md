@@ -19,10 +19,10 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | Field | Type | |
 |---|---|---|
 | `id` | UUID | Unique event ID. Use it to resume. |
-| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title`, `panel.newWindow`, `panel.badge`, `panel.notification`, `window.fullscreen`, `theme.changed` or `capabilities.changed`. |
+| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title`, `panel.newWindow`, `panel.badge`, `panel.notification`, `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` or `capabilities.changed`. |
 | `timestamp` | number | Unix time in **milliseconds**. |
-| `profileId` | UUID | Profile that owns the panel. Absent on `window.fullscreen`, `theme.changed` and `capabilities.changed`. |
-| `panelId` | string | Panel the event refers to. Absent on `window.fullscreen`, `theme.changed` and `capabilities.changed`. |
+| `profileId` | UUID | Profile that owns the panel. Absent on `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
+| `panelId` | string | Panel the event refers to. Absent on `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
 | `payload` | object | Event details; the shape depends on `type` (see below). |
 
 ## Event types
@@ -43,6 +43,7 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | `panel.notification` | | A page created a web `Notification`. `payload`: `{ "title": "…", "body": "…" }`. See [Notifications](#notifications). |
 | `window.fullscreen` | | The launcher window entered or left fullscreen. `payload`: `{ "enabled": true }`, the actual state after the OS transition. |
 | `theme.changed` | | The shell theme was set or reset, by an app or from the shell's menu. `payload`: the stored theme, `{ "mode": "dark", "tokens": { … }, "css": "…" }` (`css` only when set). After a reset it is the default, `{ "mode": "system", "tokens": {} }`. See [Theme](./theme). |
+| `shortcut.manifest.changed` | | A shortcut's [manifest](./manifest) was created, replaced or patched, through the API or the shell's manifest editor. `payload`: `{ "shortcutId": "…", "manifest": { … } }` with the stored manifest. |
 | `capabilities.changed` | | The set of available [capabilities](./capabilities) changed. `payload`: `{ "reason": "…" }`. Read `GET /v1/capabilities` again. |
 
 `panel.navigated`, `panel.title` and `panel.newWindow` carry the data in `payload` and the panel in the envelope's `panelId`. The current URL and title are also on the [panel descriptor](./api#panels).

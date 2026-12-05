@@ -45,7 +45,87 @@ export interface Shortcut {
   themeColor: string | null;
   standalone: boolean;
   showAddressBar: boolean;
+  /** The shortcut's app manifest (the fields above mirror it). Present once the state has been read by a manifest-aware DockPanda. */
+  manifest?: Manifest;
 }
+
+/** Display options of an app in the built-in shell. All default to `false`. */
+export interface ManifestDisplay {
+  standalone: boolean;
+  addressBar: boolean;
+  fullscreen: boolean;
+  /** Hides the rail until the pointer touches the left edge (bottom edge on narrow windows). */
+  autoHideSidebar: boolean;
+  /** Hides the header until the pointer touches the top edge. */
+  autoHideHeader: boolean;
+  startMinimized: boolean;
+}
+/** `reload`, `back`, `forward`, `fullscreen`, `toggleSidebar`, `toggleHeader`, `focusAddress`, `openDevtools` or `navigate:<path>`. */
+export type ManifestAction = "reload" | "back" | "forward" | "fullscreen" | "toggleSidebar" | "toggleHeader" | "focusAddress" | "openDevtools" | `navigate:/${string}`;
+export interface ManifestKeyBinding { key: string; action: ManifestAction }
+export interface ManifestWindow { width?: number; height?: number; closeToTray: boolean }
+/** A `dockpanda.manifest/v1` document as the server returns it: every default is filled in. Unknown top-level keys are kept. */
+export interface Manifest {
+  schema: "dockpanda.manifest/v1";
+  name: string;
+  /** Absent for a native shortcut. */
+  url?: string;
+  native?: NativeTarget;
+  description?: string;
+  /** An http(s) URL or a base64 `data:` image URL. */
+  icon?: string;
+  iconId?: string;
+  themeColor?: string;
+  /** The profile's name. */
+  profile?: string;
+  /** Only returned as `true` when written with it; a stored manifest names the profile instead. */
+  isolated?: boolean;
+  dashboard?: boolean;
+  display: ManifestDisplay;
+  shortcuts: ManifestKeyBinding[];
+  window: ManifestWindow;
+  /** Applied only while this app is focused. */
+  theme?: Theme;
+  permissions: string[];
+  extensions?: Record<string, unknown>;
+  [unknownKey: string]: unknown;
+}
+/** What you may send: only `name` and `url` (or `native`) are required. `set` replaces the whole manifest. */
+export type ManifestInput = {
+  schema?: "dockpanda.manifest/v1";
+  name: string;
+  url?: string;
+  native?: NativeTarget;
+  description?: string;
+  icon?: string;
+  iconId?: string;
+  themeColor?: string;
+  profile?: string;
+  isolated?: boolean;
+  dashboard?: boolean;
+  display?: Partial<ManifestDisplay>;
+  shortcuts?: ManifestKeyBinding[];
+  window?: Partial<ManifestWindow>;
+  theme?: ThemeInput;
+  permissions?: string[];
+  extensions?: Record<string, unknown>;
+  [unknownKey: string]: unknown;
+};
+/** JSON merge patch (RFC 7396): objects merge, `null` removes a key, arrays replace. */
+export type ManifestPatch = { [key: string]: unknown };
+export interface ManifestProblem { pointer: string; message: string }
+export interface ManifestValidation {
+  valid: boolean;
+  errors: ManifestProblem[];
+  warnings: ManifestProblem[];
+  /** The manifest as it would be stored, when valid. */
+  manifest?: Manifest;
+}
+/** The manifest JSON Schema, as served by `GET /v1/manifest/schema`. */
+export type ManifestSchema = { [keyword: string]: unknown };
+export interface ManifestTemplate { id: string; name: string; description: string; manifest: ManifestPatch }
+/** An app manifest changed, from the API or the shell's manifest editor. */
+export type ManifestChangedEvent = GlobalEventBase<"shortcut.manifest.changed", { shortcutId: string; manifest: Manifest }>;
 /** What `apps.inspect` found at a site. Without a manifest, `name` is the page title and `hasManifest` is false. */
 export interface AppInspection {
   /** The page URL after redirects. */
@@ -176,7 +256,8 @@ export type DockPandaEvent =
   | PanelNotificationEvent
   | WindowFullscreenEvent
   | CapabilitiesChangedEvent
-  | ThemeChangedEvent;
+  | ThemeChangedEvent
+  | ManifestChangedEvent;
 
 /** Authenticated client for DockPanda's local loopback API. */
 /** A site or app the user allowed to use the API. The token itself is never listed. */
@@ -233,7 +314,22 @@ export declare class DockPandaClient {
     open(id: string, options?: { url?: string }): Promise<OpenedWindow>;
     /** Writes the OS shortcut that starts the app (desktop only). Resolves with the file's path. */
     createDesktopShortcut(id: string): Promise<{ path: string }>;
+    /** Creates a shortcut from a built-in template. `overrides` is a merge patch on the template's manifest and must supply a `url`. */
+    createFromTemplate(templateId: string, overrides?: ManifestPatch): Promise<Shortcut>;
   };
+  /**
+   * One declarative manifest per shortcut. `set` replaces it and `patch` merges into it; both reject with
+   * `invalid_manifest` (`error.details` lists `{ pointer, message }`) and change nothing. `validate` is a dry run.
+   */
+  manifest: {
+    get(id: string): Promise<Manifest>;
+    set(id: string, manifest: ManifestInput): Promise<Manifest>;
+    patch(id: string, partial: ManifestPatch): Promise<Manifest>;
+    validate(manifest: ManifestInput): Promise<ManifestValidation>;
+    /** The manifest's JSON Schema (draft 2020-12) with `title`, `description`, `default`, `enum`, `x-group` and `x-widget` on every field. A field that is not in it is still stored and returned. */
+    schema(): Promise<ManifestSchema>;
+  };
+  templates: { list(): Promise<{ templates: ManifestTemplate[] }> };
   /** Desktop only: `unsupported_capability` on mobile. Keys you leave out keep their value. */
   settings: { get(): Promise<Settings>; set(settings: Partial<Settings>): Promise<Settings> };
   /**

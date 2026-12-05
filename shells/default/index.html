@@ -37,6 +37,7 @@
       <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M6 18h12M12 5v9M8 10l4 4 4-4"/></symbol>
       <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
       <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
     </defs>
   </svg>
@@ -85,6 +86,7 @@
         <p class="menu-label" id="menu-app-label">This app</p>
         <button class="menu-item" role="menuitemcheckbox" aria-checked="false" type="button" id="menu-address"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Show address bar</span><span class="menu-state" id="menu-address-state"></span></button>
         <button class="menu-item" role="menuitem" type="button" id="menu-desktop"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>Create desktop shortcut</span></button>
+        <button class="menu-item" role="menuitem" type="button" id="menu-manifest"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Edit manifest</span></button>
         <button class="menu-item narrow-only" role="menuitem" type="button" id="menu-forward"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg><span>Forward</span></button>
       </div>
       <div id="menu-settings-group" hidden>
@@ -204,8 +206,24 @@
       <label class="switch-row" data-pane="web" for="server-desktop" id="server-desktop-row"><span><strong>Create desktop shortcut</strong><small>Adds an icon to your desktop that opens straight into this app.</small></span><input id="server-desktop" type="checkbox" role="switch" checked></label>
       <label class="switch-row" data-pane="web" for="server-address"><span><strong>Show address bar</strong><small>Off by default, so the app feels like an app. You can change it later from the menu.</small></span><input id="server-address" type="checkbox" role="switch"></label>
       <label class="switch-row" for="server-fullscreen"><span><strong>Open in fullscreen</strong><small>Hides the launcher chrome. Press Esc to leave.</small></span><input id="server-fullscreen" type="checkbox" role="switch"></label>
+      <details class="advanced" data-pane="web" id="manifest-advanced">
+        <summary>Advanced: manifest</summary>
+        <p class="hint">Every setting of the app in one JSON document. The fields above stay in sync with it.</p>
+        <div class="field"><label for="manifest-template">Start from a template</label><div class="select-wrap block"><select id="manifest-template"><option value="">No template</option></select></div></div>
+        <div id="manifest-editor" class="me"></div>
+      </details>
       <p class="form-status" id="server-status" role="status" aria-live="polite"></p>
       <div class="dlg-actions"><button class="btn" id="server-save" type="submit" data-mode="save">Save</button><button class="btn btn-primary" id="server-save-open" type="submit" data-mode="open">Save &amp; open</button></div>
+    </form>
+  </dialog>
+
+  <!-- Edit manifest -->
+  <dialog id="manifest-dialog" aria-labelledby="manifest-title">
+    <form id="manifest-form" class="dlg" novalidate>
+      <div class="dlg-head"><h2 id="manifest-title">Edit manifest</h2><button class="icon-btn" id="manifest-cancel" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <p class="muted" id="manifest-edit-note">All settings of this app. Save to apply them.</p>
+      <div id="manifest-edit-editor" class="me"></div>
+      <div class="dlg-actions"><button class="btn" id="manifest-edit-cancel" type="button">Cancel</button><button class="btn btn-primary" id="manifest-save" type="submit">Save</button></div>
     </form>
   </dialog>
 
