@@ -2,9 +2,26 @@
 
 ## Unreleased
 
-- Version 0.5.3 is released to add Tauri capabilities for shell host events and browser key zooming on macOS and Linux. ([#134](https://github.com/yogasw/DockPanda/pull/134))
-- Adding Tauri capabilities fixes event listening for the shell and enables zoom keys for panels on macOS and Linux. ([#132](https://github.com/yogasw/DockPanda/pull/132))
+- Panels echoed back in a layout that still fill the page area now remain unplaced so they continue to resize and follow the window on macOS. ([#139](https://github.com/yogasw/DockPanda/pull/139))
+
+## v0.5.3 (2026-12-06)
+
+- Version 0.5.3 is released to allow the shell to hear host events via Tauri capabilities and enable panels to zoom using browser keys on macOS and Linux. ([#134](https://github.com/yogasw/DockPanda/pull/134))
+- Adding Tauri capability files to the desktop host grants the shell permission to listen for host events and allows panels on macOS and Linux to use zoom keys. ([#132](https://github.com/yogasw/DockPanda/pull/132))
 - ci: a manual release version equal to the published one falls back to the next patch ([1a55f52](https://github.com/yogasw/DockPanda/commit/1a55f524011bcb52848f4e8a982e2e59638339df))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.2...v0.5.3)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.2 (2026-12-05)
 
