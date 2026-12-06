@@ -634,6 +634,11 @@ struct PanelRegistryState {
     /// Panels a dashboard positioned itself (opened with geometry, or named in
     /// a layout). Showing one never hides another panel.
     placed: std::collections::HashSet<String>,
+    /// The page that last arranged the placed panels (the dashboard). They are its windows: they
+    /// show with it and step aside for Home or another page.
+    layout_owner: Option<String>,
+    /// Placed panels hidden because their dashboard is not the page in front.
+    suspended: Vec<String>,
     revision: u64,
 }
 
@@ -860,6 +865,9 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
                 if let Some(item) = state.layout.get_mut(&id) {
                     item.visible = false;
                 }
+                if state.placed.contains(&id) && !state.suspended.contains(&id) {
+                    state.suspended.push(id);
+                }
             }
         }
     } else if let Some(previous) = active.as_deref().filter(|previous| *previous != label) {
@@ -883,7 +891,44 @@ fn activate_webview(app: &tauri::AppHandle, label: &str) -> Result<(), String> {
         }
     }
     *active = Some(label.to_owned());
+    drop(active);
+    resume_placed(app, label);
     Ok(())
+}
+
+/// Shows the placed panels that stepped aside, when their dashboard (or an unknown one) is back in front.
+fn resume_placed(app: &tauri::AppHandle, front: &str) {
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    let items = {
+        let Ok(mut state) = registry.state.lock() else {
+            return;
+        };
+        if state.placed.contains(front)
+            || state
+                .layout_owner
+                .as_deref()
+                .is_some_and(|owner| owner != front)
+        {
+            return;
+        }
+        let ids = std::mem::take(&mut state.suspended);
+        let mut items = Vec::new();
+        for id in ids {
+            if let Some(item) = state.layout.get_mut(&id) {
+                item.visible = true;
+                items.push(item.clone());
+            }
+            if let Some(panel) = state.panels.get_mut(&id) {
+                panel.visible = true;
+            }
+        }
+        items
+    };
+    for item in items {
+        let _ = place_panel(app, &item);
+    }
 }
 
 #[tauri::command]
@@ -925,6 +970,25 @@ fn hide_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<()
                 }
                 if let Some(item) = state.layout.get_mut(&label) {
                     item.visible = false;
+                }
+                // Home takes the dashboard's windows with it: they come back with the dashboard.
+                let shown = state
+                    .placed
+                    .iter()
+                    .filter(|id| state.panels.get(*id).is_some_and(|panel| panel.visible))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for id in shown {
+                    let _ = native_panels::hide_view(&app, &id);
+                    if let Some(panel) = state.panels.get_mut(&id) {
+                        panel.visible = false;
+                    }
+                    if let Some(item) = state.layout.get_mut(&id) {
+                        item.visible = false;
+                    }
+                    if !state.suspended.contains(&id) {
+                        state.suspended.push(id);
+                    }
                 }
             }
         }
@@ -2222,6 +2286,11 @@ fn apply_panel_layout(
         state.layout.insert(item.id.clone(), item.clone());
         if !follows_window {
             state.placed.insert(item.id.clone());
+        }
+    }
+    if let Some(front) = active.as_ref() {
+        if !state.placed.contains(front) {
+            state.layout_owner = Some(front.clone());
         }
     }
     state.revision = layout.revision;
