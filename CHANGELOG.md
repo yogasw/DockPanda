@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- Layout items can now carry an optional zoom level between 0.25 and 5 so that panels scale visually instead of reflowing their page layout. ([#149](https://github.com/yogasw/DockPanda/pull/149))
+- The dashboard page now correctly tracks window layout changes and automatically closes its associated panels when the dashboard is closed or replaced. ([#154](https://github.com/yogasw/DockPanda/pull/154))
+
+## v0.5.6 (2026-12-06)
+
+- chore: bump VERSION to 0.5.6 ([3c12794](https://github.com/yogasw/DockPanda/commit/3c12794b0345d9ef486fa381411c45db8c3531c4))
+- Layout items can now include an optional zoom level between 0.25 and 5 so that panels scale visually instead of reflowing their page layout. ([#149](https://github.com/yogasw/DockPanda/pull/149))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.5...v0.5.6)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.5 (2026-12-06)
 
