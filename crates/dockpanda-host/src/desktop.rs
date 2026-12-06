@@ -563,9 +563,10 @@ fn record_following_panels(app: &tauri::AppHandle, area: &dockpanda_core::chrome
     let Some(registry) = app.try_state::<PanelRegistry>() else {
         return;
     };
-    if let Ok(mut state) = registry.state.lock() {
-        state.record_following(|label| following_rect(app, area, label));
-    }
+    let Ok(mut state) = registry.state.lock() else {
+        return;
+    };
+    state.record_following(|label| following_rect(app, area, label));
 }
 
 /// Puts every page panel where the current chrome insets say it belongs.
