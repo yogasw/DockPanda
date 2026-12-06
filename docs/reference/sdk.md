@@ -40,7 +40,7 @@ npm install ./dockpanda-sdk-0.1.0.tgz
 | `apps.list()`, `apps.inspect(url)`, `windows.listNative(appId)` | running apps (Windows) |
 | `installedApps.list()`, `installedApps.launch(id)` | sensitive: asks the user once |
 | `openPanel(req)`, `panels.list()`, `open({ url \| nativeWindow, profile?, x?, y?, width?, height?, visible? })` | |
-| `panels.navigate/back/forward/reload/stop/focus/hide/show/maximize/close(id, ...)`, `getLayout()`, `setLayout(l)` | |
+| `panels.navigate/back/forward/reload/stop/focus/hide/show/maximize/freeze/unfreeze/close(id, ...)`, `getLayout()`, `setLayout(l)` | |
 | `window.get()`, `minimize()`, `maximize()`, `unmaximize()`, `restore()`, `hide()`, `show()`, `focus()`, `close()`, `quit()`, `setAlwaysOnTop(b)`, `setSize(w, h)`, `setPosition(x, y)`, `setFullscreen(b)` | desktop only |
 | `notifications.*`, `audio.*` | reserved; reject with `unsupported_capability` |
 | `events.subscribe({ signal?, lastEventId? })` | async iterable over `events.poll` |

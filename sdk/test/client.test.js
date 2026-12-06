@@ -59,13 +59,13 @@ test("panels: open builds the target, actions carry the panel id", async () => {
   await dp.panels.open({ url: "https://example.com", x: 1, y: 2, width: 3, height: 4 });
   await dp.panels.open({ nativeWindow: "w1", visible: false });
   await dp.panels.navigate("p1", "https://example.org");
-  for (const action of ["back", "forward", "reload", "stop", "focus", "hide", "show", "maximize", "close"]) await dp.panels[action]("p1");
+  for (const action of ["back", "forward", "reload", "stop", "focus", "hide", "show", "maximize", "freeze", "unfreeze", "close"]) await dp.panels[action]("p1");
   await dp.panels.setLayout({ revision: 1, items: [] });
   assert.deepEqual(calls[0], { op: "panels.open", args: { body: { target: { type: "web", url: "https://example.com" }, x: 1, y: 2, width: 3, height: 4 } } });
   assert.deepEqual(calls[1].args.body, { nativeWindow: "w1", visible: false });
   assert.deepEqual(calls[2], { op: "panels.action", args: { path: { id: "p1" }, body: { action: "navigate", url: "https://example.org" } } });
-  assert.deepEqual(calls.slice(3, 12).map(call => call.args.body.action), ["back", "forward", "reload", "stop", "focus", "hide", "show", "maximize", "close"]);
-  assert.equal(calls[12].op, "panels.setLayout");
+  assert.deepEqual(calls.slice(3, 14).map(call => call.args.body.action), ["back", "forward", "reload", "stop", "focus", "hide", "show", "maximize", "freeze", "unfreeze", "close"]);
+  assert.equal(calls[14].op, "panels.setLayout");
 });
 
 test("window controls, theme, settings and installed apps use their operations", async () => {
