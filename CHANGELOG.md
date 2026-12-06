@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- The desktop host now includes Tauri capability files that grant the shell its event listeners and allow the panels to use zoom keys on macOS and Linux. ([#132](https://github.com/yogasw/DockPanda/pull/132))
+- Version 0.5.3 is released to add Tauri capabilities for shell host events and browser key zooming on macOS and Linux. ([#134](https://github.com/yogasw/DockPanda/pull/134))
+- Adding Tauri capabilities fixes event listening for the shell and enables zoom keys for panels on macOS and Linux. ([#132](https://github.com/yogasw/DockPanda/pull/132))
 - ci: a manual release version equal to the published one falls back to the next patch ([1a55f52](https://github.com/yogasw/DockPanda/commit/1a55f524011bcb52848f4e8a982e2e59638339df))
 
 ## v0.5.2 (2026-12-05)
