@@ -160,6 +160,16 @@
     "path": "/v1/panels/{id}/actions"
   },
   {
+    "name": "panels.beginGesture",
+    "method": "POST",
+    "path": "/v1/panels/gesture/begin"
+  },
+  {
+    "name": "panels.endGesture",
+    "method": "POST",
+    "path": "/v1/panels/gesture/end"
+  },
+  {
     "name": "panels.getLayout",
     "method": "GET",
     "path": "/v1/panels/layout"
