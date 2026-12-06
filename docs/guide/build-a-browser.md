@@ -63,8 +63,13 @@ Leave room in each window rectangle for your own title bar and tab strip; the pa
 Layout rules to remember:
 
 - The layout must list **every** panel once, including the dashboard.
-- Send the `revision` you read **plus one**; on `409 revision_conflict` read again and retry.
+- Send the `revision` you read **plus one**; on `409 revision_conflict` read again and retry. The revision also moves when DockPanda changes the layout itself (the window is resized or goes fullscreen, Home hides the windows, a panel is closed), so a copy you read before that is refused too. Read again and write what you read; do not keep a copy for later writes.
 - Panels named in a layout, or opened with a place (below), are *placed*: showing or focusing one does not hide the others. Panels opened the old way still fill the workspace and hide the previous one.
+- The dashboard's own panel is not placed. Write it back **as you read it** and it keeps filling the window when the window is resized or goes fullscreen, or when the shell's header or rail hides. Give it any other rectangle and DockPanda takes it that you placed it yourself: it stays there.
+
+### Windows belong to their dashboard
+
+The panels a dashboard placed are its windows. **Home** hides them and they come back with the dashboard. **Closing the dashboard's own panel closes them too** (each one reports `panel.closed`), so nothing keeps running, or floats over another page, once the dashboard is gone. Reloading the dashboard page is not closing it: its windows stay, and a dashboard that remembers their ids can take them over again.
 
 ::: warning Stacking depends on the platform
 The desktop toolkit has no call to reorder child webviews. DockPanda applies the layout in ascending `z` and shows each panel in that order, so the last one shown is the topmost, but the final stacking is up to the operating system's compositor. Verify overlap on each platform you ship to. Where a platform keeps creation order instead, avoid depending on overlap for essential content: tile windows, or hide the panels that are fully covered.

@@ -1,4 +1,4 @@
-use dockpanda_api::WindowOpener;
+use dockpanda_api::{PanelRegistryState, WindowOpener};
 use tauri::Manager;
 
 #[path = "extensions.rs"]
@@ -304,6 +304,11 @@ fn open_profile_window(
     let parent = main.clone();
     main.on_window_event(move |event| {
         if let WindowEvent::Resized(size) = event {
+            // A minimized window reports no size: there is nothing to fit, and a zero rectangle must
+            // never be recorded as where a panel belongs.
+            if size.width == 0 || size.height == 0 {
+                return;
+            }
             let area = chrome_layout().page_area(
                 size.width,
                 size.height,
@@ -322,19 +327,10 @@ fn open_profile_window(
             let (x, y, width, height) = match item {
                 Some(item) => (item.x, item.y, item.width, item.height),
                 None => {
+                    // Keep the recorded rectangles current, so a layout read back by a dashboard
+                    // still describes the panels as they are, and one it read before is refused.
+                    record_following_panels(&resize_app, &area);
                     let (x, width) = inset_area(&resize_app, &resize_label, area.width);
-                    // Keep the recorded rectangle current, so a layout read back by a dashboard
-                    // still describes this panel as it is.
-                    if let Some(registry) = resize_app.try_state::<PanelRegistry>() {
-                        if let Ok(mut state) = registry.state.lock() {
-                            if let Some(item) = state.layout.get_mut(&resize_label) {
-                                item.x = x;
-                                item.y = 0.0;
-                                item.width = width;
-                                item.height = area.height;
-                            }
-                        }
-                    }
                     (x, 0.0, width, area.height)
                 }
             };
@@ -548,11 +544,38 @@ fn set_chrome_layout(
     Ok(())
 }
 
+/// Where the window fits a panel that follows it, in logical pixels of the page area: the whole
+/// area, less the room the shell keeps beside the active page for one of its popovers.
+fn following_rect(
+    app: &tauri::AppHandle,
+    area: &dockpanda_core::chrome::PageArea,
+    label: &str,
+) -> dockpanda_api::Rect {
+    let (x, width) = inset_area(app, label, area.width);
+    (x, 0.0, width, area.height)
+}
+
+/// Records, for every panel that follows the window, the rectangle the window gives it now. The
+/// recorded layout then always describes the panels as they are: a dashboard reading it gets the
+/// real size of its own page, and one that read it before the window changed is refused (stale
+/// revision) instead of writing the old size back and freezing the page there.
+fn record_following_panels(app: &tauri::AppHandle, area: &dockpanda_core::chrome::PageArea) {
+    let Some(registry) = app.try_state::<PanelRegistry>() else {
+        return;
+    };
+    if let Ok(mut state) = registry.state.lock() {
+        state.record_following(|label| following_rect(app, area, label));
+    }
+}
+
 /// Puts every page panel where the current chrome insets say it belongs.
 fn reposition_panels(app: &tauri::AppHandle) {
     let Ok(area) = main_page_area(app) else {
         return;
     };
+    // The chrome changed what the window gives a following panel (the rail or the header hid in
+    // fullscreen, say): the recorded layout follows.
+    record_following_panels(app, &area);
     if let Some(registry) = app.try_state::<PanelRegistry>() {
         if let Ok(state) = registry.state.lock() {
             for (label, webview) in app.webviews() {
@@ -626,21 +649,6 @@ fn inset_area(app: &tauri::AppHandle, label: &str, width: f64) -> (f64, f64) {
 #[derive(Default)]
 struct PanelRegistry {
     state: std::sync::Mutex<PanelRegistryState>,
-}
-
-#[derive(Default)]
-struct PanelRegistryState {
-    panels: std::collections::HashMap<String, dockpanda_api::PanelDescriptor>,
-    layout: std::collections::HashMap<String, dockpanda_api::PanelLayoutItem>,
-    /// Panels a dashboard positioned itself (opened with geometry, or named in
-    /// a layout). Showing one never hides another panel.
-    placed: std::collections::HashSet<String>,
-    /// The page that last arranged the placed panels (the dashboard). They are its windows: they
-    /// show with it and step aside for Home or another page.
-    layout_owner: Option<String>,
-    /// Placed panels hidden because their dashboard is not the page in front.
-    suspended: Vec<String>,
-    revision: u64,
 }
 
 /// Records a committed navigation and tells `/v1/events` subscribers.
@@ -962,34 +970,31 @@ fn hide_active_panel(app: tauri::AppHandle, window: tauri::Webview) -> Result<()
         .lock()
         .map_err(|_| "Active panel lock poisoned".to_owned())?
         .clone();
-    if let Some(label) = label {
-        native_panels::hide_view(&app, &label)?;
-        if let Some(registry) = app.try_state::<PanelRegistry>() {
-            if let Ok(mut state) = registry.state.lock() {
-                if let Some(panel) = state.panels.get_mut(&label) {
+    if let Some(label) = &label {
+        native_panels::hide_view(&app, label)?;
+    }
+    if let Some(registry) = app.try_state::<PanelRegistry>() {
+        if let Ok(mut state) = registry.state.lock() {
+            if let Some(label) = &label {
+                if let Some(panel) = state.panels.get_mut(label) {
                     panel.visible = false;
                 }
-                if let Some(item) = state.layout.get_mut(&label) {
+                if let Some(item) = state.layout.get_mut(label) {
                     item.visible = false;
                 }
-                // Home takes the dashboard's windows with it: they come back with the dashboard.
-                let shown = state
-                    .placed
-                    .iter()
-                    .filter(|id| state.panels.get(*id).is_some_and(|panel| panel.visible))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for id in shown {
-                    let _ = native_panels::hide_view(&app, &id);
-                    if let Some(panel) = state.panels.get_mut(&id) {
-                        panel.visible = false;
-                    }
-                    if let Some(item) = state.layout.get_mut(&id) {
-                        item.visible = false;
-                    }
-                    if !state.suspended.contains(&id) {
-                        state.suspended.push(id);
-                    }
+            }
+            // Home takes the dashboard's windows with it, also when no page is in front any more (the
+            // dashboard was closed): they come back with the dashboard.
+            for id in state.shown_placed() {
+                let _ = native_panels::hide_view(&app, &id);
+                if let Some(panel) = state.panels.get_mut(&id) {
+                    panel.visible = false;
+                }
+                if let Some(item) = state.layout.get_mut(&id) {
+                    item.visible = false;
+                }
+                if !state.suspended.contains(&id) {
+                    state.suspended.push(id);
                 }
             }
         }
@@ -1044,6 +1049,10 @@ fn inset_active_panel(
             }
             None => None,
         };
+    }
+    // The inset changes what the window gives the active page: the recorded layout follows.
+    if let Ok(area) = main_page_area(&app) {
+        record_following_panels(&app, &area);
     }
     let Some(label) = refit else {
         return Ok(());
@@ -1758,9 +1767,8 @@ impl AppWindowOpener {
                             activate_webview(&app, &label)?;
                             return Ok(label);
                         }
-                        if let Some(webview) = app.get_webview(&label) {
-                            let _ = webview.close();
-                        }
+                        // Closed like any panel, so the windows its page placed go with it.
+                        let _ = apply_panel_action(&app, &label, dockpanda_api::PanelAction::Close);
                         windows.remove(&key);
                     }
                     let label = open_profile_window(
@@ -1914,16 +1922,14 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
 
     fn get_layout(&self) -> Result<dockpanda_api::PanelLayout, String> {
         let registry = self.app.state::<PanelRegistry>();
-        let state = registry
+        let mut state = registry
             .state
             .lock()
             .map_err(|_| "Panel registry lock poisoned".to_owned())?;
+        let revision = state.settle();
         let mut items = state.layout.values().cloned().collect::<Vec<_>>();
         items.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
-        Ok(dockpanda_api::PanelLayout {
-            revision: state.revision,
-            items,
-        })
+        Ok(dockpanda_api::PanelLayout { revision, items })
     }
 
     fn set_layout(
@@ -2167,11 +2173,13 @@ fn apply_panel_layout(
     layout.validate().map_err(str::to_owned)?;
     let registry = app.state::<PanelRegistry>();
     let (previous_revision, previous_items, descriptors) = {
-        let state = registry
+        let mut state = registry
             .state
             .lock()
             .map_err(|_| "Panel registry lock poisoned".to_owned())?;
-        let expected = state.revision.saturating_add(1);
+        // A change the launcher made since the dashboard read the layout (the window resized, a panel
+        // closed) is a new revision: the write is refused and the dashboard reads again.
+        let expected = state.settle().saturating_add(1);
         if layout.revision != expected {
             return Err("layout_revision_conflict".into());
         }
@@ -2268,33 +2276,10 @@ fn apply_panel_layout(
             Err(error) => Err(format!("layout_revision_conflict; rollback_failed:{error}")),
         };
     }
-    for item in &layout.items {
-        if let Some(descriptor) = state.panels.get_mut(&item.id) {
-            descriptor.visible = item.visible;
-        }
-        // A layout hands the arrangement to the dashboard, except for a panel it left exactly where
-        // the window fits it (the dashboard's own page, echoed back as read): that one keeps
-        // following the window when it is resized.
-        let follows_window = !state.placed.contains(&item.id)
-            && main_page_area(app).is_ok_and(|area| {
-                let (x, width) = inset_area(app, &item.id, area.width);
-                let near = |a: f64, b: f64| (a - b).abs() < 1.5;
-                near(item.x, x)
-                    && near(item.y, 0.0)
-                    && near(item.width, width)
-                    && near(item.height, area.height)
-            });
-        state.layout.insert(item.id.clone(), item.clone());
-        if !follows_window {
-            state.placed.insert(item.id.clone());
-        }
-    }
-    if let Some(front) = active.as_ref() {
-        if !state.placed.contains(front) {
-            state.layout_owner = Some(front.clone());
-        }
-    }
-    state.revision = layout.revision;
+    // A layout hands the arrangement to the dashboard, except for a panel it left exactly where the
+    // registry has it (the dashboard's own page, echoed back as read): that one keeps following the
+    // window when it is resized.
+    state.commit_layout(&layout, active.as_deref());
     let top = layout
         .items
         .iter()
@@ -2440,14 +2425,9 @@ fn apply_panel_action(
         .state
         .lock()
         .map_err(|_| "Panel registry lock poisoned".to_owned())?;
+    let mut windows = Vec::new();
     if action == dockpanda_api::PanelAction::Close {
-        state.panels.remove(id);
-        state.layout.remove(id);
-        state.placed.remove(id);
-        state.suspended.retain(|other| other != id);
-        if state.layout_owner.as_deref() == Some(id) {
-            state.layout_owner = None;
-        }
+        windows = state.forget_panel(id);
     } else {
         state.panels.insert(id.to_owned(), descriptor.clone());
         if let Some(item) = state.layout.get_mut(id) {
@@ -2460,7 +2440,22 @@ fn apply_panel_action(
             }
         }
     }
+    drop(state);
+    close_dashboard_windows(app, windows);
     Ok(descriptor)
+}
+
+/// Closes the windows a dashboard had placed, after the dashboard itself was closed: they are its
+/// windows, so nothing is left running (or floating over another page) without it.
+fn close_dashboard_windows(app: &tauri::AppHandle, windows: Vec<String>) {
+    for window in windows {
+        let Ok(panel) = apply_panel_action(app, &window, dockpanda_api::PanelAction::Close) else {
+            continue;
+        };
+        if let Some(api) = app.try_state::<dockpanda_api::ApiServer>() {
+            api.emit_panel_closed(&panel.panel_id, panel.profile_id);
+        }
+    }
 }
 
 /// Navigates a panel's webview to an http(s) URL the API already validated.
