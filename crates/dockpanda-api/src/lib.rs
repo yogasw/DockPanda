@@ -9,6 +9,7 @@ mod manifest;
 pub mod offline;
 mod panels;
 pub mod probe;
+mod registry;
 mod theme;
 pub mod update;
 mod window;
@@ -25,6 +26,7 @@ pub use inspect::{
 pub use panels::{
     PanelAction, PanelDescriptor, PanelKind, PanelLayout, PanelLayoutItem, PanelPlacement,
 };
+pub use registry::{PanelRegistryState, Rect};
 pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
@@ -243,6 +245,11 @@ impl ApiServer {
     /// focused it). Repeated identical states are dropped.
     pub fn emit_window_state(&self, window: &WindowState) {
         self.events.window_state_if_changed(window);
+    }
+
+    /// The launcher closed a panel on its own, with the dashboard that placed it (`panel.closed`).
+    pub fn emit_panel_closed(&self, panel_id: &str, profile_id: Uuid) {
+        self.events.action(panel_id, profile_id, PanelAction::Close);
     }
 
     /// A panel committed a navigation (`panel.navigated`).
