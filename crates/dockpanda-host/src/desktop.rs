@@ -323,6 +323,18 @@ fn open_profile_window(
                 Some(item) => (item.x, item.y, item.width, item.height),
                 None => {
                     let (x, width) = inset_area(&resize_app, &resize_label, area.width);
+                    // Keep the recorded rectangle current, so a layout read back by a dashboard
+                    // still describes this panel as it is.
+                    if let Some(registry) = resize_app.try_state::<PanelRegistry>() {
+                        if let Ok(mut state) = registry.state.lock() {
+                            if let Some(item) = state.layout.get_mut(&resize_label) {
+                                item.x = x;
+                                item.y = 0.0;
+                                item.width = width;
+                                item.height = area.height;
+                            }
+                        }
+                    }
                     (x, 0.0, width, area.height)
                 }
             };
@@ -2195,9 +2207,22 @@ fn apply_panel_layout(
         if let Some(descriptor) = state.panels.get_mut(&item.id) {
             descriptor.visible = item.visible;
         }
+        // A layout hands the arrangement to the dashboard, except for a panel it left exactly where
+        // the window fits it (the dashboard's own page, echoed back as read): that one keeps
+        // following the window when it is resized.
+        let follows_window = !state.placed.contains(&item.id)
+            && main_page_area(app).is_ok_and(|area| {
+                let (x, width) = inset_area(app, &item.id, area.width);
+                let near = |a: f64, b: f64| (a - b).abs() < 1.5;
+                near(item.x, x)
+                    && near(item.y, 0.0)
+                    && near(item.width, width)
+                    && near(item.height, area.height)
+            });
         state.layout.insert(item.id.clone(), item.clone());
-        // A layout hands the arrangement to the dashboard.
-        state.placed.insert(item.id.clone());
+        if !follows_window {
+            state.placed.insert(item.id.clone());
+        }
     }
     state.revision = layout.revision;
     let top = layout
