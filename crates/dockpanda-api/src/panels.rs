@@ -161,6 +161,10 @@ pub enum PanelAction {
     Hide,
     Show,
     Maximize,
+    /// Hides the panel and stops what its page is doing (WebView2 suspends it; elsewhere media is paused).
+    Freeze,
+    /// Shows a frozen panel again.
+    Unfreeze,
     Close,
     Back,
     Forward,
@@ -579,4 +583,18 @@ fn unsupported(message: &'static str) -> Response {
         "unsupported_capability",
         message,
     )
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    #[test]
+    fn freeze_and_unfreeze_are_panel_actions() {
+        let freeze: ActionRequest = serde_json::from_str(r#"{"action":"freeze"}"#).unwrap();
+        assert_eq!(freeze.action, PanelAction::Freeze);
+        let thaw: ActionRequest = serde_json::from_str(r#"{"action":"unfreeze"}"#).unwrap();
+        assert_eq!(thaw.action, PanelAction::Unfreeze);
+        assert!(serde_json::from_str::<ActionRequest>(r#"{"action":"suspend"}"#).is_err());
+    }
 }

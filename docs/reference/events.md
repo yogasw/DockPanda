@@ -37,6 +37,8 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | `panel.changed` | `hidden` | A panel was hidden. |
 | `panel.changed` | `shown` | A hidden panel was shown. |
 | `panel.changed` | `maximized` | A panel was maximized. |
+| `panel.changed` | `frozen` | A panel was frozen. |
+| `panel.changed` | `unfrozen` | A frozen panel was shown again. |
 | `panel.closed` | `closed` | A panel was closed. |
 | `panel.changed` | `back`, `forward`, `reloaded`, `stopped`, `navigating` | A navigation action was requested through the API. |
 | `panel.navigated` | | A panel committed a navigation. `payload`: `{ "url": "https://…" }`. Redirects emit one event per hop; `history.pushState` changes inside a page do not emit one. |

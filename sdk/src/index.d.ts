@@ -396,6 +396,10 @@ export declare class DockPandaClient {
     hide(id: string): Promise<Panel>;
     show(id: string): Promise<Panel>;
     maximize(id: string): Promise<Panel>;
+    /** Hides a page panel and stops it: WebView2 suspends the page, other webviews pause its media. */
+    freeze(id: string): Promise<Panel>;
+    /** Shows a frozen panel again. */
+    unfreeze(id: string): Promise<Panel>;
     close(id: string): Promise<Panel>;
   };
   /** Control of the launcher's own window. Desktop only: `unsupported_capability` on mobile. */

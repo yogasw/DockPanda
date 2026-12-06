@@ -103,6 +103,8 @@ impl EventBus {
             PanelAction::Hide => ("panel.changed", "hidden"),
             PanelAction::Show => ("panel.changed", "shown"),
             PanelAction::Maximize => ("panel.changed", "maximized"),
+            PanelAction::Freeze => ("panel.changed", "frozen"),
+            PanelAction::Unfreeze => ("panel.changed", "unfrozen"),
             PanelAction::Close => ("panel.closed", "closed"),
             PanelAction::Back => ("panel.changed", "back"),
             PanelAction::Forward => ("panel.changed", "forward"),
