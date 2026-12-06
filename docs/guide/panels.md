@@ -9,6 +9,8 @@ A panel is a web page embedded inside the launcher's main window. Panels replace
 | `focus` | Bring the panel to the front. |
 | `hide` / `show` | Hide the panel without ending its session, then bring it back. |
 | `maximize` | Make one panel fill the workspace area. |
+| `freeze` | Hide a page panel and stop it. On Windows the page is suspended and keeps its state; elsewhere its media is paused (a YouTube Music tab goes quiet). |
+| `unfreeze` | Show a frozen panel again. |
 | `close` | Release the panel and its webview. Closing a dashboard also closes the panels it placed (see [Build your own in-app browser](./build-a-browser#windows-belong-to-their-dashboard)). |
 
 Panel IDs live for **one session only**: they are reported by `GET /v1/panels` and are not stable across restarts. On the wire, the `windowId` returned by `POST /v1/windows` is the same identifier as `panelId`.
