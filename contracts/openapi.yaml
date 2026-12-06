@@ -304,7 +304,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Id'
     post:
-      summary: Focus, hide, show, maximize, close, navigate or move through history in a session panel
+      summary: Focus, hide, show, maximize, freeze, unfreeze, close, navigate or move through history in a session panel
       requestBody:
         required: true
         content:
@@ -544,7 +544,7 @@ components:
       type: object
       required: [action]
       properties:
-        action: { enum: [focus, hide, show, maximize, close, back, forward, reload, stop, navigate] }
+        action: { enum: [focus, hide, show, maximize, freeze, unfreeze, close, back, forward, reload, stop, navigate] }
         url: { type: string, pattern: '^https?://', description: Required by navigate; ignored otherwise }
     PanelLayout:
       type: object

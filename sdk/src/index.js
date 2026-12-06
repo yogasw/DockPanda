@@ -91,6 +91,8 @@ export class DockPandaClient {
       hide: (id) => this.#panelAction(id, "hide"),
       show: (id) => this.#panelAction(id, "show"),
       maximize: (id) => this.#panelAction(id, "maximize"),
+      freeze: (id) => this.#panelAction(id, "freeze"),
+      unfreeze: (id) => this.#panelAction(id, "unfreeze"),
       close: (id) => this.#panelAction(id, "close"),
     };
     const windowAction = (action) => call("window.action", { body: { action } });
