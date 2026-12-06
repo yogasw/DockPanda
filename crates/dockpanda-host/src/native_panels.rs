@@ -431,6 +431,8 @@ pub(super) fn apply_action(
         | PanelAction::Forward
         | PanelAction::Reload
         | PanelAction::Stop
+        | PanelAction::Freeze
+        | PanelAction::Unfreeze
         | PanelAction::Navigate => return Err("panel_action_unsupported".into()),
     }
     if let Some(title) = host.embedder.title(&window_id) {
