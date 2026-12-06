@@ -474,6 +474,14 @@ async fn get_capabilities(State(state): State<ApiState>) -> Response {
             reason: (!layout_available).then_some("Panel layout is unavailable on this backend"),
         },
     );
+    // A layout item may carry a page zoom wherever layout works: the host applies it to page panels.
+    features.insert(
+        "panelZoom",
+        Capability {
+            available: layout_available,
+            reason: (!layout_available).then_some("Panel layout is unavailable on this backend"),
+        },
+    );
     (
         StatusCode::OK,
         Json(Capabilities {
@@ -1596,6 +1604,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn layout_carries_a_page_zoom_and_leaves_it_out_when_absent() {
+        let response = send_method(
+            "PATCH",
+            "/v1/panels/layout",
+            Some("Bearer secret"),
+            r#"{"revision":1,"items":[{"id":"a","x":0,"y":0,"width":640,"height":480,"z":1,"visible":true,"zoom":0.5},{"id":"b","x":0,"y":0,"width":10,"height":10,"z":0,"visible":false}]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["items"][0]["zoom"], 0.5);
+        assert!(json["items"][1].get("zoom").is_none());
+    }
+
+    #[tokio::test]
+    async fn layout_rejects_a_page_zoom_out_of_range() {
+        for zoom in ["0.1", "0", "-1", "5.5", "1e9"] {
+            let body = format!(
+                r#"{{"revision":1,"items":[{{"id":"a","x":0,"y":0,"width":640,"height":480,"z":1,"visible":true,"zoom":{zoom}}}]}}"#
+            );
+            let response =
+                send_method("PATCH", "/v1/panels/layout", Some("Bearer secret"), &body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "layout_invalid".into()),
+                "zoom {zoom} should be refused"
+            );
+        }
+        for zoom in ["0.25", "1", "5"] {
+            let body = format!(
+                r#"{{"revision":1,"items":[{{"id":"a","x":0,"y":0,"width":640,"height":480,"z":1,"visible":true,"zoom":{zoom}}}]}}"#
+            );
+            let response =
+                send_method("PATCH", "/v1/panels/layout", Some("Bearer secret"), &body).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "zoom {zoom} should be accepted"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn layout_rejects_stale_revision_with_conflict() {
         let response = send_method(
             "PATCH",
@@ -2466,6 +2518,19 @@ mod tests {
         let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
         assert_eq!(caps["features"]["window"]["available"], false);
         assert_eq!(caps["features"]["settings"]["available"], false);
+        // No panel layout on this backend, so no per-panel page zoom either.
+        assert_eq!(caps["features"]["panelLayout"]["available"], false);
+        assert_eq!(caps["features"]["panelZoom"]["available"], false);
+        assert!(caps["features"]["panelZoom"]["reason"].is_string());
+    }
+
+    #[tokio::test]
+    async fn capabilities_list_panel_zoom_with_layout() {
+        let response = send_method("GET", "/v1/capabilities", Some("Bearer secret"), "").await;
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["features"]["panelLayout"]["available"], true);
+        assert_eq!(json["features"]["panelZoom"]["available"], true);
     }
 
     #[tokio::test]

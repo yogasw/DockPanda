@@ -379,6 +379,7 @@ fn open_profile_window(
                     height,
                     z,
                     visible,
+                    zoom: None,
                 },
             );
             if placed {
@@ -2339,6 +2340,11 @@ fn place_panel(
     webview
         .set_bounds(layout_bounds(app, item))
         .map_err(|e| e.to_string())?;
+    // A dashboard that scales a panel with its own window asks for the page zoom that goes with it.
+    // Not every platform can zoom a page; the placement itself must not fail for that.
+    if let Some(zoom) = item.zoom {
+        let _ = webview.set_zoom(zoom);
+    }
     if item.visible {
         webview.show()
     } else {

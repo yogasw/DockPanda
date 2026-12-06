@@ -195,7 +195,8 @@ export interface DockPandaBridge {
 export type BridgeErrorCode = "permission_denied" | "permission_timeout" | "origin_unsupported" | "unknown_operation" | "invalid_arguments" | "unavailable" | "timeout";
 export interface Layout {
   revision: number;
-  items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean }>;
+  /** `zoom` (0.25 to 5, optional) sets the page zoom of the panel; ask `capabilities` for `panelZoom` first. */
+  items: Array<{ id: string; x: number; y: number; width: number; height: number; z: number; visible: boolean; zoom?: number }>;
 }
 /** A top-level window of a running app. Ids only live as long as the window. Rect is in physical screen pixels. */
 export interface NativeWindow { id: string; title: string; class: string; rect: { x: number; y: number; width: number; height: number } }
