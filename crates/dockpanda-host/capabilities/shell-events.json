@@ -1,0 +1,7 @@
+{
+  "identifier": "shell-events",
+  "description": "DockPanda's own launcher window listens to host events (permission cards, address bar, unread badges, update dot). Only the local shell gets this: panels show remote pages and are not matched by this file.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
