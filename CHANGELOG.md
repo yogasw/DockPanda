@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- Panels echoed back in a layout that still fill the page area now remain unplaced so they continue to resize and follow the window on macOS. ([#139](https://github.com/yogasw/DockPanda/pull/139))
+- Opening Home or ([#144](https://github.com/yogasw/DockPanda/pull/144))
+
+## v0.5.4 (2026-12-06)
+
+- chore: bump VERSION to 0.5.4 ([b3b01e1](https://github.com/yogasw/DockPanda/commit/b3b01e1e0e4f775a3a10e8ce33d0cb79a28ee741))
+- This change ensures that pages like ([#139](https://github.com/yogasw/DockPanda/pull/139))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.3...v0.5.4)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.3 (2026-12-06)
 

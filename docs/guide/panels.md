@@ -41,6 +41,7 @@ Rules enforced by the API:
 - Visible rectangles may overlap **only when their `z` differ**; the higher `z` is drawn on top. Two overlapping visible panels with the same `z` are refused (`422 layout_overlap_unsupported`). See [Build your own in-app browser](./build-a-browser#windows-and-stacking) for how stacking is applied per platform.
 - Values must be finite, `x`/`y` ≥ 0, `width`/`height` > 0, and the rectangle must stay within 16,384 px.
 - At most 128 items, with unique non-empty IDs.
+- `zoom` is optional: the page zoom of that panel, from 0.25 to 5 (1 is 100 %). A dashboard that scales a panel together with its own window sets it to the scale it draws the window at, so the page keeps its layout instead of reflowing into the smaller box. Leave it out to leave the zoom alone. Check the `panelZoom` capability first; older hosts ignore the field.
 - Send the `revision` you read **plus one**. Any other value returns `409 revision_conflict`; re-read and retry.
 - A panel that no longer exists returns `404 panel_not_found`.
 

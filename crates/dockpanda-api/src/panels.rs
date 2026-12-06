@@ -89,7 +89,15 @@ pub struct PanelLayoutItem {
     pub height: f64,
     pub z: i32,
     pub visible: bool,
+    /// Page zoom of the panel (1 is 100 %), for a dashboard that scales a panel together
+    /// with its own window so the page keeps its layout. Absent leaves the zoom alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
 }
+
+/// Smallest and largest page zoom a layout may ask for (the range WebView2 accepts).
+pub const MIN_PANEL_ZOOM: f64 = 0.25;
+pub const MAX_PANEL_ZOOM: f64 = 5.0;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct PanelLayout {
@@ -118,6 +126,12 @@ impl PanelLayout {
                 || item.y + item.height > 16_384.0
             {
                 return Err("layout_invalid:geometry_out_of_range");
+            }
+            if item
+                .zoom
+                .is_some_and(|zoom| !(MIN_PANEL_ZOOM..=MAX_PANEL_ZOOM).contains(&zoom))
+            {
+                return Err("layout_invalid:zoom_out_of_range");
             }
         }
         // Visible panels may overlap only when their `z` differ: the higher z
