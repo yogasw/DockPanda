@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+- New freeze and unfreeze panel actions have been added to stop and hide hidden pages while saving their state. ([#160](https://github.com/yogasw/DockPanda/pull/160))
+
+## v0.5.7 (2026-12-06)
+
 - chore: bump VERSION to 0.5.7 ([53a4b6a](https://github.com/yogasw/DockPanda/commit/53a4b6ae02d71b5710547c11f219ff17ed3f1342))
-- The dashboard page now properly tracks window size and layout changes while automatically closing its associated panels when the dashboard closes or its shortcut changes. ([#154](https://github.com/yogasw/DockPanda/pull/154))
+- The dashboard layout now stays synchronized with window size and state changes, and closing a dashboard now also closes its associated panels. ([#154](https://github.com/yogasw/DockPanda/pull/154))
+
+[Compare changes](https://github.com/yogasw/DockPanda/compare/v0.5.6...v0.5.7)
+
+### Opening DockPanda on macOS
+
+The app is signed ad hoc and not notarized, so macOS may say it is damaged or from an unidentified developer. After moving it to Applications, run once:
+
+```sh
+xattr -d com.apple.quarantine /Applications/DockPanda.app
+```
+
+See the [install guide](https://yogasw.github.io/DockPanda/guide/install#macos-says-the-app-is-damaged).
+
 
 ## v0.5.6 (2026-12-06)
 
