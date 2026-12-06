@@ -565,6 +565,7 @@ components:
               height: { type: number, exclusiveMinimum: 0 }
               z: { type: integer }
               visible: { type: boolean }
+              zoom: { type: number, minimum: 0.25, maximum: 5, description: 'Page zoom of the panel (1 is 100%). Absent leaves the zoom alone. Needs the panelZoom capability.' }
     ApiError:
       type: object
       required: [error]
