@@ -19,6 +19,7 @@ const { features } = await dockpanda.capabilities.get();
     "manifest":      { "available": true },
     "panels":        { "available": true },
     "panelLayout":   { "available": true },
+    "panelZoom":     { "available": true },
     "fullscreen":    { "available": true },
     "installedApps": { "available": true },
     "apps":          { "available": false, "reason": "This backend capability is not implemented yet" },
@@ -43,6 +44,7 @@ const { features } = await dockpanda.capabilities.get();
 | `manifest` | `/v1/shortcuts/{id}/manifest`, `/v1/manifests/validate`, `/v1/templates`, `shortcut.manifest.changed` | Available |
 | `panels` | `/v1/panels`, panel actions | Available when the host manages panels |
 | `panelLayout` | `/v1/panels/layout`, panel placement and overlap by `z` | Available when the host supports layout |
+| `panelZoom` | the optional `zoom` of a layout item (page zoom of the panel) | Available when the host supports layout |
 | `fullscreen` | `PUT /v1/window/fullscreen` | Available when the host manages panels |
 | `installedApps` | `/v1/installed-apps` (list and launch OS apps) | Available on Windows, macOS and Linux |
 | `apps`, `nativeWindows` | Native application panels | Not available yet |

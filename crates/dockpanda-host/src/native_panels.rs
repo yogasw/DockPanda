@@ -160,6 +160,7 @@ pub(super) fn open(
                     height,
                     z,
                     visible,
+                    zoom: None,
                 },
             );
             if placed {
