@@ -430,6 +430,47 @@ fn apply_page_settings(webview: &tauri::Webview, pinch_zoom: bool) {
     }
 }
 
+/// Freezes or thaws a hidden page. WebView2 can suspend a hidden page (timers, media and most CPU
+/// stop; the page keeps its state). The other webviews cannot, so the page is only told to pause
+/// its media and, on thaw, left as it is.
+#[cfg(windows)]
+fn freeze_page(webview: &tauri::Webview, freeze: bool) {
+    let result = webview.with_webview(move |platform| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows_core::Interface;
+        // SAFETY: runs on the webview's UI thread with the live controller tauri gives us.
+        unsafe {
+            let Ok(core) = platform.controller().CoreWebView2() else {
+                return;
+            };
+            let Ok(core3) = core.cast::<ICoreWebView2_3>() else {
+                return;
+            };
+            if freeze {
+                let handler =
+                    webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = core3.TrySuspend(&handler);
+            } else {
+                let _ = core3.Resume();
+            }
+        }
+    });
+    if let Err(error) = result {
+        eprintln!("DockPanda could not freeze or thaw a panel: {error}");
+    }
+}
+
+#[cfg(not(windows))]
+fn freeze_page(webview: &tauri::Webview, freeze: bool) {
+    if freeze {
+        // Stops the sound of a page that is hidden: media elements pause. A site may start them
+        // again on its own; the panel stays hidden either way.
+        let _ = webview.eval(
+            "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})",
+        );
+    }
+}
+
 /// Page zoom is handled by the webview on the other platforms (tauri's zoom
 /// hotkeys); there is nothing to apply after the panel is created.
 #[cfg(not(windows))]
@@ -2379,6 +2420,21 @@ fn apply_panel_action(
                     *active = None;
                 }
             }
+        }
+        dockpanda_api::PanelAction::Freeze => {
+            webview.hide().map_err(|e| e.to_string())?;
+            freeze_page(&webview, true);
+            descriptor.visible = false;
+            if let Ok(mut active) = app.state::<ActivePanel>().0.lock() {
+                if active.as_deref() == Some(id) {
+                    *active = None;
+                }
+            }
+        }
+        dockpanda_api::PanelAction::Unfreeze => {
+            freeze_page(&webview, false);
+            activate_webview(app, id)?;
+            descriptor.visible = true;
         }
         dockpanda_api::PanelAction::Maximize => {
             activate_webview(app, id)?;
