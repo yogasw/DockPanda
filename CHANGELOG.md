@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- The dashboard page now correctly tracks window layout changes and automatically closes its associated panels when the dashboard is closed or replaced. ([#154](https://github.com/yogasw/DockPanda/pull/154))
+- chore: bump VERSION to 0.5.7 ([53a4b6a](https://github.com/yogasw/DockPanda/commit/53a4b6ae02d71b5710547c11f219ff17ed3f1342))
+- The dashboard page now properly tracks window size and layout changes while automatically closing its associated panels when the dashboard closes or its shortcut changes. ([#154](https://github.com/yogasw/DockPanda/pull/154))
 
 ## v0.5.6 (2026-12-06)
 
