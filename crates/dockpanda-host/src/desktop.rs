@@ -2438,6 +2438,10 @@ fn apply_panel_action(
         state.panels.remove(id);
         state.layout.remove(id);
         state.placed.remove(id);
+        state.suspended.retain(|other| other != id);
+        if state.layout_owner.as_deref() == Some(id) {
+            state.layout_owner = None;
+        }
     } else {
         state.panels.insert(id.to_owned(), descriptor.clone());
         if let Some(item) = state.layout.get_mut(id) {
