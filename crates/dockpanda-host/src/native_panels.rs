@@ -361,16 +361,16 @@ pub(super) fn reap(app: &tauri::AppHandle) {
             .collect(),
         Err(_) => return,
     };
+    let mut windows = Vec::new();
     for id in dead {
         let _ = close(app, &id);
         if let Some(registry) = app.try_state::<PanelRegistry>() {
             if let Ok(mut state) = registry.state.lock() {
-                state.panels.remove(&id);
-                state.layout.remove(&id);
-                state.placed.remove(&id);
+                windows.extend(state.forget_panel(&id));
             }
         }
     }
+    super::close_dashboard_windows(app, windows);
 }
 
 /// Applies a panel action to a native panel. Page-only actions are refused.
@@ -440,10 +440,9 @@ pub(super) fn apply_action(
         .state
         .lock()
         .map_err(|_| "Panel registry lock poisoned".to_owned())?;
+    let mut windows = Vec::new();
     if action == PanelAction::Close {
-        state.panels.remove(panel_id);
-        state.layout.remove(panel_id);
-        state.placed.remove(panel_id);
+        windows = state.forget_panel(panel_id);
     } else {
         state.panels.insert(panel_id.to_owned(), descriptor.clone());
         if let Some(item) = state.layout.get_mut(panel_id) {
@@ -454,6 +453,8 @@ pub(super) fn apply_action(
             }
         }
     }
+    drop(state);
+    super::close_dashboard_windows(app, windows);
     Ok(descriptor)
 }
 
