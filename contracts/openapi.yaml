@@ -268,7 +268,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Panel' }
-        '400': { description: 'invalid_request, invalid_url, or invalid_geometry (x, y, width, height partial or out of range)' }
+        '400': { description: 'invalid_request, invalid_url, invalid_geometry (x, y, width, height partial or out of range), or invalid_chrome (too many buttons, a duplicate or empty button id, text too long, script over 64 KB)' }
         '404': { description: 'Profile does not exist, or native_window_not_found: the window is gone or cannot be embedded' }
         '409': { description: 'native_window_already_embedded: the window is already shown in a panel' }
         '422': { $ref: '#/components/responses/Unsupported' }
@@ -300,6 +300,28 @@ paths:
         '404': { description: A panel in the layout no longer exists }
         '409': { description: Stale layout revision }
         '422': { description: 'layout_overlap_unsupported (overlapping visible items share a z) or unsupported_capability', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+  /panels/gesture/begin:
+    post:
+      summary: Start a canvas gesture (pan or zoom), or keep the running one alive
+      description: While a gesture is active the host hides the panels the dashboard placed behind lightweight placeholders that follow PATCH /panels/layout, applied once per animation frame. Idempotent. Emits panels.gesture. Needs the panelGesture capability.
+      responses:
+        '200':
+          description: The gesture state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PanelGesture' }
+        '422': { $ref: '#/components/responses/Unsupported' }
+  /panels/gesture/end:
+    post:
+      summary: End a canvas gesture and put the real webviews back at the last layout
+      description: Idempotent. A gesture that gets no layout update and no new begin for `timeoutMs` ends by itself and emits panels.gesture with reason `timeout`.
+      responses:
+        '200':
+          description: The gesture state (`active` is false)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PanelGesture' }
+        '422': { $ref: '#/components/responses/Unsupported' }
   /panels/{id}/actions:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -540,6 +562,34 @@ components:
         width: { type: number, exclusiveMinimum: 0 }
         height: { type: number, exclusiveMinimum: 0 }
         visible: { type: boolean, default: true }
+        chrome:
+          allOf:
+            - $ref: '#/components/schemas/PanelChrome'
+          description: 'A window header Panda draws inside the page panel. Page panels only (a nativeWindow panel answers 400 invalid_request). Needs the panelChrome capability.'
+    PanelChrome:
+      type: object
+      description: The header of a page panel, drawn inside the panel's own webview so header and content move as one. Dragging the header moves the panel (panel.moved), its corner grip resizes it (panel.resized) and its menu offers Freeze and Unfreeze.
+      properties:
+        title: { type: string, maxLength: 200, description: 'Defaults to the page document title and follows it.' }
+        buttons:
+          type: array
+          maxItems: 16
+          description: A click is reported as a chrome.button event.
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string, minLength: 1, maxLength: 64, description: Unique within the header }
+              label: { type: string, maxLength: 64, description: A button needs a label or an icon }
+              icon: { type: string, maxLength: 64, description: 'A built-in icon (back, forward, reload, close, menu, pin, settings, plus) or a short glyph' }
+        theme: { enum: [auto, light, dark], default: auto, description: '`auto` follows the page color scheme.' }
+        script: { type: string, maxLength: 65536, description: 'JavaScript that runs once the header exists, as the body of a function (header, emit): header is the header bar element and emit(id) reports a chrome.button event.' }
+    PanelGesture:
+      type: object
+      required: [active, timeoutMs]
+      properties:
+        active: { type: boolean, description: Whether a gesture is active after the call }
+        timeoutMs: { type: integer, description: 'How long the host waits for the next setLayout or beginGesture before it ends the gesture itself (2000).' }
     PanelAction:
       type: object
       required: [action]

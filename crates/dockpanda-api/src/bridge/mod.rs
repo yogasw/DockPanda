@@ -103,6 +103,12 @@ fn ops() -> Vec<Op> {
         op("panels.list", Method::GET, "/v1/panels"),
         op("panels.open", Method::POST, "/v1/panels"),
         op("panels.action", Method::POST, "/v1/panels/{id}/actions"),
+        op(
+            "panels.beginGesture",
+            Method::POST,
+            "/v1/panels/gesture/begin",
+        ),
+        op("panels.endGesture", Method::POST, "/v1/panels/gesture/end"),
         op("panels.getLayout", Method::GET, "/v1/panels/layout"),
         op("panels.setLayout", Method::PATCH, "/v1/panels/layout"),
         op("window.get", Method::GET, "/v1/window"),
