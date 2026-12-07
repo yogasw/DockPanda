@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- This update adds panel chrome options with a header and menu, introduces canvas gesture operations using placeholders, and includes all necessary implementation files, tests, and documentation. ([#165](https://github.com/yogasw/DockPanda/pull/165))
+- chore: bump VERSION to 0.5.9 ([6b65b3a](https://github.com/yogasw/DockPanda/commit/6b65b3ac795f310b702a3716994f09b71fa27e4b))
+- This change introduces panel headers with control features and canvas gesture operations that use placeholders during panning or zooming. ([#165](https://github.com/yogasw/DockPanda/pull/165))
 
 ## v0.5.8 (2026-12-06)
 
