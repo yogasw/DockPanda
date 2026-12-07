@@ -50,6 +50,8 @@ The shapes of requests and results are the ones in `contracts/openapi.yaml` and 
 | `panels.list` | `GET /v1/panels` |
 | `panels.open` | `POST /v1/panels` |
 | `panels.action` | `POST /v1/panels/{id}/actions` |
+| `panels.beginGesture` | `POST /v1/panels/gesture/begin` |
+| `panels.endGesture` | `POST /v1/panels/gesture/end` |
 | `panels.getLayout` | `GET /v1/panels/layout` |
 | `panels.setLayout` | `PATCH /v1/panels/layout` |
 | `window.get` | `GET /v1/window` |

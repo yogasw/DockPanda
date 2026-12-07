@@ -22,6 +22,51 @@ fn within(a: Rect, b: Rect, tolerance: f64) -> bool {
     near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3)
 }
 
+/// Smallest a panel can be made by dragging its corner, in logical pixels.
+pub const MIN_DRAG_WIDTH: f64 = 160.0;
+pub const MIN_DRAG_HEIGHT: f64 = 100.0;
+const MAX_EXTENT: f64 = 16_384.0;
+
+/// What a drag on a panel's own header does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragMode {
+    /// The header moves the panel.
+    Move,
+    /// The corner grip resizes it.
+    Resize,
+}
+
+impl DragMode {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "move" => Some(Self::Move),
+            "resize" => Some(Self::Resize),
+            _ => None,
+        }
+    }
+
+    /// The rectangle after the pointer moved `(dx, dy)` logical pixels since the drag began at `start`.
+    /// A panel never leaves the top-left of the page area, never gets smaller than a usable window and
+    /// never passes the 16,384 px the layout accepts, so what the drag produces is always a valid layout.
+    pub fn apply(self, start: Rect, (dx, dy): (f64, f64)) -> Rect {
+        let (x, y, width, height) = start;
+        match self {
+            Self::Move => (
+                (x + dx).clamp(0.0, (MAX_EXTENT - width).max(0.0)),
+                (y + dy).clamp(0.0, (MAX_EXTENT - height).max(0.0)),
+                width,
+                height,
+            ),
+            Self::Resize => (
+                x,
+                y,
+                (width + dx).clamp(MIN_DRAG_WIDTH, (MAX_EXTENT - x).max(MIN_DRAG_WIDTH)),
+                (height + dy).clamp(MIN_DRAG_HEIGHT, (MAX_EXTENT - y).max(MIN_DRAG_HEIGHT)),
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PanelRegistryState {
     /// Every panel, page or native, by id.
@@ -64,6 +109,26 @@ impl PanelRegistryState {
             moved = true;
         }
         moved
+    }
+
+    /// Records where the user dragged a panel by its own header. The host moved the view itself, so this
+    /// only keeps the registry true: the panel is now one the user placed (it stops following the launcher
+    /// window), and the layout a dashboard reads describes it where it is. Returns false for an unknown panel.
+    pub fn record_drag(&mut self, id: &str, (x, y, width, height): Rect) -> bool {
+        let Some(item) = self.layout.get_mut(id) else {
+            return false;
+        };
+        item.x = x;
+        item.y = y;
+        item.width = width;
+        item.height = height;
+        self.placed.insert(id.to_owned());
+        true
+    }
+
+    /// The rectangle the registry has for a panel.
+    pub fn rect_of(&self, id: &str) -> Option<Rect> {
+        self.layout.get(id).map(rect)
     }
 
     fn digest(&self) -> u64 {
@@ -474,5 +539,76 @@ mod tests {
             panel.visible = false;
         }
         assert_eq!(state.shown_placed(), vec!["a".to_owned()]);
+    }
+
+    #[test]
+    fn dragging_a_panel_by_its_header_keeps_it_where_it_was_left() {
+        let mut state = registry();
+        // The dashboard's own page follows the window; the user drags a window it does not own.
+        assert!(state.record_drag("page", (50.0, 40.0, 400.0, 300.0)));
+        assert_eq!(state.rect_of("page"), Some((50.0, 40.0, 400.0, 300.0)));
+        assert!(
+            state.placed.contains("page"),
+            "a dragged panel stops following the window"
+        );
+        assert!(
+            !state.record_following(|_| WIDE),
+            "and the window no longer moves it"
+        );
+        assert_eq!(state.rect_of("page"), Some((50.0, 40.0, 400.0, 300.0)));
+        assert!(!state.record_drag("gone", (0.0, 0.0, 10.0, 10.0)));
+    }
+
+    #[test]
+    fn a_drag_is_a_new_revision_and_the_layout_still_lists_every_panel_once() {
+        let mut state = registry();
+        assert_eq!(state.settle(), 7);
+        state.record_drag("a", (140.0, 120.0, 300.0, 200.0));
+        assert_eq!(state.settle(), 8);
+        assert_eq!(state.settle(), 8, "looking again changes nothing");
+        // A dashboard that read revision 7 is refused; one that writes back what it reads at 8 is not.
+        let layout = layout_of(&state, 9);
+        assert_eq!(layout.items.len(), 3);
+        assert_eq!(layout.validate(), Ok(()));
+        let ids: Vec<_> = layout.items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "page"]);
+    }
+
+    #[test]
+    fn a_drag_stays_inside_the_page_and_the_layout_limits() {
+        let start = (100.0, 100.0, 300.0, 200.0);
+        assert_eq!(
+            DragMode::Move.apply(start, (25.0, -10.0)),
+            (125.0, 90.0, 300.0, 200.0)
+        );
+        assert_eq!(
+            DragMode::Move.apply(start, (-500.0, -500.0)),
+            (0.0, 0.0, 300.0, 200.0)
+        );
+        let far = DragMode::Move.apply(start, (99_999.0, 99_999.0));
+        assert_eq!(far, (16_084.0, 16_184.0, 300.0, 200.0));
+        assert_eq!(
+            DragMode::Resize.apply(start, (50.0, 30.0)),
+            (100.0, 100.0, 350.0, 230.0)
+        );
+        let small = DragMode::Resize.apply(start, (-900.0, -900.0));
+        assert_eq!((small.2, small.3), (MIN_DRAG_WIDTH, MIN_DRAG_HEIGHT));
+        let big = DragMode::Resize.apply(start, (99_999.0, 99_999.0));
+        assert_eq!((big.2, big.3), (16_284.0, 16_284.0));
+        for rect in [far, small, big] {
+            let item = item("p", rect, 0, true);
+            let layout = PanelLayout {
+                revision: 1,
+                items: vec![item],
+            };
+            assert_eq!(layout.validate(), Ok(()), "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn drag_modes_are_named_move_and_resize() {
+        assert_eq!(DragMode::parse("move"), Some(DragMode::Move));
+        assert_eq!(DragMode::parse("resize"), Some(DragMode::Resize));
+        assert_eq!(DragMode::parse("rotate"), None);
     }
 }

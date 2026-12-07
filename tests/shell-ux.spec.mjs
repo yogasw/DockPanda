@@ -1191,6 +1191,44 @@ test("the manifest editor completes keys and enum values from the schema, and sh
   } finally { await close(); }
 });
 
+test("a stale blur does not close the completion list the editor just opened", async () => {
+  const { page, close } = await open({ scheme: "light", hash: "#seed" });
+  try {
+    await openEdit(page);
+    await page.click('#manifest-dialog .me-tab[data-tab="json"]');
+    await page.click("#manifest-edit-json");
+    // Leave the editor and come straight back: the first blur's delayed close must not hit the new list.
+    const popupHiddenAfter = await page.evaluate(async () => {
+      const area = document.querySelector("#manifest-edit-json");
+      const pop = document.querySelector("#manifest-edit-json-pop");
+      area.blur();
+      area.focus();
+      area.value = '{"';
+      area.setSelectionRange(2, 2);
+      area.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, bubbles: true, cancelable: true }));
+      const openedNow = !pop.hidden;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { openedNow, hiddenLater: pop.hidden };
+    });
+    assert.deepEqual(popupHiddenAfter, { openedNow: true, hiddenLater: false });
+  } finally { await close(); }
+});
+
+test("closing a dialog does not pull focus back from a field the user already moved to", async () => {
+  const { page, close } = await open({ hash: "#seed" });
+  try {
+    await page.click("#rail-add");
+    await page.waitForSelector("#server-dialog[open]");
+    const active = await page.evaluate(async () => {
+      document.querySelector("#server-dialog").close();
+      document.querySelector("#home-address").focus(); // typed into before the close event is delivered
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return document.activeElement?.id;
+    });
+    assert.equal(active, "home-address");
+  } finally { await close(); }
+});
+
 test("invalid fields are marked on their line from the validator's JSON pointer", async () => {
   const { page, close } = await open({ scheme: "dark", hash: "#seed" });
   try {
