@@ -77,14 +77,20 @@ export class DockPandaClient {
       list: () => call("panels.list"),
       // `{ nativeWindow }` embeds a desktop app window from `windows.listNative`
       // (Windows); otherwise `{ url }` opens a page.
-      open: ({ url, nativeWindow, profile, x, y, width, height, visible } = {}) => this.openPanel(nativeWindow !== undefined
-        ? { nativeWindow, ...definedOnly({ x, y, width, height, visible }) }
-        : { target: { type: "web", url }, ...definedOnly({ profile, x, y, width, height, visible }) }),
+      // `chrome` (page panels) makes Panda draw a header inside the panel's own webview: `{ title, buttons: [{ id, label, icon }], theme, script }`.
+      open: ({ url, nativeWindow, profile, x, y, width, height, visible, chrome } = {}) => this.openPanel(nativeWindow !== undefined
+        ? { nativeWindow, ...definedOnly({ x, y, width, height, visible, chrome }) }
+        : { target: { type: "web", url }, ...definedOnly({ profile, x, y, width, height, visible, chrome }) }),
       navigate: (id, url) => this.#panelAction(id, "navigate", { url }),
       back: (id) => this.#panelAction(id, "back"),
       forward: (id) => this.#panelAction(id, "forward"),
       reload: (id) => this.#panelAction(id, "reload"),
       stop: (id) => this.#panelAction(id, "stop"),
+      // While a canvas is panned or zoomed, `beginGesture()` swaps the placed panels for lightweight placeholders that
+      // follow `setLayout` (one update per frame); `endGesture()` puts the real webviews back. Both answer
+      // `{ active, timeoutMs }`. The host ends a gesture by itself after `timeoutMs` without an update.
+      beginGesture: () => call("panels.beginGesture"),
+      endGesture: () => call("panels.endGesture"),
       getLayout: () => call("panels.getLayout"),
       setLayout: (layout) => call("panels.setLayout", { body: layout }),
       focus: (id) => this.#panelAction(id, "focus"),

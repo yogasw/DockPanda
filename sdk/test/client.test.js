@@ -68,6 +68,27 @@ test("panels: open builds the target, actions carry the panel id", async () => {
   assert.equal(calls[14].op, "panels.setLayout");
 });
 
+test("panels: chrome rides on the open request, only when given", async () => {
+  const { dp, calls } = client();
+  const chrome = { title: "Notes", buttons: [{ id: "add", label: "Add", icon: "plus" }], theme: "dark", script: "emit('add')" };
+  await dp.panels.open({ url: "https://example.com", x: 0, y: 0, width: 400, height: 300, chrome });
+  await dp.panels.open({ url: "https://example.org" });
+  await dp.panels.open({ nativeWindow: "w1", chrome });
+  assert.deepEqual(calls[0].args.body, { target: { type: "web", url: "https://example.com" }, x: 0, y: 0, width: 400, height: 300, chrome });
+  assert.deepEqual(calls[1].args.body, { target: { type: "web", url: "https://example.org" } }, "no chrome key without chrome");
+  assert.deepEqual(calls[2].args.body, { nativeWindow: "w1", chrome }, "the host refuses chrome on a native panel; the SDK does not guess");
+});
+
+test("panels: a gesture is begun and ended through its own operations", async () => {
+  const { dp, calls } = client();
+  await dp.panels.beginGesture();
+  await dp.panels.setLayout({ revision: 2, items: [] });
+  await dp.panels.endGesture();
+  assert.deepEqual(calls.map(call => call.op), ["panels.beginGesture", "panels.setLayout", "panels.endGesture"]);
+  assert.deepEqual(calls[0].args, {});
+  assert.deepEqual(calls[2].args, {});
+});
+
 test("window controls, theme, settings and installed apps use their operations", async () => {
   const { dp, calls } = client();
   await dp.window.minimize();

@@ -22,10 +22,10 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | Field | Type | |
 |---|---|---|
 | `id` | UUID | Unique event ID. Use it to resume. |
-| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title`, `panel.newWindow`, `panel.badge`, `panel.notification`, `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` or `capabilities.changed`. |
+| `type` | string | `panel.changed`, `panel.closed`, `panel.navigated`, `panel.title`, `panel.newWindow`, `panel.badge`, `panel.notification`, `chrome.button`, `panel.moved`, `panel.resized`, `panels.gesture`, `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` or `capabilities.changed`. |
 | `timestamp` | number | Unix time in **milliseconds**. |
-| `profileId` | UUID | Profile that owns the panel. Absent on `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
-| `panelId` | string | Panel the event refers to. Absent on `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
+| `profileId` | UUID | Profile that owns the panel. Absent on `panels.gesture`, `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
+| `panelId` | string | Panel the event refers to. Absent on `panels.gesture`, `window.fullscreen`, `theme.changed`, `shortcut.manifest.changed` and `capabilities.changed`. |
 | `payload` | object | Event details; the shape depends on `type` (see below). |
 
 ## Event types
@@ -38,7 +38,7 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | `panel.changed` | `shown` | A hidden panel was shown. |
 | `panel.changed` | `maximized` | A panel was maximized. |
 | `panel.changed` | `frozen` | A panel was frozen. |
-| `panel.changed` | `unfrozen` | A frozen panel was shown again. |
+| `panel.changed` | `unfrozen` | A frozen panel was shown again. Also sent when the user freezes or unfreezes a panel from its header's menu. |
 | `panel.closed` | `closed` | A panel was closed. |
 | `panel.changed` | `back`, `forward`, `reloaded`, `stopped`, `navigating` | A navigation action was requested through the API. |
 | `panel.navigated` | | A panel committed a navigation. `payload`: `{ "url": "https://…" }`. Redirects emit one event per hop; `history.pushState` changes inside a page do not emit one. |
@@ -46,6 +46,10 @@ data: {"id":"6f1b0b0e-3a77-4b0d-8c1d-5d0c1f9f2a10","type":"panel.changed","times
 | `panel.newWindow` | | A page called `window.open` or followed a `target="_blank"` link. `payload`: `{ "url": "https://…", "disposition": "tab" }`. |
 | `panel.badge` | | A panel's unread count changed. `payload`: `{ "count": 3 }`. See [Badges](#badges). |
 | `panel.notification` | | A page created a web `Notification`. `payload`: `{ "title": "…", "body": "…" }`. See [Notifications](#notifications). |
+| `chrome.button` | | A button of a panel's [header](../guide/panels#panel-header-chrome) was clicked. `payload`: `{ "id": "<panel id>", "button": "<button id>" }`. |
+| `panel.moved` | | The user moved a panel by its header. `payload`: `{ "x": 40, "y": 24, "width": 640, "height": 480 }`, logical pixels inside the launcher window. Sent about ten times a second during the drag and once more when it ends. |
+| `panel.resized` | | The user resized a panel by the grip of its header. Same `payload` and rate as `panel.moved`. |
+| `panels.gesture` | | A [canvas gesture](../guide/panels#canvas-gestures) began or ended. It belongs to no panel. `payload`: `{ "active": true, "reason": "begin" }`; `reason` is `begin`, `end`, or `timeout` when the host ended a gesture nobody updated for 2 seconds. |
 | `window.fullscreen` | | The launcher window entered or left fullscreen. `payload`: `{ "enabled": true }`, the actual state after the OS transition. |
 | `theme.changed` | | The shell theme was set or reset, by an app or from the shell's menu. `payload`: the stored theme, `{ "mode": "dark", "tokens": { … }, "css": "…" }` (`css` only when set). After a reset it is the default, `{ "mode": "system", "tokens": {} }`. See [Theme](./theme). |
 | `shortcut.manifest.changed` | | A shortcut's [manifest](./manifest) was created, replaced or patched, through the API or the shell's manifest editor. `payload`: `{ "shortcutId": "…", "manifest": { … } }` with the stored manifest. |
