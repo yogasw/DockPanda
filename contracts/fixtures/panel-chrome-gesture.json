@@ -1,0 +1,99 @@
+{
+  "description": "A panel opens with chrome (the header Panda draws inside it), and a canvas gesture begins and ends.",
+  "steps": [
+    {
+      "sdk": {
+        "call": "panels.open",
+        "args": [
+          {
+            "url": "https://example.com",
+            "x": 0,
+            "y": 0,
+            "width": 400,
+            "height": 300,
+            "chrome": {
+              "title": "Notes",
+              "buttons": [
+                {
+                  "id": "add",
+                  "label": "Add"
+                }
+              ],
+              "theme": "dark"
+            }
+          }
+        ]
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/panels",
+        "body": {
+          "target": {
+            "type": "web",
+            "url": "https://example.com"
+          },
+          "x": 0,
+          "y": 0,
+          "width": 400,
+          "height": 300,
+          "chrome": {
+            "title": "Notes",
+            "buttons": [
+              {
+                "id": "add",
+                "label": "Add"
+              }
+            ],
+            "theme": "dark"
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "panelId": "win-chrome-Notes-1",
+          "kind": "web",
+          "url": "https://example.com/",
+          "profileId": "$uuid",
+          "profile": "default",
+          "visible": true,
+          "title": ""
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "panels.beginGesture",
+        "args": []
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/panels/gesture/begin"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "active": true,
+          "timeoutMs": 2000
+        }
+      }
+    },
+    {
+      "sdk": {
+        "call": "panels.endGesture",
+        "args": []
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/panels/gesture/end"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "active": false,
+          "timeoutMs": 2000
+        }
+      }
+    }
+  ]
+}

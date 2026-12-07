@@ -1,6 +1,10 @@
 //! The operations behind `window.dockpanda`, run in-process. The desktop host supplies the native window opener.
 
 mod bridge;
+mod chrome;
+pub use chrome::{
+    chrome_custom_script, chrome_script, frozen_script, parse_chrome_call, ChromeCall,
+};
 mod events;
 mod gesture;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
@@ -29,7 +33,7 @@ pub use panels::{
     ChromeButton, ChromeTheme, PanelAction, PanelChrome, PanelDescriptor, PanelKind, PanelLayout,
     PanelLayoutItem, PanelPlacement,
 };
-pub use registry::{PanelRegistryState, Rect};
+pub use registry::{DragMode, PanelRegistryState, Rect, MIN_DRAG_HEIGHT, MIN_DRAG_WIDTH};
 pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
@@ -281,6 +285,11 @@ impl ApiServer {
     /// The launcher closed a panel on its own, with the dashboard that placed it (`panel.closed`).
     pub fn emit_panel_closed(&self, panel_id: &str, profile_id: Uuid) {
         self.events.action(panel_id, profile_id, PanelAction::Close);
+    }
+
+    /// A panel was frozen or thawed from its own header (`panel.changed`), like the API action does.
+    pub fn emit_panel_action(&self, panel_id: &str, profile_id: Uuid, action: PanelAction) {
+        self.events.action(panel_id, profile_id, action);
     }
 
     /// A button of a panel's header was clicked (`chrome.button`).
