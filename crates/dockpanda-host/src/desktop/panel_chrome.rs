@@ -71,9 +71,11 @@ pub(super) fn forget(app: &tauri::AppHandle, label: &str) {
 /// True while the user is dragging this panel by its header.
 pub(super) fn is_dragging(app: &tauri::AppHandle, label: &str) -> bool {
     app.try_state::<ChromeHost>().is_some_and(|host| {
-        host.drag
+        let dragging = host
+            .drag
             .lock()
-            .is_ok_and(|drag| drag.as_ref().is_some_and(|drag| drag.label == label))
+            .is_ok_and(|drag| drag.as_ref().is_some_and(|drag| drag.label == label));
+        dragging
     })
 }
 
@@ -271,7 +273,7 @@ fn run_drag(
         if drag.as_ref().is_some_and(|drag| drag.id == id) {
             *drag = None;
         }
-    }
+    };
 }
 
 /// Moves the webview and records the rectangle. False when the panel is gone.
