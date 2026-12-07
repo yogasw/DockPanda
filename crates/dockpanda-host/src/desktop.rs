@@ -10,6 +10,9 @@ mod offline_host;
 #[path = "window_control.rs"]
 mod window_control;
 
+mod panel_chrome;
+mod panel_gesture;
+
 pub fn run() {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("DockPanda {}", env!("DOCKPANDA_VERSION"));
@@ -52,6 +55,8 @@ pub fn run() {
             app.manage(BridgeNonces::default());
             app.manage(offline_host::OfflineHost::default());
             app.manage(native_panels::NativeHost::default());
+            app.manage(panel_chrome::ChromeHost::default());
+            app.manage(panel_gesture::GestureHost::default());
             let api = dockpanda_api::ApiServer::new();
             app.manage(api.clone());
             use tauri::Emitter;
@@ -179,7 +184,28 @@ fn open_profile_window(
     profile_name: Option<&str>,
     existing_label: Option<String>,
     placement: Option<dockpanda_api::PanelPlacement>,
+    dashboard: bool,
+) -> Result<String, String> {
+    open_profile_window_with(
+        app,
+        url,
+        profile_name,
+        existing_label,
+        placement,
+        dashboard,
+        None,
+    )
+}
+
+/// Like [`open_profile_window`]; `chrome` gives the panel a header Panda draws inside its own webview.
+fn open_profile_window_with(
+    app: &tauri::AppHandle,
+    url: &str,
+    profile_name: Option<&str>,
+    existing_label: Option<String>,
+    placement: Option<dockpanda_api::PanelPlacement>,
     _dashboard: bool,
+    chrome: Option<dockpanda_api::PanelChrome>,
 ) -> Result<String, String> {
     use dockpanda_core::{validate_web_url, Store, DEFAULT_PROFILE_NAME};
     use tauri::{Emitter, WebviewBuilder, WindowEvent};
@@ -272,6 +298,18 @@ fn open_profile_window(
         &nonce,
         env!("DOCKPANDA_VERSION"),
     ));
+    // The header, when the opener asked for one: drawn inside this webview, so it moves with the page.
+    let builder = match &chrome {
+        Some(chrome) => {
+            let builder =
+                builder.initialization_script(dockpanda_api::chrome_script(&nonce, chrome));
+            match dockpanda_api::chrome_custom_script(chrome) {
+                Some(custom) => builder.initialization_script(custom),
+                None => builder,
+            }
+        }
+        None => builder,
+    };
     // A live page of an app that keeps a copy reports the files it loaded, so the host can cache them.
     let builder = if offline_enabled && copy.is_none() {
         offline_host::note_live(app, &label, parsed.as_str(), profile.id);
@@ -382,6 +420,9 @@ fn open_profile_window(
                 state.placed.insert(label.clone());
             }
         }
+    }
+    if let Some(chrome) = chrome {
+        panel_chrome::register(app, &label, chrome);
     }
     if visible {
         activate_webview(app, &label)?;
@@ -836,6 +877,11 @@ fn route_new_window(
     // A page's SDK call, consumed here like the notification report.
     if let Some(call) = dockpanda_api::parse_bridge_call(url.as_str()) {
         handle_bridge_call(app, label, call);
+        return NewWindowResponse::Deny;
+    }
+    // A panel header's click or drag (see `panel_chrome`).
+    if let Some(call) = dockpanda_api::parse_chrome_call(url.as_str()) {
+        panel_chrome::handle_call(app, label, call);
         return NewWindowResponse::Deny;
     }
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -1860,6 +1906,45 @@ impl dockpanda_api::WindowOpener for AppWindowOpener {
         })
     }
 
+    fn open_panel(
+        &self,
+        url: &str,
+        _profile_id: uuid::Uuid,
+        profile_name: &str,
+        placement: &dockpanda_api::PanelPlacement,
+        chrome: Option<&dockpanda_api::PanelChrome>,
+    ) -> Result<String, String> {
+        let (url, profile_name, placement, chrome) = (
+            url.to_owned(),
+            profile_name.to_owned(),
+            *placement,
+            chrome.cloned(),
+        );
+        self.dispatch(move |app| {
+            open_profile_window_with(
+                &app,
+                &url,
+                Some(&profile_name),
+                None,
+                Some(placement),
+                false,
+                chrome,
+            )
+        })
+    }
+
+    fn supports_panel_gesture(&self) -> bool {
+        true
+    }
+
+    fn begin_gesture(&self) -> Result<dockpanda_api::PanelGesture, String> {
+        self.dispatch(|app| panel_gesture::begin(&app))
+    }
+
+    fn end_gesture(&self) -> Result<dockpanda_api::PanelGesture, String> {
+        self.dispatch(|app| panel_gesture::end(&app, "end"))
+    }
+
     fn open_shortcut(
         &self,
         shortcut_id: uuid::Uuid,
@@ -2212,6 +2297,8 @@ fn apply_panel_layout(
     app: &tauri::AppHandle,
     layout: dockpanda_api::PanelLayout,
 ) -> Result<dockpanda_api::PanelLayout, String> {
+    // A panel the user is dragging by its header stays where the drag has it: the host owns its rectangle.
+    let layout = panel_chrome::keep_dragged(app, layout);
     layout.validate().map_err(str::to_owned)?;
     let registry = app.state::<PanelRegistry>();
     let (previous_revision, previous_items, descriptors) = {
@@ -2247,6 +2334,12 @@ fn apply_panel_layout(
         if !panel_exists(app, &item.id) || !descriptors.contains_key(&item.id) {
             return Err("panel_not_found".into());
         }
+    }
+
+    // During a canvas gesture the panels are stood in for by placeholders: the layout is recorded now and
+    // the placeholders follow it frame by frame; the real webviews are placed once, when the gesture ends.
+    if panel_gesture::is_active(app) {
+        return panel_gesture::commit_layout(app, layout, previous_revision);
     }
 
     let restore = |items: &[dockpanda_api::PanelLayoutItem]| -> Result<(), String> {
@@ -2423,6 +2516,8 @@ fn apply_panel_action(
         }
         dockpanda_api::PanelAction::Freeze => {
             webview.hide().map_err(|e| e.to_string())?;
+            // The header's menu learns it before the page is suspended (a suspended page cannot run it).
+            panel_chrome::sync_frozen(&webview, true);
             freeze_page(&webview, true);
             descriptor.visible = false;
             if let Ok(mut active) = app.state::<ActivePanel>().0.lock() {
@@ -2433,6 +2528,7 @@ fn apply_panel_action(
         }
         dockpanda_api::PanelAction::Unfreeze => {
             freeze_page(&webview, false);
+            panel_chrome::sync_frozen(&webview, false);
             activate_webview(app, id)?;
             descriptor.visible = true;
         }
@@ -2484,6 +2580,7 @@ fn apply_panel_action(
         .map_err(|_| "Panel registry lock poisoned".to_owned())?;
     let mut windows = Vec::new();
     if action == dockpanda_api::PanelAction::Close {
+        panel_chrome::forget(app, id);
         windows = state.forget_panel(id);
     } else {
         state.panels.insert(id.to_owned(), descriptor.clone());

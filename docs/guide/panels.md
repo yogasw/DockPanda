@@ -47,4 +47,47 @@ Rules enforced by the API:
 - Send the `revision` you read **plus one**. Any other value returns `409 revision_conflict`; re-read and retry. The revision also moves when DockPanda changes the layout itself (a window resize, fullscreen, Home, a panel closing), so write what you just read, not an older copy.
 - A panel that no longer exists returns `404 panel_not_found`.
 
+## Panel header (chrome)
+
+A page panel can carry a window header that Panda draws **inside the panel's own webview**, so header and content are one component and move together with no round trip to your page per frame. Ask for it with the `chrome` option of `panels.open` (check the `panelChrome` capability first):
+
+```js
+await dockpanda.panels.open({
+  url: "https://example.com",
+  x: 40, y: 24, width: 640, height: 480,
+  chrome: {
+    title: "Notes",
+    buttons: [{ id: "add", label: "Add", icon: "plus" }, { id: "reload", icon: "reload" }],
+    theme: "auto",
+  },
+});
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | Up to 200 characters. Defaults to the page's document title and follows it. |
+| `buttons` | At most 16. Each has a unique `id` (1 to 64 characters) and a `label`, an `icon`, or both. `icon` is a built-in (`back`, `forward`, `reload`, `close`, `menu`, `pin`, `settings`, `plus`) or a short glyph. A click is reported as a `chrome.button` event. |
+| `theme` | `auto` (the page's color scheme, the default), `light` or `dark`. |
+| `script` | At most 64 KB of JavaScript that runs once the header exists, as the body of a function `(header, emit)`: `header` is the header bar element and `emit(id)` reports a `chrome.button` event. Append a `<style>` element to `header` to restyle it, or set the CSS variables `--dp-chrome-bg`, `--dp-chrome-fg`, `--dp-chrome-muted`, `--dp-chrome-line`, `--dp-chrome-hover`, `--dp-chrome-accent` and `--dp-chrome-radius` on the page. The page itself never sees the script or its handle. |
+
+The header is 32 px tall and the page is pushed down by that much. Dragging the header moves the panel and the grip in the bottom-right corner resizes it (never smaller than 160 × 100 px, never past the 16,384 px layout limit). The host places the panel itself while the pointer moves, records the new rectangle in the layout (the revision moves like any other layout change) and reports it as `panel.moved` or `panel.resized`. While a drag runs, a `setLayout` that names that panel keeps the rectangle the drag has. The header's menu has **Freeze** and **Unfreeze**, reported as `panel.changed` with `frozen` and `unfrozen`.
+
+`chrome` applies to page panels only: a `nativeWindow` panel answers `400 invalid_request`, an invalid header (too many buttons, a duplicate or empty button id, text or script too long) answers `400 invalid_chrome`, and a host that cannot draw one answers `422 unsupported_capability`.
+
+## Canvas gestures
+
+A dashboard that pans or zooms a canvas of panels moves every page on every frame, which stutters and lets panels trail behind the canvas. Wrap the gesture instead (check the `panelGesture` capability first):
+
+```js
+await dockpanda.panels.beginGesture();   // placed panels become light placeholders
+// ...on every pointer move:
+await dockpanda.panels.setLayout(nextLayout);
+// ...when the pointer is released:
+await dockpanda.panels.endGesture();     // real webviews return at the final layout
+```
+
+- `beginGesture` hides the panels the dashboard placed behind placeholders (a themed box with the panel's title). The page that follows the launcher window is never hidden. `setLayout` still commits at once and moves the revision as usual; the placeholders follow it, coalesced to one update per animation frame.
+- `endGesture` places the real webviews at the last layout and removes the placeholders. Both calls are idempotent, and both answer `{ "active": true | false, "timeoutMs": 2000 }`.
+- A gesture that gets no `setLayout` and no new `beginGesture` for `timeoutMs` (2 seconds) ends by itself, so a crashed or forgetful page never leaves its panels hidden. A `panels.gesture` event reports the begin, the end and a timeout.
+
 See the [SDK](../reference/sdk) for every function, and [Events](../reference/events) to react to panel changes.

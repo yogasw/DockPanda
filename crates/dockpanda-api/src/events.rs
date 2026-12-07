@@ -125,6 +125,28 @@ impl EventBus {
         );
     }
 
+    /// A button of a panel's chrome was clicked (`chrome.button`). `id` is the panel, `button` the button id.
+    pub fn chrome_button(&self, panel_id: &str, profile_id: Uuid, button: &str) {
+        let payload = serde_json::json!({ "id": panel_id, "button": truncate_chars(button, 64) });
+        self.emit(panel_id, profile_id, "chrome.button", payload);
+    }
+
+    /// The user moved a panel by its header (`panel.moved`). Logical pixels in the launcher window.
+    pub fn panel_moved(&self, panel_id: &str, profile_id: Uuid, rect: (f64, f64, f64, f64)) {
+        self.emit(panel_id, profile_id, "panel.moved", rect_payload(rect));
+    }
+
+    /// The user resized a panel by its header (`panel.resized`).
+    pub fn panel_resized(&self, panel_id: &str, profile_id: Uuid, rect: (f64, f64, f64, f64)) {
+        self.emit(panel_id, profile_id, "panel.resized", rect_payload(rect));
+    }
+
+    /// A canvas gesture began or ended (`panels.gesture`). `reason` is `begin`, `end` or `timeout`.
+    pub fn gesture(&self, active: bool, reason: &str) {
+        let payload = serde_json::json!({ "active": active, "reason": reason });
+        self.emit_global("panels.gesture", payload);
+    }
+
     pub fn navigated(&self, panel_id: &str, profile_id: Uuid, url: &str) {
         let payload = serde_json::json!({ "url": url });
         self.emit(panel_id, profile_id, "panel.navigated", payload);
@@ -334,6 +356,10 @@ pub fn parse_notification_report(url: &str) -> Option<(String, String)> {
 /// already intercepts; the page still gets its own `Notification`.
 pub const NOTIFICATION_SHIM: &str = include_str!("notification-shim.js");
 
+fn rect_payload((x, y, width, height): (f64, f64, f64, f64)) -> serde_json::Value {
+    serde_json::json!({ "x": x, "y": y, "width": width, "height": height })
+}
+
 fn truncate_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
@@ -370,5 +396,43 @@ mod tests {
         assert_eq!(parse_notification_report("not a url"), None);
         let long = format!("dockpanda-notification:?title={}", "a".repeat(9000));
         assert_eq!(parse_notification_report(&long), None);
+    }
+
+    #[test]
+    fn chrome_and_gesture_events_carry_their_payloads() {
+        let bus = EventBus::new();
+        let profile = Uuid::nil();
+        bus.chrome_button("panel-1", profile, "add");
+        bus.panel_moved("panel-1", profile, (10.0, 20.0, 300.0, 200.0));
+        bus.panel_resized("panel-1", profile, (10.0, 20.0, 400.0, 250.0));
+        bus.gesture(true, "begin");
+        bus.gesture(false, "timeout");
+        let recent = bus.recent.lock().unwrap();
+        let kinds: Vec<_> = recent.iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                "chrome.button",
+                "panel.moved",
+                "panel.resized",
+                "panels.gesture",
+                "panels.gesture"
+            ]
+        );
+        assert_eq!(
+            recent[0].payload,
+            serde_json::json!({ "id": "panel-1", "button": "add" })
+        );
+        assert_eq!(recent[0].panel_id.as_deref(), Some("panel-1"));
+        assert_eq!(
+            recent[1].payload,
+            serde_json::json!({ "x": 10.0, "y": 20.0, "width": 300.0, "height": 200.0 })
+        );
+        assert_eq!(recent[2].payload["width"], 400.0);
+        assert_eq!(recent[3].panel_id, None, "a gesture belongs to no panel");
+        assert_eq!(
+            recent[4].payload,
+            serde_json::json!({ "active": false, "reason": "timeout" })
+        );
     }
 }

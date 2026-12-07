@@ -614,6 +614,9 @@ async function openDialog(dialog, trigger, focusTarget) {
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("close", () => {
     restorePanel();
+    // The event arrives after the dialog is gone: a field the user already moved to keeps its focus.
+    const held = document.activeElement;
+    if (held && held !== document.body && !dialog.contains(held)) return;
     const trigger = dialog._trigger;
     if (trigger && trigger.isConnected && trigger.offsetParent !== null) trigger.focus();
     else menuButton.focus();
