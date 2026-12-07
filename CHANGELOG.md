@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- A software update fixes timing issues in the shell so that user focus is maintained and newly opened completion lists remain open. ([#169](https://github.com/yogasw/DockPanda/pull/169))
+- chore: bump VERSION to 0.5.10 ([7edf346](https://github.com/yogasw/DockPanda/commit/7edf346978d5ead21d30a9dffbb91121459445bc))
+- The shell update fixes timing issues that caused dialog close events to steal user focus and delayed blur events to close newly opened completion lists. ([#169](https://github.com/yogasw/DockPanda/pull/169))
 - chore: bump VERSION to 0.5.9 ([6b65b3a](https://github.com/yogasw/DockPanda/commit/6b65b3ac795f310b702a3716994f09b71fa27e4b))
-- This update introduces panel headers and canvas gestures by adding a panel chrome option and operations for handling panel placeholders during canvas panning and zooming. ([#165](https://github.com/yogasw/DockPanda/pull/165))
+- This change adds panel chrome options with headers and controls, along with canvas gesture operations that use placeholders during panning and zooming. ([#165](https://github.com/yogasw/DockPanda/pull/165))
 
 ## v0.5.8 (2026-12-06)
 
