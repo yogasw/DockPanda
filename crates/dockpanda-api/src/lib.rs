@@ -1,8 +1,14 @@
 //! The operations behind `window.dockpanda`, run in-process. The desktop host supplies the native window opener.
 
 mod bridge;
+mod chrome;
+pub use chrome::{
+    chrome_custom_script, chrome_script, frozen_script, parse_chrome_call, ChromeCall,
+};
 mod events;
+mod gesture;
 pub use events::{badge_count, parse_notification_report, NOTIFICATION_SHIM};
+pub use gesture::{GestureState, PanelGesture, GESTURE_TIMEOUT};
 mod inspect;
 mod installed;
 mod manifest;
@@ -24,9 +30,10 @@ pub use inspect::{
     inspect, inspect_app, AppInspection, FetchError, Fetched, Fetcher, InspectError, UreqFetcher,
 };
 pub use panels::{
-    PanelAction, PanelDescriptor, PanelKind, PanelLayout, PanelLayoutItem, PanelPlacement,
+    ChromeButton, ChromeTheme, PanelAction, PanelChrome, PanelDescriptor, PanelKind, PanelLayout,
+    PanelLayoutItem, PanelPlacement,
 };
-pub use registry::{PanelRegistryState, Rect};
+pub use registry::{DragMode, PanelRegistryState, Rect, MIN_DRAG_HEIGHT, MIN_DRAG_WIDTH};
 pub use window::{WindowAction, WindowPosition, WindowSize, WindowState};
 
 use axum::{
@@ -79,6 +86,22 @@ pub trait WindowOpener: Send + Sync + 'static {
         }
     }
 
+    /// Opens a page panel, with a header Panda draws inside it when `chrome` is given. A backend that
+    /// cannot draw one answers `panel_chrome_unsupported` instead of ignoring the request.
+    fn open_panel(
+        &self,
+        url: &str,
+        profile_id: Uuid,
+        profile_name: &str,
+        placement: &PanelPlacement,
+        chrome: Option<&PanelChrome>,
+    ) -> Result<String, String> {
+        match chrome {
+            None => self.open_placed(url, profile_id, profile_name, placement),
+            Some(_) => Err("panel_chrome_unsupported".into()),
+        }
+    }
+
     fn supports_panel_management(&self) -> bool {
         false
     }
@@ -103,6 +126,18 @@ pub trait WindowOpener: Send + Sync + 'static {
     }
     fn set_fullscreen(&self, _enabled: bool) -> Result<bool, String> {
         Err("Fullscreen is unavailable".into())
+    }
+    /// True when the host can show placeholders for the panels while a canvas gesture runs.
+    fn supports_panel_gesture(&self) -> bool {
+        false
+    }
+    /// Starts a gesture (or keeps the running one alive). Idempotent.
+    fn begin_gesture(&self) -> Result<PanelGesture, String> {
+        Err("Panel gestures are unavailable".into())
+    }
+    /// Ends the gesture and restores the real webviews at the last layout. Idempotent.
+    fn end_gesture(&self) -> Result<PanelGesture, String> {
+        Err("Panel gestures are unavailable".into())
     }
 
     /// True when the backend has a window of its own to control.
@@ -252,6 +287,31 @@ impl ApiServer {
         self.events.action(panel_id, profile_id, PanelAction::Close);
     }
 
+    /// A panel was frozen or thawed from its own header (`panel.changed`), like the API action does.
+    pub fn emit_panel_action(&self, panel_id: &str, profile_id: Uuid, action: PanelAction) {
+        self.events.action(panel_id, profile_id, action);
+    }
+
+    /// A button of a panel's header was clicked (`chrome.button`).
+    pub fn emit_chrome_button(&self, panel_id: &str, profile_id: Uuid, button: &str) {
+        self.events.chrome_button(panel_id, profile_id, button);
+    }
+
+    /// The user moved a panel by its header (`panel.moved`).
+    pub fn emit_panel_moved(&self, panel_id: &str, profile_id: Uuid, rect: Rect) {
+        self.events.panel_moved(panel_id, profile_id, rect);
+    }
+
+    /// The user resized a panel by its header (`panel.resized`).
+    pub fn emit_panel_resized(&self, panel_id: &str, profile_id: Uuid, rect: Rect) {
+        self.events.panel_resized(panel_id, profile_id, rect);
+    }
+
+    /// A canvas gesture ended without `endGesture` (`reason` is `timeout`) or was started by the host.
+    pub fn emit_gesture(&self, active: bool, reason: &str) {
+        self.events.gesture(active, reason);
+    }
+
     /// A panel committed a navigation (`panel.navigated`).
     pub fn emit_panel_navigated(&self, panel_id: &str, profile_id: Uuid, url: &str) {
         self.events.navigated(panel_id, profile_id, url);
@@ -314,6 +374,8 @@ impl ApiServer {
                 "/v1/panels/layout",
                 get(panels::get_layout).patch(panels::set_layout),
             )
+            .route("/v1/panels/gesture/begin", post(panels::begin_gesture))
+            .route("/v1/panels/gesture/end", post(panels::end_gesture))
             .route("/v1/panels/{id}/actions", post(panels::panel_action))
             .route(
                 "/v1/window/fullscreen",
@@ -487,6 +549,23 @@ async fn get_capabilities(State(state): State<ApiState>) -> Response {
         Capability {
             available: layout_available,
             reason: (!layout_available).then_some("Panel layout is unavailable on this backend"),
+        },
+    );
+    // Chrome and gestures are the host's: where it can add a header to a page and show placeholders.
+    let gesture_available = state.opener.supports_panel_gesture();
+    features.insert(
+        "panelChrome",
+        Capability {
+            available: gesture_available,
+            reason: (!gesture_available).then_some("Panel chrome is unavailable on this backend"),
+        },
+    );
+    features.insert(
+        "panelGesture",
+        Capability {
+            available: gesture_available,
+            reason: (!gesture_available)
+                .then_some("Panel gestures are unavailable on this backend"),
         },
     );
     (
@@ -1415,6 +1494,36 @@ mod tests {
             .into())
         }
 
+        fn open_panel(
+            &self,
+            url: &str,
+            profile_id: Uuid,
+            profile_name: &str,
+            placement: &PanelPlacement,
+            chrome: Option<&PanelChrome>,
+        ) -> Result<String, String> {
+            match chrome {
+                Some(chrome) => Ok(format!(
+                    "win-chrome-{}-{}",
+                    chrome.title.as_deref().unwrap_or_default(),
+                    chrome.buttons.len()
+                )),
+                None => self.open_placed(url, profile_id, profile_name, placement),
+            }
+        }
+
+        fn supports_panel_gesture(&self) -> bool {
+            true
+        }
+
+        fn begin_gesture(&self) -> Result<PanelGesture, String> {
+            Ok(PanelGesture::new(true))
+        }
+
+        fn end_gesture(&self) -> Result<PanelGesture, String> {
+            Ok(PanelGesture::new(false))
+        }
+
         fn panel_action(&self, id: &str, _action: PanelAction) -> Result<PanelDescriptor, String> {
             Ok(descriptor(id, "https://example.com/"))
         }
@@ -1774,6 +1883,88 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_panel_opens_with_chrome_and_a_bad_chrome_is_refused() {
+        let body = r#"{"target":{"type":"web","url":"https://example.com"},"chrome":{"title":"Notes","buttons":[{"id":"add","label":"Add"}],"theme":"dark"}}"#;
+        let response = send_method("POST", "/v1/panels", Some("Bearer secret"), body).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["panelId"], "win-chrome-Notes-1");
+        for body in [
+            r#"{"target":{"type":"web","url":"https://example.com"},"chrome":{"buttons":[{"id":"a","label":"A"},{"id":"a","label":"B"}]}}"#,
+            r#"{"target":{"type":"web","url":"https://example.com"},"chrome":{"buttons":[{"id":"","label":"A"}]}}"#,
+        ] {
+            let response = send_method("POST", "/v1/panels", Some("Bearer secret"), body).await;
+            assert_eq!(
+                post_code(response).await,
+                (StatusCode::BAD_REQUEST, "invalid_chrome".into()),
+                "{body}"
+            );
+        }
+        let response = send_method(
+            "POST",
+            "/v1/panels",
+            Some("Bearer secret"),
+            r#"{"nativeWindow":"123","chrome":{"title":"x"}}"#,
+        )
+        .await;
+        assert_eq!(
+            post_code(response).await,
+            (StatusCode::BAD_REQUEST, "invalid_request".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn gesture_begin_and_end_answer_the_state_and_the_timeout() {
+        for (path, active) in [
+            ("/v1/panels/gesture/begin", true),
+            ("/v1/panels/gesture/end", false),
+        ] {
+            let response = send_method("POST", path, Some("Bearer secret"), "").await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(json["active"], active, "{path}");
+            assert_eq!(json["timeoutMs"], 2000, "{path}");
+        }
+        let response = send_method("GET", "/v1/capabilities", Some("Bearer secret"), "").await;
+        let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["features"]["panelGesture"]["available"], true);
+        assert_eq!(json["features"]["panelChrome"]["available"], true);
+    }
+
+    #[tokio::test]
+    async fn a_backend_without_chrome_or_gestures_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("state.json"));
+        store.load().unwrap();
+        let router = ApiServer::new().router(store, Arc::new(PlainOpener));
+        let auth = ("authorization", "Bearer secret");
+        let unsupported = (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_capability".to_owned(),
+        );
+        let chrome = call(
+            &router,
+            "POST",
+            "/v1/panels",
+            &[auth],
+            r#"{"target":{"type":"web","url":"https://example.com"},"chrome":{"title":"x"}}"#,
+        )
+        .await;
+        assert_eq!(post_code(chrome).await, unsupported);
+        for path in ["/v1/panels/gesture/begin", "/v1/panels/gesture/end"] {
+            let response = call(&router, "POST", path, &[auth], "").await;
+            assert_eq!(post_code(response).await, unsupported, "{path}");
+        }
+        let caps = json_body(call(&router, "GET", "/v1/capabilities", &[auth], "").await).await;
+        assert_eq!(caps["features"]["panelGesture"]["available"], false);
+        assert_eq!(caps["features"]["panelChrome"]["available"], false);
+        assert!(caps["features"]["panelGesture"]["reason"].is_string());
     }
 
     #[tokio::test]

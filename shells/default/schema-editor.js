@@ -307,7 +307,8 @@ export function createManifestEditor(mount, { schema, validate, jsonId, statusId
     event.preventDefault();
     applyEdit(edit, typed);
   });
-  textarea.addEventListener("blur", () => { setTimeout(closePopup, 120); if (auto) void auto.flush(); });
+  // The list outlives a click on one of its options by a beat; a blur that was already followed by a refocus must not close it.
+  textarea.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== textarea) closePopup(); }, 120); if (auto) void auto.flush(); });
   formBox.addEventListener("focusout", (event) => { if (auto && !formBox.contains(event.relatedTarget)) void auto.flush(); });
 
   /* hover and caret descriptions */
