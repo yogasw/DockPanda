@@ -65,7 +65,7 @@ pub(super) fn forget(app: &tauri::AppHandle, label: &str) {
         if drag.as_ref().is_some_and(|drag| drag.label == label) {
             *drag = None;
         }
-    }
+    };
 }
 
 /// True while the user is dragging this panel by its header.
