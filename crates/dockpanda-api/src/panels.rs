@@ -79,6 +79,93 @@ impl PanelPlacement {
     }
 }
 
+/// Colour scheme of a panel's header.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChromeTheme {
+    /// Follows the page's `prefers-color-scheme`.
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+/// A button the opener adds to a panel's header. A click is reported as a `chrome.button` event.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeButton {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    /// A built-in icon name (`back`, `forward`, `reload`, `close`, `menu`, `pin`, `settings`, `plus`) or a short glyph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// The window header Panda draws natively inside a page panel's own webview, so header and content are one
+/// component and move together.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelChrome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub buttons: Vec<ChromeButton>,
+    #[serde(default)]
+    pub theme: ChromeTheme,
+    /// JavaScript the opener injects into the header (it runs in the header's isolated root, with `header`
+    /// as the root element and `emit(id)` to report a click). A `<style>` element is the way to add CSS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+pub const MAX_CHROME_BUTTONS: usize = 16;
+pub const MAX_CHROME_TITLE: usize = 200;
+pub const MAX_CHROME_TEXT: usize = 64;
+pub const MAX_CHROME_SCRIPT: usize = 64 * 1024;
+
+impl PanelChrome {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let plain = |text: &str, max: usize| {
+            text.chars().count() <= max && !text.chars().any(char::is_control)
+        };
+        if self
+            .title
+            .as_deref()
+            .is_some_and(|title| !plain(title, MAX_CHROME_TITLE))
+        {
+            return Err("chrome title is too long or has control characters");
+        }
+        if self.buttons.len() > MAX_CHROME_BUTTONS {
+            return Err("chrome has too many buttons");
+        }
+        let mut ids = std::collections::HashSet::new();
+        for button in &self.buttons {
+            if button.id.is_empty() || !plain(&button.id, MAX_CHROME_TEXT) {
+                return Err("chrome button ids must be 1 to 64 characters");
+            }
+            if !ids.insert(button.id.as_str()) {
+                return Err("chrome button ids must be unique");
+            }
+            let icon = button.icon.as_deref().unwrap_or_default();
+            if !plain(&button.label, MAX_CHROME_TEXT) || !plain(icon, MAX_CHROME_TEXT) {
+                return Err("chrome button label and icon are too long");
+            }
+            if button.label.is_empty() && icon.is_empty() {
+                return Err("a chrome button needs a label or an icon");
+            }
+        }
+        if self
+            .script
+            .as_deref()
+            .is_some_and(|script| script.len() > MAX_CHROME_SCRIPT)
+        {
+            return Err("chrome script is too large");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelLayoutItem {
@@ -193,6 +280,8 @@ struct PanelRequest {
     width: Option<f64>,
     height: Option<f64>,
     visible: Option<bool>,
+    /// A header Panda draws inside the panel (page panels only).
+    chrome: Option<PanelChrome>,
 }
 
 #[derive(Deserialize)]
@@ -256,6 +345,18 @@ pub async fn open_panel(State(state): State<ApiState>, body: Bytes) -> Response 
     if let Err(message) = placement.validate() {
         return error(StatusCode::BAD_REQUEST, "invalid_geometry", message);
     }
+    if let Some(chrome) = &request.chrome {
+        if url.is_none() {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "chrome applies to page panels, not to nativeWindow panels",
+            );
+        }
+        if let Err(message) = chrome.validate() {
+            return error(StatusCode::BAD_REQUEST, "invalid_chrome", message);
+        }
+    }
     let Some(url) = url else {
         return open_native_panel(&state, native_window, &placement);
     };
@@ -284,10 +385,13 @@ pub async fn open_panel(State(state): State<ApiState>, body: Bytes) -> Response 
         }
         Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()),
     };
-    match state
-        .opener
-        .open_placed(url.as_str(), profile.id, &profile.name, &placement)
-    {
+    match state.opener.open_panel(
+        url.as_str(),
+        profile.id,
+        &profile.name,
+        &placement,
+        request.chrome.as_ref(),
+    ) {
         Ok(panel_id) => {
             state.events.opened(&panel_id, profile.id);
             (
@@ -307,6 +411,9 @@ pub async fn open_panel(State(state): State<ApiState>, body: Bytes) -> Response 
         }
         Err(message) if message == "panel_placement_unsupported" => {
             unsupported("Placing a panel is unavailable on this backend")
+        }
+        Err(message) if message == "panel_chrome_unsupported" => {
+            unsupported("Panel chrome is unavailable on this backend")
         }
         Err(message) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -536,6 +643,39 @@ pub async fn panel_action(
     }
 }
 
+/// `POST /v1/panels/gesture/begin`: the page is about to pan or zoom its canvas. Idempotent.
+pub async fn begin_gesture(State(state): State<ApiState>) -> Response {
+    if let Some(response) = gesture_rejection(&state) {
+        return response;
+    }
+    match state.opener.begin_gesture() {
+        Ok(gesture) => {
+            state.events.gesture(gesture.active, "begin");
+            Json(gesture).into_response()
+        }
+        Err(message) => error(StatusCode::INTERNAL_SERVER_ERROR, "gesture_failed", message),
+    }
+}
+
+/// `POST /v1/panels/gesture/end`: the real webviews come back at the final rectangles. Idempotent.
+pub async fn end_gesture(State(state): State<ApiState>) -> Response {
+    if let Some(response) = gesture_rejection(&state) {
+        return response;
+    }
+    match state.opener.end_gesture() {
+        Ok(gesture) => {
+            state.events.gesture(gesture.active, "end");
+            Json(gesture).into_response()
+        }
+        Err(message) => error(StatusCode::INTERNAL_SERVER_ERROR, "gesture_failed", message),
+    }
+}
+
+fn gesture_rejection(state: &ApiState) -> Option<Response> {
+    (!state.opener.supports_panel_gesture())
+        .then(|| unsupported("Panel gestures are unavailable on this backend"))
+}
+
 #[derive(Deserialize, Serialize)]
 struct FullscreenSettings {
     enabled: bool,
@@ -596,5 +736,82 @@ mod action_tests {
         let thaw: ActionRequest = serde_json::from_str(r#"{"action":"unfreeze"}"#).unwrap();
         assert_eq!(thaw.action, PanelAction::Unfreeze);
         assert!(serde_json::from_str::<ActionRequest>(r#"{"action":"suspend"}"#).is_err());
+    }
+
+    #[test]
+    fn chrome_parses_with_defaults_and_refuses_unknown_fields() {
+        let chrome: PanelChrome = serde_json::from_str(
+            r#"{"title":"Notes","buttons":[{"id":"add","label":"Add","icon":"plus"},{"id":"x","icon":"close"}],"theme":"dark","script":"emit('x')"}"#,
+        )
+        .unwrap();
+        assert_eq!(chrome.theme, ChromeTheme::Dark);
+        assert_eq!(chrome.buttons[1].label, "");
+        assert_eq!(chrome.validate(), Ok(()));
+        let empty: PanelChrome = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.theme, ChromeTheme::Auto);
+        assert!(empty.buttons.is_empty() && empty.title.is_none() && empty.script.is_none());
+        assert_eq!(empty.validate(), Ok(()));
+        assert!(serde_json::from_str::<PanelChrome>(r#"{"color":"red"}"#).is_err());
+        assert!(serde_json::from_str::<PanelChrome>(r#"{"theme":"sepia"}"#).is_err());
+        assert!(serde_json::from_str::<PanelChrome>(r#"{"buttons":[{"id":"a","x":1}]}"#).is_err());
+    }
+
+    #[test]
+    fn chrome_validation_bounds_every_field() {
+        let button = |id: &str, label: &str, icon: Option<&str>| ChromeButton {
+            id: id.into(),
+            label: label.into(),
+            icon: icon.map(str::to_owned),
+        };
+        let with_buttons = |buttons| PanelChrome {
+            buttons,
+            ..PanelChrome::default()
+        };
+        assert!(with_buttons(vec![button("", "A", None)])
+            .validate()
+            .is_err());
+        assert!(with_buttons(vec![button("a", "", None)])
+            .validate()
+            .is_err());
+        assert!(
+            with_buttons(vec![button("a", "A", None), button("a", "B", None)])
+                .validate()
+                .is_err()
+        );
+        assert!(with_buttons(vec![button("a", "bad\nlabel", None)])
+            .validate()
+            .is_err());
+        assert!(with_buttons(vec![button("a", &"x".repeat(65), None)])
+            .validate()
+            .is_err());
+        let many = (0..=MAX_CHROME_BUTTONS)
+            .map(|i| button(&format!("b{i}"), "B", None))
+            .collect();
+        assert!(with_buttons(many).validate().is_err());
+        let titled = |title: String| PanelChrome {
+            title: Some(title),
+            ..PanelChrome::default()
+        };
+        assert!(titled("t".repeat(MAX_CHROME_TITLE)).validate().is_ok());
+        assert!(titled("t".repeat(MAX_CHROME_TITLE + 1)).validate().is_err());
+        let scripted = |len: usize| PanelChrome {
+            script: Some("x".repeat(len)),
+            ..PanelChrome::default()
+        };
+        assert!(scripted(MAX_CHROME_SCRIPT).validate().is_ok());
+        assert!(scripted(MAX_CHROME_SCRIPT + 1).validate().is_err());
+    }
+
+    #[test]
+    fn an_open_request_may_carry_chrome() {
+        let request: PanelRequest = serde_json::from_str(
+            r#"{"target":{"type":"web","url":"https://example.com"},"x":0,"y":0,"width":400,"height":300,"chrome":{"title":"Docs"}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.chrome.unwrap().title.as_deref(), Some("Docs"));
+        let plain: PanelRequest =
+            serde_json::from_str(r#"{"target":{"type":"web","url":"https://example.com"}}"#)
+                .unwrap();
+        assert!(plain.chrome.is_none());
     }
 }

@@ -163,9 +163,33 @@ export type PanelTarget =
   | { type: "native"; nativeWindow: string };
 /** Where a new panel goes, in logical pixels inside the launcher window. x, y, width and height go together. */
 export interface PanelPlacement { x?: number; y?: number; width?: number; height?: number; visible?: boolean }
+/** A button in a panel's header. A click is reported as a `chrome.button` event. */
+export interface ChromeButton {
+  /** 1 to 64 characters, unique within the header. */
+  id: string;
+  /** Up to 64 characters. A button needs a label or an icon. */
+  label?: string;
+  /** A built-in icon (`back`, `forward`, `reload`, `close`, `menu`, `pin`, `settings`, `plus`) or a short glyph. */
+  icon?: string;
+}
+/**
+ * The window header Panda draws inside a page panel's own webview, so header and content are one component and move
+ * together. Dragging the header moves the panel on the host (`panel.moved`, `panel.resized`); its menu has Freeze and
+ * Unfreeze. Needs the `panelChrome` capability.
+ */
+export interface PanelChrome {
+  /** Up to 200 characters. Defaults to the page's document title. */
+  title?: string;
+  /** At most 16 buttons. */
+  buttons?: ChromeButton[];
+  /** Defaults to `"auto"` (the page's color scheme). */
+  theme?: "auto" | "light" | "dark";
+  /** At most 64 KB of JavaScript that runs once the header exists, as a function body of `(header, emit)`: `header` is the header bar element, `emit(id)` reports a `chrome.button` event. Add CSS with a `<style>` element appended to `header`. */
+  script?: string;
+}
 /** Give `target` (a page) or `nativeWindow` (an app window id from `windows.listNative`). */
-export interface OpenPanelRequest extends PanelPlacement { target?: PanelTarget; nativeWindow?: string; profile?: string; slotId?: string }
-export interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string }
+export interface OpenPanelRequest extends PanelPlacement { target?: PanelTarget; nativeWindow?: string; profile?: string; slotId?: string; chrome?: PanelChrome }
+export interface OpenWebPanelOptions extends PanelPlacement { url: string; profile?: string; chrome?: PanelChrome }
 /** Embeds a desktop app window (Windows only). Closing the panel releases the window; the app keeps running. */
 export interface OpenNativePanelOptions extends PanelPlacement { nativeWindow: string }
 export interface Panel {
@@ -193,6 +217,13 @@ export interface DockPandaBridge {
  * `invalid_arguments`, `unavailable` (not inside DockPanda), `timeout`.
  */
 export type BridgeErrorCode = "permission_denied" | "permission_timeout" | "origin_unsupported" | "unknown_operation" | "invalid_arguments" | "unavailable" | "timeout";
+/** What `beginGesture` and `endGesture` answer. */
+export interface PanelGesture {
+  /** Whether a gesture is active after the call. */
+  active: boolean;
+  /** How long the host waits for the next `setLayout` (or `beginGesture`) before it ends the gesture itself. */
+  timeoutMs: number;
+}
 export interface Layout {
   revision: number;
   /** `zoom` (0.25 to 5, optional) sets the page zoom of the panel; ask `capabilities` for `panelZoom` first. */
@@ -239,6 +270,14 @@ export interface WindowState {
   position: { x: number; y: number };
 }
 export type WindowAction = "minimize" | "maximize" | "unmaximize" | "restore" | "hide" | "show" | "focus" | "close" | "quit";
+/** A button of a panel's header was clicked. `id` is the panel id, `button` the button id. */
+export type ChromeButtonEvent = EventBase<"chrome.button", { id: string; button: string }>;
+/** The user moved a panel by its header. Logical pixels inside the launcher window. */
+export type PanelMovedEvent = EventBase<"panel.moved", { x: number; y: number; width: number; height: number }>;
+/** The user resized a panel by the grip of its header. Logical pixels. */
+export type PanelResizedEvent = EventBase<"panel.resized", { x: number; y: number; width: number; height: number }>;
+/** A canvas gesture began or ended. `reason` is `begin`, `end` or `timeout` (the host ended it after 2 s without an update). */
+export type PanelsGestureEvent = GlobalEventBase<"panels.gesture", { active: boolean; reason: "begin" | "end" | "timeout" }>;
 /** The window changed (resized, moved, focused, minimized, hidden). It belongs to no panel: `panelId` is empty. */
 export type WindowStateEvent = EventBase<"window.state", WindowState>;
 /** Desktop behavior of the launcher. Both options need the system tray icon. */
@@ -285,6 +324,10 @@ export type DockPandaEvent =
   | PanelNavigatedEvent
   | PanelTitleEvent
   | PanelNewWindowEvent
+  | ChromeButtonEvent
+  | PanelMovedEvent
+  | PanelResizedEvent
+  | PanelsGestureEvent
   | PanelBadgeEvent
   | PanelNotificationEvent
   | WindowFullscreenEvent
@@ -390,6 +433,14 @@ export declare class DockPandaClient {
     forward(id: string): Promise<Panel>;
     reload(id: string): Promise<Panel>;
     stop(id: string): Promise<Panel>;
+    /**
+     * Call before a canvas pan or zoom: the host hides the panels you placed behind lightweight placeholders (a themed box
+     * with the title) that follow `setLayout`, coalesced to one update per animation frame. Idempotent; calling it again
+     * keeps the gesture alive. Needs the `panelGesture` capability.
+     */
+    beginGesture(): Promise<PanelGesture>;
+    /** Puts the real webviews back at the final layout. Idempotent. A gesture with no update for `timeoutMs` (2 s) ends by itself. */
+    endGesture(): Promise<PanelGesture>;
     getLayout(): Promise<Layout>;
     setLayout(layout: Layout): Promise<Layout>;
     focus(id: string): Promise<Panel>;
